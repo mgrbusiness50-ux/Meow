@@ -637,10 +637,12 @@ export function attachAdoptionEvents(): void {
   };
 
   if (switcher) {
-    const hadPrev = Boolean(sessionStorage.getItem('meow_adopt_pill_prev'));
-    if (hadPrev) {
+    const canUseStorage = state.canPersistLocalStorage() && typeof sessionStorage !== 'undefined';
+    const storedPill = canUseStorage ? sessionStorage.getItem('meow_adopt_pill_prev') : null;
+    const hadPrev = Boolean(storedPill);
+    if (hadPrev && storedPill) {
       try {
-        const parsed = JSON.parse(sessionStorage.getItem('meow_adopt_pill_prev') || '{}');
+        const parsed = JSON.parse(storedPill);
         if (parsed.left && parsed.width) {
           switcher.dataset.prevPillLeft = parsed.left;
           switcher.dataset.prevPillWidth = parsed.width;
@@ -656,7 +658,7 @@ export function attachAdoptionEvents(): void {
   typeButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       const type = btn.getAttribute('data-adopt-type') as any;
-      if (switcher) {
+      if (switcher && state.canPersistLocalStorage() && typeof sessionStorage !== 'undefined') {
         const currentType = state.getAdoptionFilters().adoptionType || 'all';
         const currentBtn = switcher.querySelector<HTMLButtonElement>(
           `.adopt-type-btn[data-adopt-type="${currentType}"]`

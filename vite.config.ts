@@ -22,7 +22,8 @@ function excludeAiStudioAssetsPlugin(): Plugin {
 
 export default defineConfig(({ command, mode }) => {
   const isBuild = command === 'build';
-  const isProdBuild = isBuild && mode !== 'development';
+  const isReviewMode = mode === 'review';
+  const isProdBuild = isBuild && mode !== 'development' && !isReviewMode;
 
   return {
     plugins: [tailwindcss(), excludeAiStudioAssetsPlugin()],
@@ -36,8 +37,11 @@ export default defineConfig(({ command, mode }) => {
       ? {
           'import.meta.env.DEV': 'false',
           'import.meta.env.PROD': 'true',
+          __MEOW_REVIEW_MODE__: 'false',
         }
-      : undefined,
+      : {
+          __MEOW_REVIEW_MODE__: JSON.stringify(isReviewMode),
+        },
     resolve: {
       alias: isBuild
         ? {
@@ -53,6 +57,12 @@ export default defineConfig(({ command, mode }) => {
             'troika-three-text': emptyStubPath,
             './xr/CatScene.ts': emptyStubPath,
             '../xr/CatScene.ts': emptyStubPath,
+            ...(isProdBuild
+              ? {
+                  './dev/previewFixtures.ts': emptyStubPath,
+                  '../dev/previewFixtures.ts': emptyStubPath,
+                }
+              : {}),
           }
         : {},
     },

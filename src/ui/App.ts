@@ -60,6 +60,7 @@ import {
 } from './components/BlockMenu.ts';
 import { escapeAttr, escapeHtml, sanitizeUrl } from '../utils/sanitize.ts';
 import { APP_VERSION_INFO } from '../config/appVersion.ts';
+import { runSplashLogoFlipTransition } from '../utils/splashTransition.ts';
 
 export class MeowApp {
   private container: HTMLElement;
@@ -73,6 +74,7 @@ export class MeowApp {
   private tabScrollPositions = new Map<MainTab, number>();
   private activeTabSwipeCleanup: (() => void) | null = null;
   private hasRestoredAddPetDraft = false;
+  private lastPreviewBannerHtml = '';
   private lastHeaderHtml = '';
   private lastOfflineBannerHtml = '';
   private lastTabBarHtml = '';
@@ -163,6 +165,15 @@ export class MeowApp {
     header.classList.toggle('pointer-events-none', hidden);
   }
 
+  private captureSplashLogoRect(): DOMRect | null {
+    if (typeof document === 'undefined') return null;
+    const splashImg = this.container.querySelector('#splash-logo-img') as HTMLImageElement | null;
+    if (!splashImg || typeof splashImg.getBoundingClientRect !== 'function') {
+      return null;
+    }
+    return splashImg.getBoundingClientRect();
+  }
+
   private triggerSplashExitFade(): void {
     if (typeof document === 'undefined' || !document.body) return;
     const splashEl = this.container.querySelector('#splash-screen-container') as HTMLElement | null;
@@ -175,6 +186,56 @@ export class MeowApp {
     window.setTimeout(() => {
       clone.remove();
     }, 260);
+  }
+
+  private renderDevPreviewBanner(): string {
+    const isReviewEnv =
+      import.meta.env.DEV ||
+      (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__);
+    if (!isReviewEnv || !state.isReviewOrPreviewMode()) return '';
+
+    const isInternalReview = state.isInternalReviewMode();
+    const bannerLabel = isInternalReview
+      ? 'وضع المراجعة الداخلي • بيانات تجريبية محلية دون إرسال أو حفظ في Supabase'
+      : 'وضع المعاينة التجريبي (DEV) • بيانات محلية دون اتصال أو حفظ';
+    const exitLabel = isInternalReview ? 'إيقاف المراجعة' : 'خروج من المعاينة';
+
+    return `
+      <div
+        id="dev-preview-mode-banner"
+        role="status"
+        aria-live="polite"
+        dir="rtl"
+        class="w-full bg-amber-100/95 dark:bg-amber-950/90 border-b border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100 px-3 py-1.5 font-baloo shrink-0"
+      >
+        <div class="w-full max-w-md mx-auto flex items-center justify-between gap-2 text-[11px] font-bold">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <i class="fa-solid fa-flask text-amber-700 dark:text-amber-300 shrink-0"></i>
+            <span class="truncate">${bannerLabel}</span>
+          </div>
+          <button
+            id="exit-dev-preview-btn"
+            type="button"
+            class="px-2.5 py-1 rounded-full bg-amber-900 hover:bg-amber-950 dark:bg-amber-200 dark:hover:bg-white text-white dark:text-amber-950 text-[10px] font-black shrink-0 transition active:scale-95 cursor-pointer"
+          >
+            ${exitLabel}
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private attachDevPreviewBannerEvents(): void {
+    const isReviewEnv =
+      import.meta.env.DEV ||
+      (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__);
+    if (!isReviewEnv || !state.isReviewOrPreviewMode()) return;
+    const exitBtn = document.getElementById('exit-dev-preview-btn');
+    if (exitBtn) {
+      exitBtn.addEventListener('click', () => {
+        state.exitAppPreviewMode();
+      });
+    }
   }
 
   private renderOfflineStatusBanner(): string {
@@ -292,11 +353,15 @@ export class MeowApp {
       this.lastRenderedTab = null;
       this.lastRenderedInsideChatRoom = false;
       this.lastRenderedChatConvId = null;
+      this.lastPreviewBannerHtml = '';
       this.lastHeaderHtml = '';
       this.lastOfflineBannerHtml = '';
       this.lastTabBarHtml = '';
       this.lastProfileSubModalsHtml = '';
       this.lastSharedModalsHtml = '';
+
+      let splashFromRect: DOMRect | null = null;
+      const isLeavingSplash = this.currentRenderedStep === 'splash';
 
       if (onboardingStep === 'splash') {
         state.markSplashViewMounted();
@@ -313,8 +378,12 @@ export class MeowApp {
           attachOnboardingEvents();
           return;
         }
-      } else if (this.currentRenderedStep === 'splash') {
-        this.triggerSplashExitFade();
+      } else if (isLeavingSplash) {
+        if (onboardingStep === 'welcome') {
+          splashFromRect = this.captureSplashLogoRect();
+        } else {
+          this.triggerSplashExitFade();
+        }
       }
 
       this.currentRenderedStep = onboardingStep;
@@ -324,19 +393,29 @@ export class MeowApp {
         </div>
       `;
       attachOnboardingEvents();
+      if (isLeavingSplash && onboardingStep === 'welcome') {
+        runSplashLogoFlipTransition({
+          fromRect: splashFromRect,
+          toMode: 'welcome',
+          rootEl: this.container,
+        });
+      }
       return;
     }
 
-    if (this.currentRenderedStep === 'splash') {
-      this.triggerSplashExitFade();
-    }
+    const isEnteringMainFromSplash = this.currentRenderedStep === 'splash';
+    const splashFromRectForMain = isEnteringMainFromSplash
+      ? this.captureSplashLogoRect()
+      : null;
     this.currentRenderedStep = 'completed';
 
     if (!this.hasRestoredAddPetDraft) {
       this.hasRestoredAddPetDraft = true;
-      restoreAddPetModalDraftOnStartup();
-      if (state.isAddPetModalVisible() && this.container.querySelector('#app-shell-root')) {
-        return;
+      if (state.canPersistLocalStorage()) {
+        restoreAddPetModalDraftOnStartup();
+        if (state.isAddPetModalVisible() && this.container.querySelector('#app-shell-root')) {
+          return;
+        }
       }
     }
 
@@ -394,6 +473,7 @@ export class MeowApp {
     }
 
     if (!shellAlreadyMounted) {
+      this.lastPreviewBannerHtml = '';
       this.lastHeaderHtml = '';
       this.lastOfflineBannerHtml = '';
       this.lastTabBarHtml = '';
@@ -401,6 +481,7 @@ export class MeowApp {
       this.lastSharedModalsHtml = '';
       this.container.innerHTML = `
         <div id="app-shell-root" class="min-h-full flex flex-col justify-between bg-warm-bg dark:bg-warm-darkBg text-warm-text dark:text-white transition-colors duration-200">
+          <div id="app-preview-banner-slot"></div>
           <div id="app-header-slot"></div>
           <div id="app-offline-banner-slot"></div>
           <main id="app-main-slot" class="flex-1 flex flex-col"></main>
@@ -414,6 +495,7 @@ export class MeowApp {
       `;
     }
 
+    const previewBannerSlot = this.container.querySelector<HTMLElement>('#app-preview-banner-slot');
     const headerSlot = this.container.querySelector<HTMLElement>('#app-header-slot');
     const offlineBannerSlot = this.container.querySelector<HTMLElement>('#app-offline-banner-slot');
     const mainSlot = this.container.querySelector<HTMLElement>('#app-main-slot');
@@ -421,6 +503,17 @@ export class MeowApp {
     const drawerSlot = this.container.querySelector<HTMLElement>('#app-profile-drawer-slot');
     const profileSubModalsSlot = this.container.querySelector<HTMLElement>('#app-profile-submodals-slot');
     const sharedModalsSlot = this.container.querySelector<HTMLElement>('#app-shared-modals-slot');
+
+    if (previewBannerSlot) {
+      const nextPreviewBannerHtml = this.renderDevPreviewBanner();
+      if (nextPreviewBannerHtml !== this.lastPreviewBannerHtml) {
+        previewBannerSlot.innerHTML = nextPreviewBannerHtml;
+        this.lastPreviewBannerHtml = nextPreviewBannerHtml;
+        if (nextPreviewBannerHtml) {
+          this.attachDevPreviewBannerEvents();
+        }
+      }
+    }
 
     if (headerSlot) {
       const nextHeaderHtml = isInsideChatRoom ? '' : renderHeader();
@@ -616,6 +709,14 @@ export class MeowApp {
         2400
       );
       state.clearActionFeedbackToast();
+    }
+
+    if (isEnteringMainFromSplash) {
+      runSplashLogoFlipTransition({
+        fromRect: splashFromRectForMain,
+        toMode: 'main',
+        rootEl: this.container,
+      });
     }
   }
 

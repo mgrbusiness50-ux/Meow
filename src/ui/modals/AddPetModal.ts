@@ -42,6 +42,9 @@ interface AddPetModalDraft {
 }
 
 function getSafeLocalStorage(): Storage | null {
+  if (!state.canPersistLocalStorage()) {
+    return null;
+  }
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       return window.localStorage;

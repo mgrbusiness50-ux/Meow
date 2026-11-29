@@ -21,6 +21,7 @@ import {
   PendingReportTarget,
   AppNotification,
 } from './types.ts';
+import type { PreviewWorkspaceFixtures } from './dev/previewFixtures.ts';
 import {
   addCustomStickerInSupabase,
   addHealthRecordInSupabase,
@@ -273,6 +274,76 @@ function createUnauthenticatedUserProfile(notificationsEnabled = true): UserProf
   };
 }
 
+function detectDevAppPreviewSession(): boolean {
+  if (!import.meta.env.DEV) return false;
+  if (typeof window === 'undefined') return false;
+  try {
+    if (Capacitor.isNativePlatform()) return false;
+  } catch {
+    return false;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.get('preview') === 'app';
+}
+
+function detectInternalReviewSession(): boolean {
+  if (!(import.meta.env.DEV || (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__))) {
+    return false;
+  }
+  if (typeof window === 'undefined') return false;
+  try {
+    if (Capacitor.isNativePlatform()) return false;
+  } catch {
+    return false;
+  }
+  const params = new URLSearchParams(window.location.search);
+  const reviewParam = params.get('review');
+  if (reviewParam === '0' || reviewParam === 'false') {
+    return false;
+  }
+  if (params.get('preview') === 'app') {
+    return false;
+  }
+  if (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__) {
+    return true;
+  }
+  if (reviewParam === '1' || reviewParam === 'true' || reviewParam === 'internal') {
+    return true;
+  }
+  if (params.get('preview') === 'review') {
+    return true;
+  }
+  if (import.meta.env.DEV && import.meta.env.VITE_INTERNAL_REVIEW === 'true') {
+    return true;
+  }
+  return false;
+}
+
+function detectDevOnboardingPreviewSession(): boolean {
+  if (!import.meta.env.DEV) return false;
+  if (typeof window === 'undefined') return false;
+  try {
+    if (Capacitor.isNativePlatform()) return false;
+  } catch {
+    return false;
+  }
+  const params = new URLSearchParams(window.location.search);
+  const preview = params.get('preview');
+  const step = params.get('step');
+  const validSteps: OnboardingStep[] = [
+    'splash',
+    'welcome',
+    'auth_method',
+    'owner_details',
+    'has_pet',
+    'pet_details',
+  ];
+  return (
+    preview === 'onboarding' ||
+    (step !== null && validSteps.includes(step as OnboardingStep))
+  );
+}
+
 type Listener = () => void;
 
 export type OnboardingStep =
@@ -285,6 +356,13 @@ export type OnboardingStep =
   | 'completed';
 
 class AppStateManager {
+  // Must remain first fields so subsequent initializers & constructor respect preview/review isolation
+  private readonly isAppPreviewSession: boolean = detectDevAppPreviewSession();
+  private readonly isInternalReviewSession: boolean = detectInternalReviewSession();
+  private readonly isOnboardingPreviewSession: boolean = detectDevOnboardingPreviewSession();
+  private previewFixturesPromise: Promise<void> | null = null;
+  private previewFixturesLoaded: boolean = false;
+
   private user: UserProfile = createUnauthenticatedUserProfile(true);
   private userPets: Pet[] = [];
   private userGroupAdoptionListing: Pet | null = null;
@@ -308,10 +386,18 @@ class AppStateManager {
   private currentTab: MainTab = 'mating';
   private lastTabTransitionDirection: 'next' | 'prev' | 'none' = 'none';
   private chatSubTab: 'chats' | 'requests' = 'chats';
-  private clinicNotifyRequested: boolean = readStoredBooleanFlag(CLINIC_NOTIFY_STORAGE_KEY);
-  private storeNotifyRequested: boolean = readStoredBooleanFlag(STORE_NOTIFY_STORAGE_KEY);
+  private clinicNotifyRequested: boolean = this.canPersistLocalStorage()
+    ? readStoredBooleanFlag(CLINIC_NOTIFY_STORAGE_KEY)
+    : false;
+  private storeNotifyRequested: boolean = this.canPersistLocalStorage()
+    ? readStoredBooleanFlag(STORE_NOTIFY_STORAGE_KEY)
+    : false;
   private isOfflineState: boolean =
-    typeof navigator !== 'undefined' ? navigator.onLine === false : false;
+    typeof navigator !== 'undefined' &&
+    !this.isAppPreviewSession &&
+    !this.isInternalReviewSession
+      ? navigator.onLine === false
+      : false;
   private isUsingOfflineCacheState: boolean = false;
   private offlineCacheSavedAt: number | null = null;
   private selectedPetForDetail: Pet | null = null;
@@ -322,7 +408,7 @@ class AppStateManager {
   private editingPet: Pet | null = null;
   private isFilterModalOpen: boolean = false;
   private isAdviceDismissed: boolean =
-    typeof window !== 'undefined'
+    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
       ? localStorage.getItem('meow_advice_dismissed') === 'true'
       : false;
 
@@ -332,13 +418,13 @@ class AppStateManager {
 
   // 2.1 NOTIFICATIONS & ONE-TIME MATING CELEBRATION STATE
   private notificationsEnabled: boolean =
-    typeof window !== 'undefined' && typeof localStorage !== 'undefined'
+    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
       ? localStorage.getItem('meow_notifications_enabled') !== 'false'
       : true;
   private isNotificationsModalOpen: boolean = false;
   private notifications: AppNotification[] = [];
   private readNotificationIds: Set<string> = new Set(
-    typeof window !== 'undefined' && typeof localStorage !== 'undefined'
+    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
       ? (() => {
           try {
             const parsed = JSON.parse(localStorage.getItem('meow_read_notification_ids_v1') || '[]');
@@ -350,7 +436,7 @@ class AppStateManager {
       : []
   );
   private dismissedNotificationIds: Set<string> = new Set(
-    typeof window !== 'undefined' && typeof localStorage !== 'undefined'
+    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
       ? (() => {
           try {
             const parsed = JSON.parse(localStorage.getItem('meow_dismissed_notification_ids_v1') || '[]');
@@ -362,7 +448,7 @@ class AppStateManager {
       : []
   );
   private processedRequestStatuses: Record<string, 'accepted' | 'rejected'> =
-    typeof window !== 'undefined' && typeof localStorage !== 'undefined'
+    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
       ? (() => {
           try {
             const parsed = JSON.parse(localStorage.getItem('meow_request_statuses_v1') || '{}');
@@ -373,7 +459,7 @@ class AppStateManager {
         })()
       : {};
   private celebratedApprovals: Set<string> = new Set(
-    typeof window !== 'undefined' && typeof localStorage !== 'undefined'
+    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
       ? (() => {
           try {
             return JSON.parse(localStorage.getItem('meow_celebrated_approvals_v1') || '[]');
@@ -384,7 +470,7 @@ class AppStateManager {
       : []
   );
   private sentMatingGreetingRequestIds: Set<string> = new Set(
-    typeof window !== 'undefined' && typeof localStorage !== 'undefined'
+    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
       ? (() => {
           try {
             const parsed = JSON.parse(localStorage.getItem(SENT_MATING_GREETINGS_STORAGE_KEY) || '[]');
@@ -396,7 +482,7 @@ class AppStateManager {
       : []
   );
   private recentStickerIds: string[] =
-    typeof window !== 'undefined' && typeof localStorage !== 'undefined'
+    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
       ? (() => {
           try {
             const parsed = JSON.parse(localStorage.getItem(RECENT_STICKERS_STORAGE_KEY) || '[]');
@@ -407,7 +493,7 @@ class AppStateManager {
         })()
       : [];
   private favoriteStickerIds: string[] =
-    typeof window !== 'undefined' && typeof localStorage !== 'undefined'
+    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
       ? (() => {
           try {
             const parsed = JSON.parse(localStorage.getItem(FAVORITE_STICKERS_STORAGE_KEY) || '[]');
@@ -417,7 +503,9 @@ class AppStateManager {
           }
         })()
       : [];
-  private chatDraftsByConvId: Map<string, string> = readStoredChatDrafts();
+  private chatDraftsByConvId: Map<string, string> = this.canPersistLocalStorage()
+    ? readStoredChatDrafts()
+    : new Map();
   private actionFeedbackToast: {
     id: number;
     kind: 'success' | 'error' | 'info';
@@ -446,42 +534,35 @@ class AppStateManager {
   private lastSubmittedReportNotice: { targetUserName: string; reasonLabel: string } | null = null;
 
   // 4. ONBOARDING SEQUENCE STATE ("وخطوات التسجيل انت تجاهلتها انار رافعلك الصفحات بالترتيب")
-  private isOnboardingPreviewSession: boolean = (() => {
-    if (typeof window === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
-    const preview = params.get('preview');
-    const step = params.get('step');
-    const validSteps: OnboardingStep[] = [
-      'splash',
-      'welcome',
-      'auth_method',
-      'owner_details',
-      'has_pet',
-      'pet_details',
-    ];
-    return preview === 'onboarding' || (step !== null && validSteps.includes(step as OnboardingStep));
-  })();
-
   private onboardingStep: OnboardingStep = (() => {
+    if (this.isAppPreviewSession) {
+      return 'completed';
+    }
+    if (this.isInternalReviewSession) {
+      return 'splash';
+    }
     if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const step = params.get('step') as OnboardingStep | null;
-      const validSteps: OnboardingStep[] = [
-        'splash',
-        'welcome',
-        'auth_method',
-        'owner_details',
-        'has_pet',
-        'pet_details',
-        'completed',
-      ];
-      if (step && validSteps.includes(step)) {
-        return step;
-      }
-      if (params.get('preview') === 'onboarding') {
-        return 'splash';
+      if (this.isOnboardingPreviewSession) {
+        const params = new URLSearchParams(window.location.search);
+        const step = params.get('step') as OnboardingStep | null;
+        const validSteps: OnboardingStep[] = [
+          'splash',
+          'welcome',
+          'auth_method',
+          'owner_details',
+          'has_pet',
+          'pet_details',
+          'completed',
+        ];
+        if (step && validSteps.includes(step)) {
+          return step;
+        }
+        if (params.get('preview') === 'onboarding') {
+          return 'splash';
+        }
       }
       if (
+        this.canPersistLocalStorage() &&
         !isSupabaseConfigured() &&
         typeof localStorage !== 'undefined' &&
         localStorage.getItem('meow_onboarding_done') === 'true'
@@ -518,6 +599,7 @@ class AppStateManager {
   private splashViewMounted: boolean = false;
   private splashTransitionLocked: boolean = false;
   private splashLoadingDelayed: boolean = false;
+  private splashAnimationPending: boolean = false;
   private deferredSplashTargetStep: OnboardingStep | null = null;
   private splashMinTimer: ReturnType<typeof setTimeout> | null = null;
   private splashMaxTimer: ReturnType<typeof setTimeout> | null = null;
@@ -543,7 +625,9 @@ class AppStateManager {
   private isApkUpdateModalOpen: boolean = false;
   private apkUpdateDismissedVersion: string | null = null;
   private isOtaNoticeVisible: boolean = false;
-  private otaUpdateDismissedVersion: string | null = readStoredDismissedOtaVersion();
+  private otaUpdateDismissedVersion: string | null = this.canPersistLocalStorage()
+    ? readStoredDismissedOtaVersion()
+    : null;
   private isOtaStagedForRestart: boolean = false;
   private stagedOtaVersion: string | null = null;
   private lastOtaCheckAtMs: number = 0;
@@ -612,6 +696,50 @@ class AppStateManager {
   private listeners: Set<Listener> = new Set();
 
   constructor() {
+    if (
+      (import.meta.env.DEV ||
+        (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__)) &&
+      (this.isAppPreviewSession || this.isInternalReviewSession)
+    ) {
+      this.isSupabaseAuthReady = true;
+      this.isSupabaseProfileLoading = false;
+      this.supabaseSession = null;
+      this.supabaseAuthUserId = null;
+      this.ownerDetailsCompleted = true;
+      this.termsAcceptedInOnboarding = true;
+      this.onboardingStep = this.isAppPreviewSession ? 'completed' : 'splash';
+      this.splashTransitionLocked = this.isAppPreviewSession;
+      this.user = {
+        id: 'preview-user-local-001',
+        name: 'حساب مراجعة (تجريبي)',
+        avatar: '/assets/meow-logo.png',
+        email: 'preview@meow.local',
+        phone: '01099887766',
+        gender: 'male',
+        city: 'المعادي',
+        governorate: 'القاهرة',
+        privacyMode: 'public',
+        showPhoneOnlyAfterApproval: true,
+        showPhoneInProfile: true,
+        notificationsEnabled: true,
+      };
+      this.previewFixturesPromise = import('./dev/previewFixtures.ts')
+        .then(({ createPreviewWorkspaceFixtures }) => {
+          this.applyPreviewWorkspaceFixtures(createPreviewWorkspaceFixtures());
+        })
+        .catch((err) => {
+          console.warn('Preview fixtures failed to load:', err);
+        })
+        .finally(() => {
+          this.previewFixturesLoaded = true;
+          this.tryFinalizeSplashTransition();
+        });
+      if (this.onboardingStep === 'splash') {
+        this.scheduleSplashAutoTransition();
+      }
+      return;
+    }
+
     const useSupabaseAuthSession = isSupabaseConfigured() && !this.isOnboardingPreviewSession;
     if (this.isOnboardingPreviewSession) {
       this.isSupabaseAuthReady = true;
@@ -623,7 +751,11 @@ class AppStateManager {
       this.isSupabaseAuthReady = false;
     }
 
-    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    if (
+      this.canPersistLocalStorage() &&
+      typeof window !== 'undefined' &&
+      typeof localStorage !== 'undefined'
+    ) {
       if (!useSupabaseAuthSession) {
         this.loadPersistedOwnerProfile();
         const storedShowPhone = localStorage.getItem('meow_show_phone_in_profile') === 'true';
@@ -676,11 +808,11 @@ class AppStateManager {
     this.recalculateAllCompatibilities();
     if (typeof document !== 'undefined') {
       document.documentElement.classList.remove('dark');
-      if (typeof localStorage !== 'undefined') {
+      if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
         localStorage.removeItem('meow_dark_mode');
       }
     }
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && this.canSyncRemotely()) {
       window.addEventListener('offline', () => {
         this.isOfflineState = true;
         this.notify();
@@ -690,13 +822,116 @@ class AppStateManager {
         void this.syncAfterNetworkReconnect();
       });
     }
-    this.initRealtimeSync();
-    if (this.onboardingStep === 'splash' && !this.isOnboardingPreviewSession) {
+    if (this.canSyncRemotely()) {
+      this.initRealtimeSync();
+    }
+    if (this.onboardingStep === 'splash' && this.canSyncRemotely()) {
       this.scheduleSplashAutoTransition();
     }
   }
 
+  public isAppPreviewMode(): boolean {
+    if (!import.meta.env.DEV) return false;
+    return this.isAppPreviewSession;
+  }
+
+  public isInternalReviewMode(): boolean {
+    if (
+      !(
+        import.meta.env.DEV ||
+        (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__)
+      )
+    ) {
+      return false;
+    }
+    return this.isInternalReviewSession;
+  }
+
+  public isReviewOrPreviewMode(): boolean {
+    return this.isAppPreviewMode() || this.isInternalReviewMode();
+  }
+
+  public canSyncRemotely(): boolean {
+    return (
+      !this.isAppPreviewSession &&
+      !this.isInternalReviewSession &&
+      !this.isOnboardingPreviewSession
+    );
+  }
+
+  public canPersistLocalStorage(): boolean {
+    return (
+      !this.isAppPreviewSession &&
+      !this.isInternalReviewSession &&
+      !this.isOnboardingPreviewSession
+    );
+  }
+
+  private canRunSplashTransition(): boolean {
+    return this.canSyncRemotely() || this.isInternalReviewMode();
+  }
+
+  private canSyncToSupabase(): boolean {
+    return this.canSyncRemotely() && this.isSupabaseAuthenticated();
+  }
+
+  private canSyncToFirestore(): boolean {
+    return this.canSyncRemotely() && !isSupabaseConfigured();
+  }
+
+  public async waitForPreviewFixtures(): Promise<void> {
+    if (this.previewFixturesPromise) {
+      await this.previewFixturesPromise;
+    }
+  }
+
+  private applyPreviewWorkspaceFixtures(fixtures: PreviewWorkspaceFixtures): void {
+    if (!this.isReviewOrPreviewMode()) return;
+    this.user = { ...fixtures.user };
+    this.userPets = fixtures.userPets.map((p) => ({ ...p }));
+    this.userGroupAdoptionListing = fixtures.userGroupAdoptionListing
+      ? { ...fixtures.userGroupAdoptionListing }
+      : null;
+    this.matingPets = fixtures.matingPets.map((p) => ({ ...p }));
+    this.adoptionPets = fixtures.adoptionPets.map((p) => ({ ...p }));
+    this.savedPetIds = new Set(fixtures.savedPetIds);
+    this.contactRequests = fixtures.contactRequests.map((r) => ({ ...r }));
+    this.conversations = fixtures.conversations.map((c) => ({
+      ...c,
+      messages: c.messages.map((m) => ({ ...m })),
+    }));
+    this.notifications = fixtures.notifications.map((n) => ({ ...n }));
+    this.healthRecords = fixtures.healthRecords.map((h) => ({ ...h }));
+    this.blockedUsers = fixtures.blockedUsers.map((b) => ({ ...b }));
+    this.reports = fixtures.reports.map((r) => ({ ...r }));
+    this.syncOwnedPetsMetadataWithUser(this.user.id);
+    this.recalculateAllCompatibilities();
+    this.reconcileNotificationsWithState(true);
+    this.notify();
+  }
+
+  public getExitPreviewUrl(): string {
+    if (typeof window === 'undefined') return '/';
+    const url = new URL(window.location.href);
+    url.searchParams.delete('preview');
+    url.searchParams.delete('review');
+    url.searchParams.delete('step');
+    const requiresExplicitDisable =
+      (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__) ||
+      (import.meta.env.DEV && import.meta.env.VITE_INTERNAL_REVIEW === 'true');
+    if (requiresExplicitDisable) {
+      url.searchParams.set('review', '0');
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
+  }
+
+  public exitAppPreviewMode(): void {
+    if (typeof window === 'undefined') return;
+    window.location.assign(this.getExitPreviewUrl());
+  }
+
   private loadPersistedOwnerProfile(): void {
+    if (!this.canPersistLocalStorage() || typeof localStorage === 'undefined') return;
     try {
       const raw = localStorage.getItem('meow_owner_profile_v1');
       if (!raw) return;
@@ -762,7 +997,7 @@ class AppStateManager {
   }
 
   private persistOwnerProfileToLocalStorage(): void {
-    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+    if (!this.canPersistLocalStorage() || typeof window === 'undefined' || typeof localStorage === 'undefined') return;
     try {
       const profileSnapshot: Partial<UserProfile> = {
         name: this.user.name,
@@ -808,7 +1043,7 @@ class AppStateManager {
   }
 
   private persistProcessedRequestStatuses(): void {
-    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+    if (!this.canPersistLocalStorage() || typeof window === 'undefined' || typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(
         'meow_request_statuses_v1',
@@ -820,7 +1055,7 @@ class AppStateManager {
   }
 
   private persistReadNotificationIds(): void {
-    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+    if (!this.canPersistLocalStorage() || typeof window === 'undefined' || typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(
         'meow_read_notification_ids_v1',
@@ -832,7 +1067,7 @@ class AppStateManager {
   }
 
   private persistDismissedNotificationIds(): void {
-    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+    if (!this.canPersistLocalStorage() || typeof window === 'undefined' || typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(
         'meow_dismissed_notification_ids_v1',
@@ -879,9 +1114,11 @@ class AppStateManager {
         if (!n.read) {
           n.read = true;
           changed = true;
-          void syncNotificationToFirestore(n).catch((err) =>
-            console.warn('Firestore notification reconcile sync skipped:', err)
-          );
+          if (this.canSyncToFirestore()) {
+            void syncNotificationToFirestore(n).catch((err) =>
+              console.warn('Firestore notification reconcile sync skipped:', err)
+            );
+          }
         }
       }
     });
@@ -896,6 +1133,10 @@ class AppStateManager {
   }
 
   private loadPersistedNotifications(): void {
+    if (!this.canPersistLocalStorage() || typeof localStorage === 'undefined') {
+      this.notifications = [];
+      return;
+    }
     try {
       const raw = localStorage.getItem('meow_notifications_v1');
       if (raw) {
@@ -921,7 +1162,7 @@ class AppStateManager {
   }
 
   private persistNotifications(): void {
-    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem('meow_notifications_v1', JSON.stringify(this.notifications.slice(0, 60)));
       } catch {
@@ -931,7 +1172,7 @@ class AppStateManager {
   }
 
   private initRealtimeSync(): void {
-    if (typeof window === 'undefined') return;
+    if (!this.canSyncRemotely() || typeof window === 'undefined') return;
 
     void initNotificationService((payload) => {
       if (payload.notificationId) {
@@ -975,7 +1216,7 @@ class AppStateManager {
                 p.ownerShowPhone = prefs.showPhoneInProfile;
                 p.ownerPrivacy = this.user.privacyMode;
               });
-              if (typeof localStorage !== 'undefined') {
+              if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
                 localStorage.setItem('meow_show_phone_in_profile', prefs.showPhoneInProfile ? 'true' : 'false');
               }
               changed = true;
@@ -983,7 +1224,7 @@ class AppStateManager {
             if (typeof prefs.notificationsEnabled === 'boolean') {
               this.notificationsEnabled = prefs.notificationsEnabled;
               this.user.notificationsEnabled = prefs.notificationsEnabled;
-              if (typeof localStorage !== 'undefined') {
+              if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
                 localStorage.setItem('meow_notifications_enabled', prefs.notificationsEnabled ? 'true' : 'false');
               }
               changed = true;
@@ -1050,6 +1291,7 @@ class AppStateManager {
   }
 
   private initSupabaseAuthSync(): void {
+    if (!this.canSyncRemotely()) return;
     if (this.supabaseAuthUnsub) {
       this.supabaseAuthUnsub();
       this.supabaseAuthUnsub = null;
@@ -1068,6 +1310,7 @@ class AppStateManager {
   }
 
   private async verifyInitialSupabaseSession(): Promise<void> {
+    if (!this.canSyncRemotely()) return;
     if (!this.deepLinkInitChecked) {
       let launchUrl: string | undefined;
       try {
@@ -1259,6 +1502,9 @@ class AppStateManager {
       forceReload?: boolean;
     }
   ): Promise<SupabaseAccountBundleResult> {
+    if (!this.canSyncRemotely()) {
+      return { success: false, bundle: null, errorMessage: 'Preview mode active.' };
+    }
     if (
       !opts?.forceReload &&
       this.inFlightSupabaseProfileFetch &&
@@ -1455,7 +1701,7 @@ class AppStateManager {
       notificationsEnabled: notifEnabled,
     };
 
-    if (!existingRawAvatar && sessionGoogleAvatar && !this.isOnboardingPreviewSession) {
+    if (!existingRawAvatar && sessionGoogleAvatar && this.canSyncRemotely()) {
       void this.persistSupabaseAccountBundle({
         adviceDismissed: Boolean(bundle.adviceDismissed),
         onboardingDone: Boolean(bundle.onboardingDone),
@@ -1466,7 +1712,7 @@ class AppStateManager {
     this.isAdviceDismissed = Boolean(bundle.adviceDismissed);
     this.termsAcceptedInOnboarding = true;
 
-    if (typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
       localStorage.setItem('meow_show_phone_in_profile', showPhone ? 'true' : 'false');
       localStorage.setItem('meow_notifications_enabled', notifEnabled ? 'true' : 'false');
       if (this.isAdviceDismissed) {
@@ -1485,7 +1731,7 @@ class AppStateManager {
         (this.user.gender === 'male' || this.user.gender === 'female')
     );
 
-    if (!this.isOnboardingPreviewSession) {
+    if (this.canSyncRemotely()) {
       this.pendingSplashAdvance = false;
       const inRecovery = Boolean(opts?.isPasswordRecovery || this.isSupabasePasswordRecoveryState);
       if (inRecovery) {
@@ -1494,7 +1740,7 @@ class AppStateManager {
       } else if (bundle.onboardingDone) {
         this.ownerDetailsCompleted = true;
         this.deferOrSetOnboardingStep('completed');
-        if (typeof localStorage !== 'undefined') {
+        if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
           localStorage.setItem('meow_onboarding_done', 'true');
         }
       } else {
@@ -1507,7 +1753,7 @@ class AppStateManager {
         ) {
           this.deferOrSetOnboardingStep(hasCompletedOwnerFields ? 'has_pet' : 'owner_details');
         }
-        if (typeof localStorage !== 'undefined') {
+        if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
           localStorage.removeItem('meow_onboarding_done');
         }
       }
@@ -1558,8 +1804,8 @@ class AppStateManager {
 
   private async hydrateSupabaseWorkspaceForUser(userId: string): Promise<void> {
     if (
+      !this.canSyncRemotely() ||
       !isSupabaseConfigured() ||
-      this.isOnboardingPreviewSession ||
       !isValidUuid(userId) ||
       this.supabaseAuthUserId !== userId
     ) {
@@ -1703,7 +1949,7 @@ class AppStateManager {
   }
 
   private ensureWorkspaceRealtime(userId: string): void {
-    if (!isSupabaseConfigured() || this.isOnboardingPreviewSession || !isValidUuid(userId)) {
+    if (!this.canSyncRemotely() || !isSupabaseConfigured() || !isValidUuid(userId)) {
       return;
     }
     if (this.workspaceRealtimeUnsub) {
@@ -1780,7 +2026,7 @@ class AppStateManager {
     this.ownerDetailsCompleted = false;
     this.termsAcceptedInOnboarding = false;
 
-    if (!this.isOnboardingPreviewSession) {
+    if (this.canSyncRemotely()) {
       this.user = createUnauthenticatedUserProfile(this.notificationsEnabled);
       this.userPets = [];
       this.userGroupAdoptionListing = null;
@@ -1802,7 +2048,7 @@ class AppStateManager {
       this.offlineCacheSavedAt = null;
       this.syncOwnedPetsMetadataWithUser('');
 
-      if (typeof localStorage !== 'undefined') {
+      if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
         localStorage.removeItem('meow_onboarding_done');
         localStorage.removeItem('meow_owner_profile_v1');
         localStorage.removeItem(CHAT_DRAFTS_STORAGE_KEY);
@@ -1816,7 +2062,7 @@ class AppStateManager {
   }
 
   private clearStoredOfflineCache(userId?: string | null): void {
-    if (typeof localStorage === 'undefined') return;
+    if (!this.canPersistLocalStorage() || typeof localStorage === 'undefined') return;
     try {
       if (userId) {
         localStorage.removeItem(`${OFFLINE_CACHE_KEY_PREFIX}${userId}`);
@@ -1829,7 +2075,8 @@ class AppStateManager {
 
   private persistOfflineSnapshotForCurrentUser(): void {
     if (
-      this.isOnboardingPreviewSession ||
+      !this.canPersistLocalStorage() ||
+      !this.canSyncRemotely() ||
       typeof localStorage === 'undefined' ||
       !this.supabaseAuthUserId ||
       !this.supabaseAccountBundle?.onboardingDone
@@ -1866,7 +2113,7 @@ class AppStateManager {
   }
 
   private readOfflineSnapshot(userId: string): OfflineAccountCacheSnapshot | null {
-    if (!userId || typeof localStorage === 'undefined') return null;
+    if (!this.canPersistLocalStorage() || !userId || typeof localStorage === 'undefined') return null;
     try {
       const raw = localStorage.getItem(`${OFFLINE_CACHE_KEY_PREFIX}${userId}`);
       if (!raw) return null;
@@ -1918,7 +2165,7 @@ class AppStateManager {
   }
 
   private tryRestoreLastCompletedOfflineSession(): boolean {
-    if (this.isOnboardingPreviewSession || typeof localStorage === 'undefined') return false;
+    if (!this.canPersistLocalStorage() || typeof localStorage === 'undefined') return false;
     try {
       const lastUserId = localStorage.getItem(OFFLINE_LAST_USER_ID_KEY);
       if (!lastUserId) return false;
@@ -1941,7 +2188,7 @@ class AppStateManager {
   }
 
   public async syncAfterNetworkReconnect(): Promise<void> {
-    if (this.isOnboardingPreviewSession) return;
+    if (!this.canSyncRemotely()) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       this.isOfflineState = true;
       this.notify();
@@ -1995,6 +2242,7 @@ class AppStateManager {
   }
 
   public resumeFromBackground(): void {
+    if (!this.canSyncRemotely()) return;
     const wasInBackground = this.isAppInBackground;
     this.isAppInBackground = false;
 
@@ -2048,8 +2296,7 @@ class AppStateManager {
       if (
         versionAtSchedule !== this.activeSupabaseAuthVersion ||
         !isSupabaseConfigured() ||
-        !this.isSupabaseAuthenticated() ||
-        this.isOnboardingPreviewSession
+        !this.canSyncToSupabase()
       ) {
         return null;
       }
@@ -2064,7 +2311,7 @@ class AppStateManager {
     adviceDismissed?: boolean;
     onboardingDone?: boolean;
   }): Promise<SupabaseAccountBundleResult | null> {
-    if (!isSupabaseConfigured() || !this.isSupabaseAuthenticated() || this.isOnboardingPreviewSession) {
+    if (!isSupabaseConfigured() || !this.canSyncToSupabase()) {
       return null;
     }
     const profileSnapshot = this.getPersistableSupabaseUserProfile();
@@ -2088,7 +2335,7 @@ class AppStateManager {
     adviceDismissed?: boolean;
     onboardingDone?: boolean;
   }): Promise<SupabaseAccountBundleResult | null> {
-    if (!isSupabaseConfigured() || !this.isSupabaseAuthenticated() || this.isOnboardingPreviewSession) {
+    if (!isSupabaseConfigured() || !this.canSyncToSupabase()) {
       return null;
     }
     return this.enqueueSupabaseAccountWrite(async (expectedVersion) => {
@@ -2139,7 +2386,7 @@ class AppStateManager {
   }
 
   public async retrySupabaseAccountLoad(): Promise<boolean> {
-    if (!isSupabaseConfigured()) return false;
+    if (!this.canSyncRemotely() || !isSupabaseConfigured()) return false;
     const sessionRes = await getCurrentSupabaseSession();
     if (!sessionRes.session || !sessionRes.user?.id) {
       const offlineRetry =
@@ -2198,6 +2445,13 @@ class AppStateManager {
     session: Session,
     opts?: { isPasswordRecovery?: boolean }
   ): Promise<SupabaseAccountBundleResult> {
+    if (!this.canSyncRemotely()) {
+      return {
+        success: false,
+        bundle: null,
+        errorMessage: 'Preview mode active.',
+      };
+    }
     if (!session?.user?.id) {
       return {
         success: false,
@@ -2260,9 +2514,10 @@ class AppStateManager {
       this.clearSplashTimers();
       this.splashTransitionLocked = true;
       this.splashLoadingDelayed = false;
+      this.splashAnimationPending = false;
       this.pendingSplashAdvance = false;
       this.onboardingStep = targetStep;
-      if (targetStep === 'completed' && typeof localStorage !== 'undefined') {
+      if (targetStep === 'completed' && this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
         localStorage.setItem('meow_onboarding_done', 'true');
       }
       this.notify();
@@ -2274,6 +2529,9 @@ class AppStateManager {
     success: boolean;
     errorMessage?: string;
   }> {
+    if (!this.canSyncRemotely()) {
+      return { success: false, errorMessage: 'Preview mode active.' };
+    }
     if (this.isSupabasePasswordRecoveryState || isSupabasePasswordRecoveryActive()) {
       return {
         success: false,
@@ -2328,12 +2586,13 @@ class AppStateManager {
       this.clearSplashTimers();
       this.splashTransitionLocked = true;
       this.splashLoadingDelayed = false;
+      this.splashAnimationPending = false;
       this.pendingSplashAdvance = false;
     }
     this.onboardingStep = targetStep;
     if (
       targetStep === 'completed' &&
-      !this.isOnboardingPreviewSession &&
+      this.canPersistLocalStorage() &&
       typeof localStorage !== 'undefined'
     ) {
       localStorage.setItem('meow_onboarding_done', 'true');
@@ -2374,7 +2633,7 @@ class AppStateManager {
     const trimmedUrl = (url || '').trim();
     if (
       !trimmedUrl ||
-      this.isOnboardingPreviewSession ||
+      !this.canSyncRemotely() ||
       !isSupabaseConfigured() ||
       !isSafeDeepLink(trimmedUrl) ||
       !isSupabaseAuthCallbackUrl(trimmedUrl)
@@ -2412,6 +2671,7 @@ class AppStateManager {
           this.clearSplashTimers();
           this.splashTransitionLocked = true;
           this.splashLoadingDelayed = false;
+          this.splashAnimationPending = false;
           this.onboardingStep = 'auth_method';
         }
         this.notify();
@@ -2477,6 +2737,16 @@ class AppStateManager {
   }
 
   public async signOutSupabaseAccount(): Promise<SupabaseBasicResult> {
+    if (this.isReviewOrPreviewMode()) {
+      this.isSettingsDrawerOpen = false;
+      this.isEditOwnerModalOpen = false;
+      this.exitAppPreviewMode();
+      return {
+        success: true,
+        message: 'تم الخروج من وضع المعاينة.',
+      };
+    }
+
     if (this.isOnboardingPreviewSession) {
       this.isSettingsDrawerOpen = false;
       this.isEditOwnerModalOpen = false;
@@ -2581,15 +2851,15 @@ class AppStateManager {
     const next = Boolean(enabled);
     this.notificationsEnabled = next;
     this.user.notificationsEnabled = next;
-    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       localStorage.setItem('meow_notifications_enabled', next ? 'true' : 'false');
     }
-    if (next) {
+    if (next && this.canSyncRemotely()) {
       void requestBrowserNotificationPermission();
     }
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void this.persistSupabasePreferences({ notificationsEnabled: next });
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void syncUserProfileToFirestore(this.user).catch((err) =>
         console.warn('Firestore profile notification pref sync skipped:', err)
       );
@@ -2639,12 +2909,12 @@ class AppStateManager {
     };
     this.notifications = [notif, ...this.notifications.filter((n) => n.id !== notif.id)].slice(0, 60);
     this.persistNotifications();
-    if (!isSupabaseConfigured()) {
+    if (this.canSyncToFirestore()) {
       void syncNotificationToFirestore(notif).catch((err) =>
         console.warn('Firestore notification sync skipped:', err)
       );
     }
-    if (this.notificationsEnabled && !notif.read) {
+    if (this.notificationsEnabled && !notif.read && this.canSyncRemotely()) {
       void showSystemNotification(notif);
     }
     this.notify();
@@ -2668,7 +2938,7 @@ class AppStateManager {
         n.read = true;
         changed = true;
         supabaseMarkedIds.push(n.id);
-        if (!isSupabaseConfigured()) {
+        if (this.canSyncToFirestore()) {
           void syncNotificationToFirestore(n).catch((err) =>
             console.warn('Firestore notification read sync skipped:', err)
           );
@@ -2678,11 +2948,7 @@ class AppStateManager {
     if (readIdsAdded) {
       this.persistReadNotificationIds();
     }
-    if (
-      supabaseMarkedIds.length > 0 &&
-      this.isSupabaseAuthenticated() &&
-      !this.isOnboardingPreviewSession
-    ) {
+    if (supabaseMarkedIds.length > 0 && this.canSyncToSupabase()) {
       void markNotificationsReadInSupabase(this.user.id, supabaseMarkedIds);
     }
     if (changed) {
@@ -2715,9 +2981,9 @@ class AppStateManager {
     this.persistReadNotificationIds();
     this.notifications = this.notifications.filter((n) => n.id !== notificationId);
     this.persistNotifications();
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void dismissNotificationInSupabase(this.user.id, notificationId);
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void deleteNotificationFromFirestore(notificationId).catch((err) =>
         console.warn('Firestore notification delete skipped:', err)
       );
@@ -2726,7 +2992,7 @@ class AppStateManager {
   }
 
   public async refreshFeed(sourceTab?: 'mating' | 'adoption' | 'chat'): Promise<void> {
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession && this.supabaseAuthUserId) {
+    if (this.canSyncToSupabase() && this.supabaseAuthUserId) {
       await this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
     }
     if (sourceTab === 'mating' || sourceTab === 'adoption' || !sourceTab) {
@@ -2861,7 +3127,7 @@ class AppStateManager {
     }
 
     if (mode === 'login') {
-      if (typeof localStorage !== 'undefined') {
+      if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
         try {
           const raw = localStorage.getItem('meow_accounts_v1');
           const accounts = raw ? (JSON.parse(raw) as Record<string, Partial<UserProfile>>) : {};
@@ -2894,20 +3160,24 @@ class AppStateManager {
       this.persistOwnerProfileToLocalStorage();
       this.ownerDetailsCompleted = true;
       this.onboardingStep = 'completed';
-      if (!this.isOnboardingPreviewSession && typeof localStorage !== 'undefined') {
+      if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
         localStorage.setItem('meow_onboarding_done', 'true');
       }
-      void syncUserProfileToFirestore(this.user).catch((err) =>
-        console.warn('Firestore profile sync skipped:', err)
-      );
+      if (this.canSyncToFirestore()) {
+        void syncUserProfileToFirestore(this.user).catch((err) =>
+          console.warn('Firestore profile sync skipped:', err)
+        );
+      }
       this.notify();
       return true;
     }
 
     this.onboardingStep = 'owner_details';
-    void syncUserProfileToFirestore(this.user).catch((err) =>
-      console.warn('Firestore profile sync skipped:', err)
-    );
+    if (this.canSyncToFirestore()) {
+      void syncUserProfileToFirestore(this.user).catch((err) =>
+        console.warn('Firestore profile sync skipped:', err)
+      );
+    }
     this.notify();
     return true;
   }
@@ -3029,12 +3299,12 @@ class AppStateManager {
 
     this.recalculateAllCompatibilities();
     this.onboardingStep = 'has_pet';
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void this.persistSupabaseAccountBundle({
         adviceDismissed: this.isAdviceDismissed,
         onboardingDone: false,
       });
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void syncUserProfileToFirestore(this.user).catch((err) =>
         console.warn('Firestore profile sync skipped:', err)
       );
@@ -3057,7 +3327,7 @@ class AppStateManager {
       village?: string;
     }
   ): Promise<{ success: boolean; errorMessage?: string }> {
-    if (this.isOnboardingPreviewSession || !isSupabaseConfigured()) {
+    if (!this.canSyncRemotely() || !isSupabaseConfigured()) {
       this.setOwnerDetailsCompleted(name, cityOrLoc, phone, gender, governorate, extraLoc);
       return { success: true };
     }
@@ -3154,7 +3424,7 @@ class AppStateManager {
     success: boolean;
     errorMessage?: string;
   }> {
-    if (this.isOnboardingPreviewSession || !isSupabaseConfigured()) {
+    if (!this.canSyncRemotely() || !isSupabaseConfigured()) {
       this.setOnboardingStep('completed');
       return { success: true };
     }
@@ -3190,7 +3460,7 @@ class AppStateManager {
         onboardingDone: true,
       };
     }
-    if (typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
       localStorage.setItem('meow_onboarding_done', 'true');
     }
     this.persistOfflineSnapshotForCurrentUser();
@@ -3220,6 +3490,7 @@ class AppStateManager {
     this.splashViewMounted = false;
     this.splashTransitionLocked = false;
     this.splashLoadingDelayed = false;
+    this.splashAnimationPending = false;
     this.deferredSplashTargetStep = null;
     if (!this.isOnboardingPreviewSession) {
       this.scheduleSplashAutoTransition();
@@ -3242,6 +3513,7 @@ class AppStateManager {
   }
 
   private computeDefaultSplashTarget(): OnboardingStep {
+    if (this.isInternalReviewMode()) return 'completed';
     if (this.isSupabasePasswordRecoveryState) return 'auth_method';
     if (this.deferredSplashTargetStep && this.deferredSplashTargetStep !== 'splash') {
       return this.deferredSplashTargetStep;
@@ -3250,6 +3522,7 @@ class AppStateManager {
       return this.ownerDetailsCompleted ? 'completed' : 'owner_details';
     }
     if (
+      this.canPersistLocalStorage() &&
       !isSupabaseConfigured() &&
       typeof localStorage !== 'undefined' &&
       localStorage.getItem('meow_onboarding_done') === 'true'
@@ -3260,7 +3533,7 @@ class AppStateManager {
   }
 
   private deferOrSetOnboardingStep(target: OnboardingStep): void {
-    if (this.onboardingStep === 'splash' && !this.isOnboardingPreviewSession) {
+    if (this.onboardingStep === 'splash' && this.canRunSplashTransition()) {
       this.deferredSplashTargetStep = target;
       this.tryFinalizeSplashTransition();
       return;
@@ -3272,29 +3545,48 @@ class AppStateManager {
     if (
       this.splashTransitionLocked ||
       this.onboardingStep !== 'splash' ||
-      this.isOnboardingPreviewSession
+      !this.canRunSplashTransition()
     ) {
       return;
     }
     this.splashTransitionLocked = true;
     this.clearSplashTimers();
     this.splashLoadingDelayed = false;
+    this.splashAnimationPending = false;
     this.pendingSplashAdvance = false;
     this.onboardingStep = this.computeDefaultSplashTarget();
     this.notify();
+  }
+
+  public setSplashAnimationPending(pending: boolean): void {
+    if (this.splashAnimationPending === pending) return;
+    this.splashAnimationPending = pending;
+    if (!pending) {
+      this.tryFinalizeSplashTransition();
+    }
+  }
+
+  public isSplashAnimationPending(): boolean {
+    return this.splashAnimationPending && this.onboardingStep === 'splash';
   }
 
   private tryFinalizeSplashTransition(): void {
     if (
       this.splashTransitionLocked ||
       this.onboardingStep !== 'splash' ||
-      this.isOnboardingPreviewSession
+      !this.canRunSplashTransition()
     ) {
       return;
     }
     const elapsed = Date.now() - this.splashStartedAt;
     const authReady = this.isSupabaseAuthReady && !this.isSupabaseProfileLoading;
-    if (elapsed >= SPLASH_MIN_DURATION_MS && authReady) {
+    const fixturesReady = !this.isInternalReviewMode() || this.previewFixturesLoaded;
+    if (
+      elapsed >= SPLASH_MIN_DURATION_MS &&
+      authReady &&
+      fixturesReady &&
+      !this.splashAnimationPending
+    ) {
       this.completeSplashTransition();
     }
   }
@@ -3309,7 +3601,7 @@ class AppStateManager {
 
   public scheduleSplashAutoTransition(): void {
     if (
-      this.isOnboardingPreviewSession ||
+      !this.canRunSplashTransition() ||
       this.onboardingStep !== 'splash' ||
       this.splashTransitionLocked ||
       this.splashMinTimer !== null
@@ -3326,13 +3618,19 @@ class AppStateManager {
       if (
         this.splashTransitionLocked ||
         this.onboardingStep !== 'splash' ||
-        this.isOnboardingPreviewSession
+        !this.canRunSplashTransition()
       ) {
         return;
       }
-      if (this.isSupabaseAuthReady && !this.isSupabaseProfileLoading) {
+      const fixturesReady = !this.isInternalReviewMode() || this.previewFixturesLoaded;
+      if (
+        this.isSupabaseAuthReady &&
+        !this.isSupabaseProfileLoading &&
+        fixturesReady &&
+        !this.splashAnimationPending
+      ) {
         this.completeSplashTransition();
-      } else {
+      } else if (!this.isSupabaseAuthReady || this.isSupabaseProfileLoading) {
         this.splashLoadingDelayed = true;
         this.notify();
       }
@@ -3343,10 +3641,12 @@ class AppStateManager {
       if (
         this.splashTransitionLocked ||
         this.onboardingStep !== 'splash' ||
-        this.isOnboardingPreviewSession
+        !this.canRunSplashTransition()
       ) {
         return;
       }
+      this.splashAnimationPending = false;
+      this.previewFixturesLoaded = true;
       this.isSupabaseAuthReady = true;
       this.isSupabaseProfileLoading = false;
       this.completeSplashTransition();
@@ -3354,6 +3654,9 @@ class AppStateManager {
   }
 
   public setOnboardingStep(step: OnboardingStep): void {
+    if (this.isReviewOrPreviewMode()) {
+      return;
+    }
     if (
       step !== 'splash' &&
       this.onboardingStep === 'splash' &&
@@ -3362,6 +3665,7 @@ class AppStateManager {
       const elapsed = Date.now() - this.splashStartedAt;
       if (
         elapsed < SPLASH_MIN_DURATION_MS ||
+        this.splashAnimationPending ||
         (isSupabaseConfigured() && (!this.isSupabaseAuthReady || this.isSupabaseProfileLoading))
       ) {
         this.deferredSplashTargetStep = step;
@@ -3422,12 +3726,13 @@ class AppStateManager {
       this.clearSplashTimers();
       this.splashTransitionLocked = true;
       this.splashLoadingDelayed = false;
+      this.splashAnimationPending = false;
     }
-    if (step === 'completed' && !this.isOnboardingPreviewSession) {
+    if (step === 'completed' && this.canPersistLocalStorage()) {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('meow_onboarding_done', 'true');
       }
-      if (this.isSupabaseAuthenticated()) {
+      if (this.canSyncToSupabase()) {
         void this.persistSupabasePreferences({ onboardingDone: true });
       }
     }
@@ -3435,14 +3740,18 @@ class AppStateManager {
   }
 
   public restartOnboarding(): void {
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.isReviewOrPreviewMode()) {
+      this.exitAppPreviewMode();
+      return;
+    }
+    if (this.canSyncToSupabase()) {
       void this.signOutSupabaseAccount();
       return;
     }
     this.authenticatedGoogleAccount = null;
     this.termsAcceptedInOnboarding = false;
     this.ownerDetailsCompleted = false;
-    if (!this.isOnboardingPreviewSession && typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
       localStorage.removeItem('meow_onboarding_done');
     }
     this.resetSplashState();
@@ -3497,13 +3806,18 @@ class AppStateManager {
     if (ota && !ota.mandatory) {
       const key = this.buildOtaDismissKey(ota);
       this.otaUpdateDismissedVersion = key;
-      writeStoredDismissedOtaVersion(key);
+      if (this.canPersistLocalStorage()) {
+        writeStoredDismissedOtaVersion(key);
+      }
     }
     this.isOtaNoticeVisible = false;
     this.notify();
   }
 
   public async checkForAppUpdates(interactive = false): Promise<UpdateCheckResult> {
+    if (this.isReviewOrPreviewMode()) {
+      return this.updateCheckResult;
+    }
     if (this.isCheckingUpdates) return this.updateCheckResult;
     this.isCheckingUpdates = true;
     this.lastOtaCheckAtMs = Date.now();
@@ -3515,7 +3829,9 @@ class AppStateManager {
     try {
       const result = await checkForUpdates();
       this.updateCheckResult = result;
-      this.otaUpdateDismissedVersion = readStoredDismissedOtaVersion();
+      this.otaUpdateDismissedVersion = this.canPersistLocalStorage()
+        ? readStoredDismissedOtaVersion()
+        : null;
 
       if (
         result.apkUpdate &&
@@ -3590,7 +3906,9 @@ class AppStateManager {
     ota: OtaManifest,
     opts?: { interactive?: boolean }
   ): Promise<boolean> {
-    if (!ota || this.isApplyingOtaUpdate) return false;
+    if (this.isReviewOrPreviewMode() || !ota || this.isApplyingOtaUpdate) {
+      return false;
+    }
     const attemptKey = this.buildOtaDismissKey(ota);
 
     if (this.isOtaStagedForRestart && this.stagedOtaVersion === ota.version) {
@@ -3649,13 +3967,14 @@ class AppStateManager {
   }
 
   public async applyOtaUpdateNow(): Promise<void> {
+    if (this.isReviewOrPreviewMode()) return;
     const ota = this.updateCheckResult.otaUpdate;
     if (!ota) return;
     await this.stageOtaUpdateInBackground(ota, { interactive: true });
   }
 
   public async restartForStagedOtaUpdate(): Promise<void> {
-    if (!this.isOtaStagedForRestart) return;
+    if (this.isReviewOrPreviewMode() || !this.isOtaStagedForRestart) return;
     const res = await reloadAppToApplyStagedUpdate();
     if (!res.success) {
       this.updateActionFeedback = {
@@ -3673,10 +3992,10 @@ class AppStateManager {
 
   public dismissAdvice(): void {
     this.isAdviceDismissed = true;
-    if (typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
       localStorage.setItem('meow_advice_dismissed', 'true');
     }
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void this.persistSupabasePreferences({ adviceDismissed: true });
     }
     this.notify();
@@ -3713,7 +4032,9 @@ class AppStateManager {
 
   public requestClinicNotify(): void {
     this.clinicNotifyRequested = true;
-    writeStoredBooleanFlag(CLINIC_NOTIFY_STORAGE_KEY, true);
+    if (this.canPersistLocalStorage()) {
+      writeStoredBooleanFlag(CLINIC_NOTIFY_STORAGE_KEY, true);
+    }
   }
 
   public isStoreNotifyRequested(): boolean {
@@ -3722,7 +4043,9 @@ class AppStateManager {
 
   public requestStoreNotify(): void {
     this.storeNotifyRequested = true;
-    writeStoredBooleanFlag(STORE_NOTIFY_STORAGE_KEY, true);
+    if (this.canPersistLocalStorage()) {
+      writeStoredBooleanFlag(STORE_NOTIFY_STORAGE_KEY, true);
+    }
   }
 
   public setCurrentTab(tab: MainTab): void {
@@ -4223,7 +4546,7 @@ class AppStateManager {
   }
 
   private persistCelebratedApprovals(): void {
-    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem(
           'meow_celebrated_approvals_v1',
@@ -4245,9 +4568,9 @@ class AppStateManager {
     this.activeConfettiBurstKey = key;
     this.persistCelebratedApprovals();
     if (conv.requestId) {
-      if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+      if (this.canSyncToSupabase()) {
         void markContactRequestCelebratedInSupabase(conv.requestId, this.user.id);
-      } else {
+      } else if (this.canSyncToFirestore()) {
         void markMatingCelebratedInFirestore(conv.requestId).catch((err) =>
           console.warn('Firestore mating celebration sync skipped:', err)
         );
@@ -4318,7 +4641,7 @@ class AppStateManager {
           true
         );
         this.triggerMatingCelebrationIfNeeded(conv);
-        if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+        if (this.canSyncToSupabase()) {
           void markConversationReadInSupabase(conv.id);
         }
       }
@@ -4331,7 +4654,7 @@ class AppStateManager {
     if (!conv) return false;
     const nextMuted = !conv.isMuted;
     conv.isMuted = nextMuted;
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void setConversationMutedInSupabase(id, this.user.id, nextMuted);
     }
     this.notify();
@@ -4349,7 +4672,9 @@ class AppStateManager {
     } else {
       this.chatDraftsByConvId.set(convId, text);
     }
-    writeStoredChatDrafts(this.chatDraftsByConvId);
+    if (this.canPersistLocalStorage()) {
+      writeStoredChatDrafts(this.chatDraftsByConvId);
+    }
   }
 
   public pinConversation(id: string): void {
@@ -4357,7 +4682,7 @@ class AppStateManager {
     if (!conv) return;
     conv.isPinned = true;
     conv.pinnedAt = Date.now();
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void setConversationPinnedInSupabase(id, this.user.id, true);
     }
     this.notify();
@@ -4368,7 +4693,7 @@ class AppStateManager {
     if (!conv) return;
     conv.isPinned = false;
     conv.pinnedAt = undefined;
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void setConversationPinnedInSupabase(id, this.user.id, false);
     }
     this.notify();
@@ -4409,7 +4734,7 @@ class AppStateManager {
     if (this.pendingDeleteConversationId === id) {
       this.pendingDeleteConversationId = null;
     }
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void hideConversationInSupabase(id);
     }
     this.notify();
@@ -5489,7 +5814,7 @@ class AppStateManager {
       targetPet.adoptionType = 'individual';
       targetPet.alsoListedIndividually = false;
       this.recalculateAllCompatibilities();
-      if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+      if (this.canSyncToSupabase()) {
         void upsertPetInSupabase(targetPet, this.user.id).then((res) => {
           if (!res.success) {
             targetPet.status = prevStatus;
@@ -5523,7 +5848,7 @@ class AppStateManager {
       if (pet && pet.status === 'adoption') {
         pet.adoptionType = 'individual';
         pet.alsoListedIndividually = false;
-        if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+        if (this.canSyncToSupabase()) {
           void upsertPetInSupabase(pet, this.user.id);
         }
         this.notify();
@@ -5572,7 +5897,7 @@ class AppStateManager {
     });
     this.pendingGroupChoicePetId = null;
     this.recalculateAllCompatibilities();
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       if (previousGroupId) {
         void removeGroupAdoptionInSupabase({
           groupPetId: previousGroupId,
@@ -5783,7 +6108,7 @@ class AppStateManager {
       createdAt: new Date().toISOString().split('T')[0],
     };
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void saveGroupAdoptionInSupabase({
         groupPet: this.userGroupAdoptionListing,
         members,
@@ -5818,7 +6143,7 @@ class AppStateManager {
 
     if (this.savedPetIds.has(groupId)) {
       this.savedPetIds.delete(groupId);
-      if (typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
+      if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
         localStorage.setItem('meow_saved_pets', JSON.stringify(Array.from(this.savedPetIds)));
       }
     }
@@ -5831,7 +6156,7 @@ class AppStateManager {
     this.groupEditorPreselectIds = [];
     this.groupEditorPublishMode = 'group_only';
     this.recalculateAllCompatibilities();
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void removeGroupAdoptionInSupabase({
         groupPetId: groupId,
         ownerId: this.user.id,
@@ -5863,7 +6188,7 @@ class AppStateManager {
 
     if (this.savedPetIds.has(groupId)) {
       this.savedPetIds.delete(groupId);
-      if (typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
+      if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
         localStorage.setItem('meow_saved_pets', JSON.stringify(Array.from(this.savedPetIds)));
       }
     }
@@ -5876,7 +6201,7 @@ class AppStateManager {
     this.groupEditorPreselectIds = [];
     this.groupEditorPublishMode = 'group_only';
     this.recalculateAllCompatibilities();
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void removeGroupAdoptionInSupabase({
         groupPetId: groupId,
         ownerId: this.user.id,
@@ -5904,7 +6229,7 @@ class AppStateManager {
       pet.alsoListedIndividually = false;
     }
     this.recalculateAllCompatibilities();
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void upsertPetInSupabase(pet, this.user.id);
     }
     this.notify();
@@ -5929,7 +6254,7 @@ class AppStateManager {
         p.alsoListedIndividually = false;
       });
       this.userGroupAdoptionListing = null;
-      if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+      if (this.canSyncToSupabase()) {
         void removeGroupAdoptionInSupabase({
           groupPetId: oldGroupId,
           ownerId: this.user.id,
@@ -5957,7 +6282,7 @@ class AppStateManager {
         p.alsoListedIndividually = false;
       });
       this.userGroupAdoptionListing = null;
-      if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+      if (this.canSyncToSupabase()) {
         void removeGroupAdoptionInSupabase({
           groupPetId: oldGroupId,
           ownerId: this.user.id,
@@ -6140,9 +6465,9 @@ class AppStateManager {
     const { candidate, isEdit } = this.buildPetCandidate(petData);
     this.commitPetLocally(candidate, isEdit);
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void upsertPetInSupabase(candidate, this.user.id);
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void syncPetToFirestore(candidate).catch((err) =>
         console.warn('Firestore pet sync skipped:', err)
       );
@@ -6157,7 +6482,7 @@ class AppStateManager {
   ): Promise<{ success: boolean; pet?: Pet; errorMessage?: string }> {
     const { candidate, isEdit } = this.buildPetCandidate(petData);
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       if (this.isOfflineState || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
         this.isOfflineState = true;
         this.notify();
@@ -6192,7 +6517,7 @@ class AppStateManager {
     }
 
     this.commitPetLocally(candidate, isEdit);
-    if (!isSupabaseConfigured()) {
+    if (this.canSyncToFirestore()) {
       void syncPetToFirestore(candidate).catch((err) =>
         console.warn('Firestore pet sync skipped:', err)
       );
@@ -6231,9 +6556,9 @@ class AppStateManager {
     if (this.pendingStatusChange?.petId === petId) this.pendingStatusChange = null;
     this.removePetFromGroupListing(petId);
     this.recalculateAllCompatibilities();
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void softDeletePetInSupabase(petId, this.user.id);
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void deletePetFromFirestore(petId).catch((err) =>
         console.warn('Firestore pet delete sync skipped:', err)
       );
@@ -6331,7 +6656,7 @@ class AppStateManager {
       pet.alsoListedIndividually = false;
     }
     this.recalculateAllCompatibilities();
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void upsertPetInSupabase(pet, this.user.id).then((res) => {
         if (!res.success) {
           pet.status = prevStatus;
@@ -6375,7 +6700,7 @@ class AppStateManager {
       };
     }
 
-    if (typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
       localStorage.setItem('meow_show_phone_in_profile', next ? 'true' : 'false');
       if (this.authenticatedGoogleAccount?.uid) {
         try {
@@ -6391,9 +6716,9 @@ class AppStateManager {
       }
     }
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void this.persistSupabasePreferences({ showPhoneInProfile: next });
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void syncUserProfileToFirestore(this.user).catch((err) =>
         console.warn('Firestore privacy sync skipped:', err)
       );
@@ -6433,10 +6758,10 @@ class AppStateManager {
       this.userGroupAdoptionListing.ownerPrivacy = mode;
       this.userGroupAdoptionListing.ownerShowPhone = show;
     }
-    if (typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
       localStorage.setItem('meow_show_phone_in_profile', show ? 'true' : 'false');
     }
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void this.persistSupabasePreferences({ showPhoneInProfile: show });
     }
     this.notify();
@@ -6535,12 +6860,12 @@ class AppStateManager {
 
     this.persistOwnerProfileToLocalStorage();
     this.recalculateAllCompatibilities();
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void this.persistSupabaseAccountBundle({
         adviceDismissed: this.isAdviceDismissed,
         onboardingDone: this.onboardingStep === 'completed',
       });
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void syncUserProfileToFirestore(this.user).catch((err) =>
         console.warn('Firestore profile sync skipped:', err)
       );
@@ -6563,7 +6888,7 @@ class AppStateManager {
       village?: string;
     }
   ): Promise<{ success: boolean; errorMessage?: string }> {
-    if (this.isOnboardingPreviewSession || !isSupabaseConfigured() || !this.isSupabaseAuthenticated()) {
+    if (!this.canSyncRemotely() || !isSupabaseConfigured() || !this.canSyncToSupabase()) {
       this.updateUserInfo(name, city, phone, gender, governorate, extraLoc);
       return { success: true };
     }
@@ -6690,7 +7015,7 @@ class AppStateManager {
       return newRequest;
     }
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       if (isMating && !userPet?.id) {
         return newRequest;
       }
@@ -6716,7 +7041,7 @@ class AppStateManager {
 
     this.contactRequests.unshift(newRequest);
     this.selectedPetForRequest = null;
-    if (!isSupabaseConfigured()) {
+    if (this.canSyncToFirestore()) {
       void syncContactRequestToFirestore(newRequest).catch((err) =>
         console.warn('Firestore contact request sync skipped:', err)
       );
@@ -6768,7 +7093,7 @@ class AppStateManager {
       timestamp: 'الآن',
     };
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       if (this.isOfflineState || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
         this.isOfflineState = true;
         this.notify();
@@ -6807,7 +7132,7 @@ class AppStateManager {
 
     this.contactRequests.unshift(newRequest);
     this.selectedPetForRequest = null;
-    if (!isSupabaseConfigured()) {
+    if (this.canSyncToFirestore()) {
       void syncContactRequestToFirestore(newRequest).catch((err) =>
         console.warn('Firestore contact request sync skipped:', err)
       );
@@ -6819,7 +7144,7 @@ class AppStateManager {
   private markMatingGreetingSent(requestId: string): void {
     if (!requestId) return;
     this.sentMatingGreetingRequestIds.add(requestId);
-    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem(
           SENT_MATING_GREETINGS_STORAGE_KEY,
@@ -6873,7 +7198,7 @@ class AppStateManager {
     conv.updatedAt = nowMs;
     this.notify();
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       const sendRes = await sendExtendedChatMessageInSupabase({
         id: greetingMsg.id,
         conversationId: conv.id,
@@ -6890,7 +7215,7 @@ class AppStateManager {
           this.notify();
         }
       }
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void syncChatMessageToFirestore(conv.id, greetingMsg).catch((err) =>
         console.warn('Firestore auto greeting sync skipped:', err)
       );
@@ -6950,7 +7275,7 @@ class AppStateManager {
     this.processedRequestStatuses[req.id] = 'accepted';
     this.persistProcessedRequestStatuses();
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       this.markNotificationsReadWhere((n) => n.targetRequestId === req.id, true);
       void respondContactRequestInSupabase(req.id, this.user.id, 'accepted').then(async (res) => {
         if (!res.success) {
@@ -7066,7 +7391,7 @@ class AppStateManager {
     const celebrated = this.triggerMatingCelebrationIfNeeded(conv);
     void this.sendAutoMatingGreetingOnce(req, conv);
 
-    if (!isSupabaseConfigured()) {
+    if (this.canSyncToFirestore()) {
       void syncContactRequestToFirestore(req).catch((err) =>
         console.warn('Firestore approve request sync skipped:', err)
       );
@@ -7107,7 +7432,7 @@ class AppStateManager {
     this.processedRequestStatuses[req.id] = 'rejected';
     this.persistProcessedRequestStatuses();
     this.markNotificationsReadWhere((n) => n.targetRequestId === req.id, true);
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void respondContactRequestInSupabase(req.id, this.user.id, 'rejected').then((res) => {
         if (!res.success) {
           req.status = prevStatus;
@@ -7120,7 +7445,7 @@ class AppStateManager {
           this.notify();
         }
       });
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void syncContactRequestToFirestore(req).catch((err) =>
         console.warn('Firestore reject request sync skipped:', err)
       );
@@ -7135,7 +7460,7 @@ class AppStateManager {
     }
     req.isWithdrawn = true;
     req.status = 'rejected';
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void withdrawContactRequestInSupabase(req.id, this.user.id).then((res) => {
         if (!res.success) {
           req.isWithdrawn = false;
@@ -7171,7 +7496,7 @@ class AppStateManager {
     } else {
       this.savedPetIds.add(petId);
     }
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void toggleSavedPetInSupabase(this.user.id, petId, shouldSave).then((res) => {
         if (!res.success) {
           if (wasSaved) {
@@ -7190,7 +7515,7 @@ class AppStateManager {
           }
         }
       });
-    } else if (typeof window !== 'undefined') {
+    } else if (this.canPersistLocalStorage() && typeof window !== 'undefined') {
       localStorage.setItem('meow_saved_pets', JSON.stringify(Array.from(this.savedPetIds)));
     }
     if (!opts?.silent) {
@@ -7317,10 +7642,7 @@ class AppStateManager {
         createdAtMs: nowMs,
         isFromUser: true,
         status: 'sent',
-        localStatus:
-          this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession
-            ? 'sending'
-            : 'sent',
+        localStatus: this.canSyncToSupabase() ? 'sending' : 'sent',
       };
     } else {
       newMsg = {
@@ -7347,10 +7669,7 @@ class AppStateManager {
         createdAtMs: nowMs,
         isFromUser: true,
         status: 'sent',
-        localStatus:
-          this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession
-            ? 'sending'
-            : 'sent',
+        localStatus: this.canSyncToSupabase() ? 'sending' : 'sent',
       };
     }
 
@@ -7368,7 +7687,7 @@ class AppStateManager {
     conv.lastMessageTime = 'الآن';
     conv.updatedAt = nowMs;
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void sendExtendedChatMessageInSupabase({
         id: newMsg.id,
         conversationId: conv.id,
@@ -7396,15 +7715,19 @@ class AppStateManager {
         }
         this.notify();
       });
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void syncChatMessageToFirestore(conv.id, newMsg).catch((err) =>
         console.warn('Firestore message sync skipped:', err)
       );
     }
     this.notify();
 
-    // Auto reply simulation strictly limited to local unauthenticated DEV sandbox mode
-    if (import.meta.env.DEV && !this.isSupabaseAuthenticated()) {
+    // Auto reply simulation strictly limited to local unauthenticated DEV/review sandbox mode
+    if (
+      (import.meta.env.DEV ||
+        (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__)) &&
+      !this.isSupabaseAuthenticated()
+    ) {
       setTimeout(() => {
         if (
           !this.isUserBlocked(conv.otherUserId) &&
@@ -7504,7 +7827,7 @@ class AppStateManager {
         ? `${(blob.size / (1024 * 1024)).toFixed(1)} MB`
         : `${Math.max(1, Math.round(blob.size / 1024))} KB`;
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       const uploadRes = await uploadChatMediaInSupabase({
         conversationId: conv.id,
         senderId: this.user.id,
@@ -7557,7 +7880,7 @@ class AppStateManager {
     targetMsg.localError = undefined;
     this.notify();
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       const res = await sendExtendedChatMessageInSupabase({
         id: targetMsg.id,
         conversationId: conv.id,
@@ -7593,11 +7916,7 @@ class AppStateManager {
       return { success: false, errorMessage: 'مش متاح مسح الرسالة دي.' };
     }
 
-    if (
-      this.isSupabaseAuthenticated() &&
-      !this.isOnboardingPreviewSession &&
-      msg.localStatus !== 'failed'
-    ) {
+    if (this.canSyncToSupabase() && msg.localStatus !== 'failed') {
       const res = await softDeleteMessageInSupabase(msg.id, this.user.id);
       if (!res.success) {
         this.pushActionFeedback(
@@ -7633,6 +7952,7 @@ class AppStateManager {
     const conv = this.conversations.find((c) => c.id === conversationId);
     const msg = conv?.messages.find((m) => m.id === messageId);
     if (!msg?.storagePath) return msg?.fileUrl || null;
+    if (!this.canSyncToSupabase()) return msg.fileUrl || null;
     const signed = await resolveChatMediaSignedUrl(msg.storagePath);
     if (signed) {
       msg.fileUrl = signed;
@@ -7660,7 +7980,7 @@ class AppStateManager {
       stickerId,
       ...this.recentStickerIds.filter((id) => id !== stickerId),
     ].slice(0, 18);
-    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem(
           RECENT_STICKERS_STORAGE_KEY,
@@ -7680,7 +8000,7 @@ class AppStateManager {
     } else {
       this.favoriteStickerIds = [stickerId, ...this.favoriteStickerIds];
     }
-    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem(
           FAVORITE_STICKERS_STORAGE_KEY,
@@ -7699,7 +8019,7 @@ class AppStateManager {
       id: generateUuid(),
     };
     this.healthRecords.unshift(newRecord);
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void addHealthRecordInSupabase(record, this.user.id).then((res) => {
         if (res.success && res.data) {
           const idx = this.healthRecords.findIndex((r) => r.id === newRecord.id);
@@ -7728,7 +8048,7 @@ class AppStateManager {
     }
     const cleanTitle = (title || 'ملصق مخصص').trim() || 'ملصق مخصص';
 
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       const res = await addCustomStickerInSupabase({
         userId: this.user.id,
         imageUrl: cleanUrl,
@@ -7752,7 +8072,7 @@ class AppStateManager {
       createdAt: new Date().toISOString(),
     };
     this.customStickers = [localSticker, ...this.customStickers];
-    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem('meow_custom_stickers_v1', JSON.stringify(this.customStickers));
       } catch {
@@ -7765,9 +8085,9 @@ class AppStateManager {
 
   public async removeCustomSticker(stickerId: string): Promise<void> {
     this.customStickers = this.customStickers.filter((s) => s.id !== stickerId);
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       await deleteCustomStickerInSupabase(this.user.id, stickerId);
-    } else if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    } else if (this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem('meow_custom_stickers_v1', JSON.stringify(this.customStickers));
       } catch {
@@ -7788,7 +8108,11 @@ class AppStateManager {
       return { success: false, errorMessage: 'يرجى كتابة الموضوع وتفاصيل الرسالة أولاً.' };
     }
 
-    if (isSupabaseConfigured() && !this.isOnboardingPreviewSession) {
+    if (this.isReviewOrPreviewMode()) {
+      return { success: true };
+    }
+
+    if (isSupabaseConfigured() && this.canSyncRemotely()) {
       if (!this.isSupabaseAuthenticated() || !this.supabaseAuthUserId) {
         return {
           success: false,
@@ -7817,7 +8141,7 @@ class AppStateManager {
 
   // BLOCKED USERS METHODS
   private persistBlockedUsers(): void {
-    if (typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
       localStorage.setItem('meow_blocked_users', JSON.stringify(this.blockedUsers));
     }
   }
@@ -7852,9 +8176,9 @@ class AppStateManager {
       };
       this.blockedUsers.unshift(blockedEntry);
       this.persistBlockedUsers();
-      if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+      if (this.canSyncToSupabase()) {
         void syncBlockInSupabase(this.user.id, blockedEntry, false);
-      } else if (!isSupabaseConfigured()) {
+      } else if (this.canSyncToFirestore()) {
         void syncBlockedUserToFirestore(blockedEntry, false).catch((err) =>
           console.warn('Firestore block sync skipped:', err)
         );
@@ -7888,9 +8212,9 @@ class AppStateManager {
     this.blockedUsers = this.blockedUsers.filter((u) => u.userId !== userId);
     this.persistBlockedUsers();
     if (existing) {
-      if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+      if (this.canSyncToSupabase()) {
         void syncBlockInSupabase(this.user.id, existing, true);
-      } else if (!isSupabaseConfigured()) {
+      } else if (this.canSyncToFirestore()) {
         void syncBlockedUserToFirestore(existing, true).catch((err) =>
           console.warn('Firestore unblock sync skipped:', err)
         );
@@ -7901,7 +8225,7 @@ class AppStateManager {
 
   // REPORTS METHODS (Honest storage with pending_review status)
   private persistReports(): void {
-    if (typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
       try {
         localStorage.setItem('meow_reports_v1', JSON.stringify(this.reports));
       } catch {
@@ -7946,9 +8270,9 @@ class AppStateManager {
     };
     this.reports.unshift(record);
     this.persistReports();
-    if (this.isSupabaseAuthenticated() && !this.isOnboardingPreviewSession) {
+    if (this.canSyncToSupabase()) {
       void createReportInSupabase(this.user.id, record);
-    } else if (!isSupabaseConfigured()) {
+    } else if (this.canSyncToFirestore()) {
       void syncReportToFirestore(record).catch((err) =>
         console.warn('Firestore report sync skipped:', err)
       );

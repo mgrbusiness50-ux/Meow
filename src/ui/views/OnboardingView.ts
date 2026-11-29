@@ -40,6 +40,7 @@ import {
   revokeSafeObjectPreviewUrl,
 } from '../../utils/imageUpload.ts';
 import { sanitizeOAuthDisplayName } from '../../utils/authHelpers.ts';
+import { startSplashWinkSequence } from '../../utils/splashTransition.ts';
 
 const SPLASH_LOGO_URL = '/assets/meow-logo.png';
 
@@ -223,6 +224,9 @@ function releaseOnboardingPreviewUrl(url: string | null): void {
 }
 
 function getSafeSessionStorage(): Storage | null {
+  if (!state.canPersistLocalStorage()) {
+    return null;
+  }
   try {
     if (typeof window !== 'undefined' && window.sessionStorage) {
       return window.sessionStorage;
@@ -234,6 +238,9 @@ function getSafeSessionStorage(): Storage | null {
 }
 
 function getSafeLocalStorage(): Storage | null {
+  if (!state.canPersistLocalStorage()) {
+    return null;
+  }
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       return window.localStorage;
@@ -693,7 +700,7 @@ export function renderOnboardingView(): string {
       ${renderPawBackdrop()}
 
       <!-- Minimal Step Dots Navigation (no skip button) -->
-      <div class="w-full max-w-md flex items-center justify-center pt-1 pb-1 sm:pb-2 relative z-10 shrink-0">
+      <div id="onboarding-step-dots-bar" class="w-full max-w-md flex items-center justify-center pt-1 pb-1 sm:pb-2 relative z-10 shrink-0">
         <div class="flex items-center gap-1.5">
           ${renderStepDots(step)}
         </div>
@@ -820,23 +827,12 @@ function renderStepContent(step: OnboardingStep): string {
   }
 }
 
-export function renderSplashLoadingIndicatorHtml(isDelayed: boolean): string {
-  if (!isDelayed) return '';
-  return `
-    <div
-      id="splash-loading-indicator"
-      class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/85 border border-[#d6c7b2]/70 shadow-sm text-xs font-bold text-[#786555] font-baloo animate-fade-in"
-      role="status"
-      aria-live="polite"
-    >
-      <span class="w-2 h-2 rounded-full bg-[#e67e22] animate-ping"></span>
-      <span>جاري تجهيز الحساب...</span>
-    </div>
-  `;
+export function renderSplashLoadingIndicatorHtml(_isDelayed: boolean): string {
+  return '';
 }
 
 // -------------------------------------------------------------
-// Step 1: Splash Screen (Minimum 7000ms + automatic transition)
+// Step 1: Splash Screen (Minimum 2000ms + Single Wink + Sync Transition)
 // -------------------------------------------------------------
 function renderSplashScreen(): string {
   const isDelayed = state.isSplashLoadingDelayed();
@@ -857,18 +853,32 @@ function renderSplashScreen(): string {
           class="absolute w-52 h-52 sm:w-72 sm:h-72 rounded-full bg-[#F7E1C3] blur-[40px] opacity-40 -z-10"
           style="position: absolute; width: 13rem; height: 13rem; border-radius: 9999px; background-color: #F7E1C3; opacity: 0.4; filter: blur(40px); z-index: 0; pointer-events: none;"
         ></div>
-        <img
-          id="splash-logo-img"
-          alt="Meow Logo"
-          width="240"
-          height="218"
-          loading="eager"
-          decoding="sync"
-          fetchpriority="high"
-          class="relative z-10 w-48 sm:w-64 h-auto object-contain max-w-[68vw] sm:max-w-[80vw]"
-          style="position: relative; z-index: 1; width: 12rem; max-width: 68vw; height: auto; object-fit: contain; display: block; opacity: 1;"
-          src="${SPLASH_LOGO_URL}"
-        />
+        <div
+          id="splash-logo-stage"
+          class="relative z-10 w-48 sm:w-64 aspect-[240/218] max-w-[68vw] sm:max-w-[80vw] flex items-center justify-center"
+          style="position: relative; z-index: 1; width: 12rem; max-width: 68vw; aspect-ratio: 240 / 218; display: flex; align-items: center; justify-content: center;"
+        >
+          <img
+            id="splash-logo-img"
+            alt="Meow Logo"
+            width="240"
+            height="218"
+            loading="eager"
+            decoding="sync"
+            fetchpriority="high"
+            class="relative z-10 w-full h-full object-contain block"
+            style="position: relative; z-index: 1; width: 100%; height: 100%; object-fit: contain; display: block; opacity: 1;"
+            src="${SPLASH_LOGO_URL}"
+          />
+          <canvas
+            id="splash-logo-wink-canvas"
+            width="320"
+            height="291"
+            aria-hidden="true"
+            class="absolute inset-0 w-full h-full pointer-events-none opacity-0 transition-opacity duration-75"
+            style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; z-index: 2;"
+          ></canvas>
+        </div>
         <div id="splash-loading-slot" class="mt-6 min-h-[34px] flex items-center justify-center" style="margin-top: 1.5rem; min-height: 34px;">${renderSplashLoadingIndicatorHtml(isDelayed)}</div>
       </div>
 
@@ -890,17 +900,17 @@ function renderSplashScreen(): string {
 // -------------------------------------------------------------
 function renderWelcomeStep(): string {
   return `
-    <div class="flex-1 flex flex-col items-center justify-between py-1 sm:py-2 animate-fade-in">
+    <div id="welcome-step-container" class="flex-1 flex flex-col items-center justify-between py-1 sm:py-2">
       
       <!-- Top Official Logo -->
-      <header class="w-full pt-0.5 sm:pt-2 pb-1 sm:pb-2 flex flex-col items-center text-center animate-slide-up">
+      <header class="w-full pt-0.5 sm:pt-2 pb-1 sm:pb-2 flex flex-col items-center text-center">
         <div class="relative w-28 h-28 sm:w-44 sm:h-44 flex items-center justify-center">
-          <img alt="Meow Logo" class="w-28 sm:w-44 h-auto mx-auto object-contain drop-shadow-sm transition-transform duration-500" src="${WELCOME_LOGO_URL}">
+          <img id="welcome-logo-img" alt="Meow Logo" class="w-28 sm:w-44 h-auto mx-auto object-contain drop-shadow-sm transition-transform duration-500" src="${WELCOME_LOGO_URL}">
         </div>
       </header>
 
       <!-- Center Mascot Card & Headline -->
-      <div class="flex flex-col items-center text-center space-y-3.5 sm:space-y-6 my-auto animate-slide-up">
+      <div id="welcome-mascot-block" class="flex flex-col items-center text-center space-y-3.5 sm:space-y-6 my-auto">
         <div class="relative flex items-center justify-center">
           <div class="w-36 h-36 sm:w-48 sm:h-48 rounded-3xl overflow-hidden shadow-lg border-4 border-white/80 bg-white/40 flex items-center justify-center transition-transform duration-500">
             <img alt="Meow Mascot" class="w-full h-full object-cover" src="${MASCOT_IMG_URL}">
@@ -916,7 +926,7 @@ function renderWelcomeStep(): string {
       </div>
 
       <!-- Bottom Next CTA Button -->
-      <div class="w-full pt-2 sm:pt-4 flex justify-end animate-slide-up">
+      <div id="welcome-cta-block" class="w-full pt-2 sm:pt-4 flex justify-end">
         <button
           type="button"
           id="btn-welcome-next"
@@ -2288,9 +2298,16 @@ function renderPetDetailsStep(): string {
 // Attach Events
 // -------------------------------------------------------------
 export function attachOnboardingEvents(): void {
-  // Splash Screen automatically transitions after >=2000ms and auth readiness
+  // Splash Screen automatically plays single wink after 1s and transitions when >=2000ms, wink done, and auth ready
   if (state.getOnboardingStep() === 'splash') {
     state.scheduleSplashAutoTransition();
+    const splashImg = document.getElementById('splash-logo-img') as HTMLImageElement | null;
+    const winkCanvas = document.getElementById('splash-logo-wink-canvas') as HTMLCanvasElement | null;
+    startSplashWinkSequence({
+      imgEl: splashImg,
+      canvasEl: winkCanvas,
+      onPendingChange: (pending) => state.setSplashAnimationPending(pending),
+    });
   }
 
   // Step indicator dots navigation (backwards only — disallow skipping required steps)

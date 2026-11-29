@@ -12,9 +12,12 @@ interface ImportMetaEnv {
   readonly VITE_APP_CHANNEL?: string;
   readonly VITE_BUNDLE_VERSION?: string;
   readonly VITE_BUNDLE_BUILD_NUMBER?: string;
+  readonly VITE_INTERNAL_REVIEW?: string;
 }
 
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+declare const __MEOW_REVIEW_MODE__: boolean;
 

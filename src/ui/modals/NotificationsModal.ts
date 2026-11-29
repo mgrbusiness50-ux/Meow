@@ -49,7 +49,7 @@ export function renderNotificationsModal(): string {
 
   const notifications = state.getNotifications();
   const unreadCount = state.getUnreadNotificationsCount();
-  const browserPerm = getBrowserNotificationPermission();
+  const browserPerm = state.canSyncRemotely() ? getBrowserNotificationPermission() : 'granted';
   const notificationsEnabled = state.getNotificationsEnabled();
 
   return `
@@ -268,6 +268,7 @@ export function attachNotificationsModalEvents(): void {
 
   if (enableBrowserBtn) {
     enableBrowserBtn.addEventListener('click', () => {
+      if (!state.canSyncRemotely()) return;
       void requestBrowserNotificationPermission().then(() => {
         state.setNotificationsOpen(true);
       });

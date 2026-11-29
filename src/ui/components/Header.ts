@@ -1,7 +1,6 @@
 import { state } from '../../state.ts';
 
-export const MEOW_LOGO_URL =
-  'https://lh3.googleusercontent.com/aida-public/AB6AXuAY6QJL7JKltHBT26Mu5KNgb6l2xOIOIxLco06CS0t_ZH2zdMUUy9UMf7RAzLI1gylCQjTd5f2uzeczaNLfb3SHkpCIEmQOqhUzf-HXWv9o8GLI4h79IX2hdBoWsZ_PqeGD1iL7-0F0ORVYN1Ft3sQywD_LcaiBkAV7-38J1wRwjfbzRneDBSOjHhLFX9vgoI7TDFiUrcCCMr_3r6FBg6lYdrHFVSA2gYQTefyVuIHC3CG9epzhruHRcfmo9yr_3SwC';
+export const MEOW_LOGO_URL = '/assets/meow-logo.png';
 
 let viewMode: 'grid' | 'list' = 'grid';
 let isDrawerOpen = false;
@@ -49,7 +48,7 @@ export function renderHeader(): string {
         <div class="flex items-center justify-between w-full gap-2 min-w-0">
           
           <!-- One side (Right in RTL): View Switcher / Settings + Notifications Bell -->
-          <div class="flex items-center gap-1.5 shrink-0">
+          <div id="header-actions-group" class="flex items-center gap-1.5 shrink-0">
             ${
               isBrowseTab
                 ? `
@@ -99,6 +98,7 @@ export function renderHeader(): string {
           <!-- Opposite side (Left in RTL): Prominent Brand Logo (~1.75x) -->
           <div class="cursor-pointer flex items-center justify-end transition-transform active:scale-95 shrink min-w-0" id="header-logo-container">
             <img
+              id="header-logo-img"
               alt="Meow Brand Logo"
               class="h-[76px] min-[360px]:h-[84px] sm:h-[92px] max-w-[165px] w-auto object-contain drop-shadow-sm"
               src="${MEOW_LOGO_URL}"
@@ -111,7 +111,7 @@ export function renderHeader(): string {
         ${
           isBrowseTab
             ? `
-            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5" data-no-ptr="true">
+            <div id="header-filter-row" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5" data-no-ptr="true">
               <!-- Filter Button: ONLY filter icon in compact rounded box, no text -->
               <div class="relative shrink-0">
                 <button

@@ -82,9 +82,19 @@ function maybeInitDevXrOverlay(): void {
     });
 }
 
-function bootMeowApp(): void {
-  // 0. Mark bundled version ready immediately for OTA rollback protection
-  void initUpdateService();
+async function bootMeowApp(): Promise<void> {
+  const isDevAppPreview = import.meta.env.DEV && state.isAppPreviewMode();
+  const isReviewOrPreview =
+    (import.meta.env.DEV ||
+      (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__)) &&
+    state.isReviewOrPreviewMode();
+
+  if (isDevAppPreview) {
+    await state.waitForPreviewFixtures();
+  } else if (!isReviewOrPreview) {
+    // 0. Mark bundled version ready immediately for OTA rollback protection
+    void initUpdateService();
+  }
 
   // 1. Mount Meow Responsive 2D Application into #root
   const rootElement = document.getElementById('root');
@@ -95,11 +105,13 @@ function bootMeowApp(): void {
 
   // 2. Register Android Hardware Back Button, Deep Link, Resume & Web Service Worker Handlers
   setupAndroidBackHandler();
-  setupAndroidDeepLinkHandler();
-  setupLifecycleAndConnectivityHandlers();
+  if (!isReviewOrPreview) {
+    setupAndroidDeepLinkHandler();
+    setupLifecycleAndConnectivityHandlers();
+  }
 
   // 3. Background check for OTA / APK updates without blocking startup
-  if (typeof window !== 'undefined') {
+  if (!isReviewOrPreview && typeof window !== 'undefined') {
     setTimeout(() => {
       void state.checkForAppUpdates(false);
     }, 1800);
@@ -110,7 +122,9 @@ function bootMeowApp(): void {
 }
 
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', bootMeowApp);
+  document.addEventListener('DOMContentLoaded', () => {
+    void bootMeowApp();
+  });
 } else {
-  bootMeowApp();
+  void bootMeowApp();
 }
