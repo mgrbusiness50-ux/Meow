@@ -557,7 +557,7 @@ export function renderAddPetModal(petToEdit: Pet | null): string {
               <button
                 type="button"
                 id="type-cat-btn"
-                class="h-16 relative flex items-center justify-center gap-2.5 px-4 rounded-[28px] border-2 ${
+                class="w-full min-w-0 h-16 relative flex items-center justify-center gap-2.5 px-4 rounded-[28px] border-2 ${
                   selectedSpecies === 'cat'
                     ? 'border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold'
                     : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold'
@@ -570,7 +570,7 @@ export function renderAddPetModal(petToEdit: Pet | null): string {
               <button
                 type="button"
                 id="type-dog-btn"
-                class="h-16 relative flex items-center justify-center gap-2 px-4 rounded-[28px] border-2 ${
+                class="w-full min-w-0 h-16 relative flex items-center justify-center gap-2.5 px-4 rounded-[28px] border-2 ${
                   selectedSpecies === 'dog'
                     ? 'border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold'
                     : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold'
@@ -579,8 +579,8 @@ export function renderAddPetModal(petToEdit: Pet | null): string {
                 <span class="text-2xl">🐶</span>
                 <span class="font-black">كلب</span>
               </button>
-              <input id="form-pet-species" type="hidden" value="${selectedSpecies || ''}" />
             </div>
+            <input id="form-pet-species" type="hidden" value="${selectedSpecies || ''}" />
           </div>
 
           <!-- 2. صور للمياو (3 مربعات) -->
@@ -784,7 +784,7 @@ export function renderAddPetModal(petToEdit: Pet | null): string {
               <button
                 type="button"
                 id="form-gender-female-btn"
-                class="h-16 relative flex items-center justify-center gap-2 px-5 rounded-[28px] border-2 ${
+                class="w-full min-w-0 h-16 relative flex items-center justify-center gap-2 px-5 rounded-[28px] border-2 ${
                   selectedGender === 'female'
                     ? 'border-[#ec4899] bg-[#fce7f3] text-[#db2777]'
                     : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
@@ -792,8 +792,8 @@ export function renderAddPetModal(petToEdit: Pet | null): string {
               >
                 <span class="font-black">انثى</span>
               </button>
-              <input id="form-pet-gender" type="hidden" value="${selectedGender || ''}" />
             </div>
+            <input id="form-pet-gender" type="hidden" value="${selectedGender || ''}" />
           </div>
 
           <!-- 7. حالة التطعيم -->
@@ -1020,14 +1020,14 @@ export function attachAddPetModalEvents(petToEdit: Pet | null): void {
     if (catBtn && dogBtn) {
       if (species === 'cat') {
         catBtn.className =
-          'h-16 relative flex items-center justify-center gap-2.5 px-4 rounded-[28px] border-2 border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
+          'w-full min-w-0 h-16 relative flex items-center justify-center gap-2.5 px-4 rounded-[28px] border-2 border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
         dogBtn.className =
-          'h-16 relative flex items-center justify-center gap-2 px-4 rounded-[28px] border-2 border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
+          'w-full min-w-0 h-16 relative flex items-center justify-center gap-2.5 px-4 rounded-[28px] border-2 border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
       } else {
         dogBtn.className =
-          'h-16 relative flex items-center justify-center gap-2 px-4 rounded-[28px] border-2 border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
+          'w-full min-w-0 h-16 relative flex items-center justify-center gap-2.5 px-4 rounded-[28px] border-2 border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
         catBtn.className =
-          'h-16 relative flex items-center justify-center gap-2.5 px-4 rounded-[28px] border-2 border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
+          'w-full min-w-0 h-16 relative flex items-center justify-center gap-2.5 px-4 rounded-[28px] border-2 border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
       }
     }
 

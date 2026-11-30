@@ -73,7 +73,7 @@ export function renderMatingView(): string {
             <div class="bg-[#fff5ea] border border-[#e67e22]/50 rounded-2xl px-4 py-2.5 text-right flex items-center justify-between gap-2 font-baloo">
               <div class="min-w-0">
                 <p class="text-xs sm:text-sm font-black text-[#1a1612] m-0">
-                  الترشيح المناسب لـ «${escapeHtml(refPet.name)}» (${refPet.gender === 'male' ? 'إناث متوافقة' : 'ذكور متوافقة'})
+                  مياو مناسب لـ «${escapeHtml(refPet.name)}» (${refPet.gender === 'male' ? 'إناث متوافقة' : 'ذكور متوافقة'})
                 </p>
                 <p class="text-[11px] font-bold text-[#786555] m-0">
                   مرتبة من الأكثر توافقاً حسب الموقع، السلالة، اللون، العمر والحالة الصحية

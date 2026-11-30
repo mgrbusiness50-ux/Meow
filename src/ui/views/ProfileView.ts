@@ -212,24 +212,12 @@ export function renderProfileView(): string {
                               </span>
                             </div>
                             <div class="flex flex-col min-w-0 gap-1.5 text-right">
-                              <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                              <div class="flex items-center gap-1.5 min-w-0">
                                 <span class="text-base sm:text-xl font-black font-baloo text-brand-dark dark:text-white truncate hover:text-brand-orange transition">
                                   ${escapeHtml(pet.name)}
                                 </span>
-                                <button
-                                  type="button"
-                                  data-edit-pet-id="${escapeAttr(pet.id)}"
-                                  class="edit-pet-btn w-7 h-7 rounded-full bg-brand-orange/15 hover:bg-brand-orange text-brand-orange hover:text-white flex items-center justify-center text-[11px] transition cursor-pointer shrink-0 border border-brand-orange/35 shadow-sm active:scale-90"
-                                  title="تعديل بيانات ${escapeAttr(pet.name)}"
-                                  aria-label="تعديل بيانات ${escapeAttr(pet.name)}"
-                                >
-                                  <i class="fa-solid fa-pen"></i>
-                                </button>
                                 <span class="text-xs text-brand-orange shrink-0">❯</span>
                               </div>
-                              <span class="text-xs sm:text-sm font-bold text-brand-subtleGray dark:text-[#A89F91] truncate">
-                                ${escapeHtml(pet.breed)} • ${pet.ageYears > 0 ? `${pet.ageYears} سنة` : `${pet.ageMonths} شهر`} • ${escapeHtml(pet.color || 'أبيض')}
-                              </span>
                               <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 mt-0.5">
                                 <span class="inline-flex items-center text-[11px] sm:text-xs font-black px-3 sm:px-3.5 py-1 rounded-full font-baloo shadow-sm ${
                                   pet.status === 'mating'

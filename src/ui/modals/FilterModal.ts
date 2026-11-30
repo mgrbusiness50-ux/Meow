@@ -245,7 +245,7 @@ export function renderFilterModal(): string {
                     }"
                   >
                     <i class="fa-solid fa-wand-magic-sparkles"></i>
-                    <span>الترشيح المناسب</span>
+                    <span>مياو مناسب</span>
                   </button>
 
                   <!-- Calm inline loading / editable confirmation banner inside Modal -->
@@ -276,7 +276,7 @@ export function renderFilterModal(): string {
               <button
                 type="button"
                 data-filter-species="all"
-                class="filter-species-btn min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-2xl border-2 ${
+                class="filter-species-btn w-full min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-2xl border-2 ${
                   selectedSpecies === 'all'
                     ? 'border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold'
                     : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold'
@@ -288,7 +288,7 @@ export function renderFilterModal(): string {
               <button
                 type="button"
                 data-filter-species="cat"
-                class="filter-species-btn min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-3 rounded-2xl border-2 ${
+                class="filter-species-btn w-full min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-3 rounded-2xl border-2 ${
                   selectedSpecies === 'cat'
                     ? 'border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold'
                     : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold'
@@ -301,7 +301,7 @@ export function renderFilterModal(): string {
               <button
                 type="button"
                 data-filter-species="dog"
-                class="filter-species-btn min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-3 rounded-2xl border-2 ${
+                class="filter-species-btn w-full min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-3 rounded-2xl border-2 ${
                   selectedSpecies === 'dog'
                     ? 'border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold'
                     : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold'

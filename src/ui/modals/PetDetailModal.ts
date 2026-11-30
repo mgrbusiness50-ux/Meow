@@ -1420,9 +1420,9 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
       if (isHorizontalSwipe) {
         deltaX = dx;
         const width = viewport.clientWidth || 1;
-        const atLeftEdge = activePhotoIndex === 0 && deltaX > 0;
-        const atRightEdge = activePhotoIndex === photoCount - 1 && deltaX < 0;
-        const dampedDx = atLeftEdge || atRightEdge ? deltaX * 0.32 : deltaX;
+        const atFirstEdge = activePhotoIndex === 0 && deltaX < 0;
+        const atLastEdge = activePhotoIndex === photoCount - 1 && deltaX > 0;
+        const dampedDx = atFirstEdge || atLastEdge ? deltaX * 0.32 : deltaX;
         const pctOffset = (dampedDx / width) * 100;
         track.style.transform = `translate3d(calc(-${activePhotoIndex * 100}% + ${pctOffset}%), 0, 0)`;
       }
@@ -1433,7 +1433,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
       isDragging = false;
       const threshold = Math.min(50, (viewport.clientWidth || 300) * 0.14);
       if (isHorizontalSwipe && Math.abs(deltaX) > threshold) {
-        if (deltaX < 0) {
+        if (deltaX > 0) {
           activePhotoIndex = Math.min(photoCount - 1, activePhotoIndex + 1);
         } else {
           activePhotoIndex = Math.max(0, activePhotoIndex - 1);
@@ -1507,12 +1507,17 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
   }
 
   // Approve incoming pending request directly from pet details
-  const approveReqBtn = document.getElementById('modal-approve-request-btn');
+  const approveReqBtn = document.getElementById('modal-approve-request-btn') as HTMLButtonElement | null;
   if (approveReqBtn) {
     approveReqBtn.addEventListener('click', () => {
+      if (approveReqBtn.disabled) return;
       const reqId = approveReqBtn.getAttribute('data-request-id');
       if (!reqId) return;
-      if (!state.approveContactRequest(reqId)) return;
+      approveReqBtn.disabled = true;
+      if (!state.approveContactRequest(reqId)) {
+        approveReqBtn.disabled = false;
+        return;
+      }
       const conv = state.getConversationForPet(pet);
       handleClose();
       state.setChatSubTab('chats');

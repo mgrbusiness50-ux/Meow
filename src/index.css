@@ -327,6 +327,52 @@ a[role="button"]:not(.no-active-scale):active,
   will-change: transform, opacity;
 }
 
+/* One-time falling hearts animation for newly approved mating chats */
+@keyframes meow-heart-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(0.7) rotate(-10deg);
+  }
+  15% {
+    opacity: 0.95;
+    transform: translate3d(calc(var(--heart-drift-x, 14px) * 0.28), 16vh, 0) scale(1.05) rotate(8deg);
+  }
+  78% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--heart-drift-x, 22px), 90vh, 0) scale(0.88) rotate(-14deg);
+  }
+}
+
+.meow-heart-piece {
+  position: fixed;
+  top: -24px;
+  pointer-events: none;
+  z-index: 120;
+  animation: meow-heart-fall var(--fall-duration, 2400ms) cubic-bezier(0.22, 0.72, 0.34, 1) var(--fall-delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+/* Subtle WhatsApp-inspired voice recording equalizer bars */
+@keyframes meow-rec-wave {
+  0%, 100% {
+    transform: scaleY(0.38);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.meow-rec-wave-bar {
+  transform-origin: center;
+  animation: meow-rec-wave 0.95s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 /* Smooth feed card, tab, drawer, and splash transition animations */
 @keyframes meow-card-enter {
   from {

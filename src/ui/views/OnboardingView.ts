@@ -1947,7 +1947,7 @@ function renderPetDetailsStep(): string {
               <button
                 type="button"
                 id="pet-type-cat-btn"
-                class="h-[52px] sm:h-16 relative flex items-center justify-center gap-2 sm:gap-2.5 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 ${
+                class="w-full min-w-0 h-[52px] sm:h-16 relative flex items-center justify-center gap-2 sm:gap-2.5 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 ${
                   selectedPetSpecies === 'cat'
                     ? 'border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold'
                     : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold'
@@ -1960,7 +1960,7 @@ function renderPetDetailsStep(): string {
               <button
                 type="button"
                 id="pet-type-dog-btn"
-                class="h-[52px] sm:h-16 relative flex items-center justify-center gap-2 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 ${
+                class="w-full min-w-0 h-[52px] sm:h-16 relative flex items-center justify-center gap-2 sm:gap-2.5 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 ${
                   selectedPetSpecies === 'dog'
                     ? 'border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold'
                     : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold'
@@ -3376,14 +3376,14 @@ function attachRemainingOnboardingEvents(): void {
     if (catBtn && dogBtn) {
       if (species === 'cat') {
         catBtn.className =
-          'h-[52px] sm:h-16 relative flex items-center justify-center gap-2 sm:gap-2.5 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold text-lg sm:text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
+          'w-full min-w-0 h-[52px] sm:h-16 relative flex items-center justify-center gap-2 sm:gap-2.5 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold text-lg sm:text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
         dogBtn.className =
-          'h-[52px] sm:h-16 relative flex items-center justify-center gap-2 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold text-lg sm:text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
+          'w-full min-w-0 h-[52px] sm:h-16 relative flex items-center justify-center gap-2 sm:gap-2.5 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold text-lg sm:text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
       } else {
         dogBtn.className =
-          'h-[52px] sm:h-16 relative flex items-center justify-center gap-2 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold text-lg sm:text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
+          'w-full min-w-0 h-[52px] sm:h-16 relative flex items-center justify-center gap-2 sm:gap-2.5 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold text-lg sm:text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
         catBtn.className =
-          'h-[52px] sm:h-16 relative flex items-center justify-center gap-2 sm:gap-2.5 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold text-lg sm:text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
+          'w-full min-w-0 h-[52px] sm:h-16 relative flex items-center justify-center gap-2 sm:gap-2.5 px-3 sm:px-4 rounded-[22px] sm:rounded-[28px] border-2 border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold text-lg sm:text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]';
       }
     }
     if (breedSelect) {

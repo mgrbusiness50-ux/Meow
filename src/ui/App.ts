@@ -285,38 +285,33 @@ export class MeowApp {
   private renderOfflineStatusBanner(): string {
     const {
       isOffline,
-      isUsingCache,
       isSyncing,
       syncBannerKind,
       syncBannerMessage,
     } = state.getOfflineStatus();
-    if (!isOffline && !isUsingCache && !isSyncing && !syncBannerKind) return '';
+    if (!isOffline && !isSyncing && !syncBannerKind) return '';
+    if (!isOffline && syncBannerKind === 'error') return '';
 
     let toneClass =
-      'bg-[#fff5ea] dark:bg-[#2a211b] border-brand-peachBorder dark:border-warm-darkBorder text-brand-dark dark:text-[#F7EFE8]';
-    let iconClass = 'fa-solid fa-cloud-arrow-down text-brand-orange';
-    let label = 'يتم عرض البيانات المحفوظة • جارٍ التحقق من التحديث...';
+      'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300/80 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200';
+    let iconClass = 'fa-solid fa-circle-check text-emerald-600';
+    let label = 'تم الاتصال بالإنترنت';
 
-    if (syncBannerKind === 'success') {
-      toneClass =
-        'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300/80 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200';
-      iconClass = 'fa-solid fa-circle-check text-emerald-600';
-      label = syncBannerMessage || 'تم تحديث البيانات ومزامنتها بنجاح';
-    } else if (isSyncing || syncBannerKind === 'syncing') {
-      toneClass =
-        'bg-sky-50 dark:bg-sky-950/50 border-sky-300/80 dark:border-sky-800 text-sky-900 dark:text-sky-200';
-      iconClass = 'fa-solid fa-arrows-rotate fa-spin text-sky-600';
-      label = syncBannerMessage || 'عاد الاتصال بالإنترنت — جارٍ تحديث البيانات...';
-    } else if (isOffline) {
+    if (isOffline) {
       toneClass =
         'bg-amber-50 dark:bg-amber-950/50 border-amber-300/80 dark:border-amber-800 text-amber-900 dark:text-amber-200';
       iconClass = 'fa-solid fa-wifi text-amber-600';
-      label = 'وضع عدم الاتصال • يتم عرض بياناتك المحفوظة وستتم المزامنة تلقائيًا عند عودة الإنترنت';
-    } else if (syncBannerKind === 'error' && syncBannerMessage) {
+      label = 'لا يوجد اتصال بالإنترنت';
+    } else if (syncBannerKind === 'success') {
       toneClass =
-        'bg-amber-50 dark:bg-amber-950/50 border-amber-300/80 dark:border-amber-800 text-amber-900 dark:text-amber-200';
-      iconClass = 'fa-solid fa-triangle-exclamation text-amber-600';
-      label = syncBannerMessage;
+        'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300/80 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200';
+      iconClass = 'fa-solid fa-circle-check text-emerald-600';
+      label = syncBannerMessage || 'تم الاتصال بالإنترنت';
+    } else if (isSyncing || syncBannerKind === 'syncing') {
+      toneClass =
+        'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300/80 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200';
+      iconClass = 'fa-solid fa-circle-check text-emerald-600';
+      label = syncBannerMessage || 'تم الاتصال بالإنترنت';
     }
 
     return `

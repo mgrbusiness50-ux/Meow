@@ -823,9 +823,9 @@ export function attachHorizontalCarouselSwipe(options: {
     const width = Math.max(viewport.offsetWidth, 1);
     const threshold = Math.max(38, width * 0.16);
     const cur = getIndex();
-    if (deltaX < -threshold) {
+    if (deltaX > threshold) {
       onChangeIndex((cur + 1) % count);
-    } else if (deltaX > threshold) {
+    } else if (deltaX < -threshold) {
       onChangeIndex((cur - 1 + count) % count);
     } else {
       onSync();
