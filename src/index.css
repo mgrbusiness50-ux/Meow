@@ -330,17 +330,32 @@ a[role="button"]:not(.no-active-scale):active,
 /* Smooth feed card, tab, drawer, and splash transition animations */
 @keyframes meow-card-enter {
   from {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.985);
+    opacity: 0.92;
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .meow-card-enter {
-  animation: meow-card-enter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: meow-card-enter 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes meow-detail-enter {
+  from {
+    opacity: 0.94;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.meow-detail-enter {
+  animation: meow-detail-enter 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .meow-view-enter {
@@ -421,8 +436,8 @@ a[role="button"]:not(.no-active-scale):active,
 
 @keyframes meow-stagger-enter {
   from {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0);
+    opacity: 0.85;
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
@@ -431,20 +446,20 @@ a[role="button"]:not(.no-active-scale):active,
 }
 
 .meow-stagger-enter {
-  animation: meow-stagger-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: meow-stagger-enter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
 }
 
 .meow-stagger-delay-1 {
-  animation-delay: 80ms;
+  animation-delay: 40ms;
 }
 
 .meow-stagger-delay-2 {
-  animation-delay: 150ms;
+  animation-delay: 80ms;
 }
 
 .meow-stagger-delay-3 {
-  animation-delay: 220ms;
+  animation-delay: 120ms;
 }
 
 .meow-sliding-pill {

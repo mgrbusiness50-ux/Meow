@@ -229,6 +229,25 @@ export async function hydrateSupabaseWorkspace(
         .order('created_at', { ascending: false }),
     ]);
 
+    const queryError = [
+      petsRes.error,
+      savedRes.error,
+      requestsRes.error,
+      convRes.error,
+      convStateRes.error,
+      notifRes.error,
+      healthRes.error,
+      blockedRes.error,
+      reportsRes.error,
+      stickersRes.error,
+    ].find(Boolean);
+    if (queryError) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(queryError, 'تعذر تحميل بيانات الحساب من الخادم.'),
+      };
+    }
+
     const petRows = (petsRes.data as unknown as DbPetRow[]) || [];
     const requestRows = (requestsRes.data as unknown as DbContactRequestRow[]) || [];
     const convRows = (convRes.data as unknown as DbConversationRow[]) || [];
@@ -252,6 +271,12 @@ export async function hydrateSupabaseWorkspace(
         .in('group_pet_id', groupPetIds)
         .is('deleted_at', null)
         .order('sort_order', { ascending: true });
+      if (gmRes.error) {
+        return {
+          success: false,
+          errorMessage: getDbErrorMessage(gmRes.error, 'تعذر تحميل بيانات التبني الجماعي من الخادم.'),
+        };
+      }
       groupMemberRows = (gmRes.data as unknown as DbGroupAdoptionMemberRow[]) || [];
     }
 
@@ -324,6 +349,12 @@ export async function hydrateSupabaseWorkspace(
         )
         .order('created_at', { ascending: true })
         .limit(1200);
+      if (msgRes.error) {
+        return {
+          success: false,
+          errorMessage: getDbErrorMessage(msgRes.error, 'تعذر تحميل رسائل المحادثات من الخادم.'),
+        };
+      }
       const msgRows = (msgRes.data as unknown as DbMessageRow[]) || [];
       for (const m of msgRows) {
         const arr = messagesByConvId.get(m.conversation_id) || [];

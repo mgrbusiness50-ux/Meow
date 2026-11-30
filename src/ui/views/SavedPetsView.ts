@@ -1,6 +1,5 @@
 import { state } from '../../state.ts';
 import { Pet } from '../../types.ts';
-import { renderThreeDotsMenu } from '../components/BlockMenu.ts';
 import { escapeAttr, escapeHtml, sanitizeImageSrc } from '../../utils/sanitize.ts';
 
 export function renderSavedPetsView(): string {
@@ -13,7 +12,7 @@ export function renderSavedPetsView(): string {
   const adoptionSaved = savedPets.filter((p) => p.status === 'adoption');
 
   return `
-    <div id="saved-pets-modal" class="fixed inset-0 z-50 bg-[#FFF9E9] dark:bg-[#141210] text-[#2A2521] dark:text-[#F7EFE8] w-full min-h-[100dvh] overflow-y-auto flex flex-col font-baloo animate-fade-in" dir="rtl">
+    <div id="saved-pets-modal" class="fixed inset-0 z-50 bg-[#FFF9E9] dark:bg-[#141210] text-[#2A2521] dark:text-[#F7EFE8] w-full min-h-[100dvh] overflow-y-auto flex flex-col font-baloo meow-detail-enter" dir="rtl">
       
       <!-- Top Header -->
       <header class="sticky top-0 z-40 w-full max-w-md mx-auto px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top))] flex items-center justify-between bg-[#FFF9E9]/95 dark:bg-[#141210]/95 backdrop-blur-md border-b border-brand-peachBorder/70 dark:border-[#3A3027]">
@@ -192,8 +191,6 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
     `;
   }
 
-  const currentUserId = state.getUser().id;
-
   return `
     <div class="grid grid-cols-2 gap-3 sm:gap-4 min-w-0">
       ${pets
@@ -220,7 +217,7 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
                       class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                       loading="lazy" decoding="async"
                     />
-                    <div class="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 to-transparent pointer-events-none"></div>
+                    <div class="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/48 via-black/14 to-transparent pointer-events-none"></div>
                   </div>
 
                   <div class="absolute top-2 left-2 flex items-center gap-1.5 z-30">
@@ -233,21 +230,6 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
                     >
                       <i class="fa-solid fa-heart text-xs"></i>
                     </button>
-                    ${
-                      pet.ownerId !== currentUserId
-                        ? renderThreeDotsMenu({
-                            userId: pet.ownerId,
-                            userName: pet.ownerName,
-                            userAvatar: pet.ownerAvatar,
-                            petName: pet.name,
-                            petId: pet.id,
-                            reportTargetType: 'pet',
-                            buttonClass:
-                              'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-white flex items-center justify-center transition-all cursor-pointer active:scale-90 opacity-95 hover:opacity-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]',
-                            dropdownAlign: 'left',
-                          })
-                        : ''
-                    }
                   </div>
 
                   <div class="absolute top-2 right-2 bg-brand-orange text-white px-2.5 py-0.5 rounded-full text-[10px] font-black shadow-sm font-baloo pointer-events-none z-20">
@@ -305,7 +287,7 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
                   />
                 </div>
 
-                <!-- Top-left actions: Heart Remove + 3-Dots Menu -->
+                <!-- Top-left action: Heart Remove -->
                 <div class="absolute top-2 left-2 flex items-center gap-1.5 z-30">
                   <button
                     type="button"
@@ -316,21 +298,6 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
                   >
                     <i class="fa-solid fa-heart text-xs"></i>
                   </button>
-                  ${
-                    pet.ownerId !== currentUserId
-                      ? renderThreeDotsMenu({
-                          userId: pet.ownerId,
-                          userName: pet.ownerName,
-                          userAvatar: pet.ownerAvatar,
-                          petName: pet.name,
-                          petId: pet.id,
-                          reportTargetType: 'pet',
-                          buttonClass:
-                            'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-white flex items-center justify-center transition-all cursor-pointer active:scale-90 opacity-95 hover:opacity-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]',
-                          dropdownAlign: 'left',
-                        })
-                      : ''
-                  }
                 </div>
 
                 <!-- Status Badge (No star) -->
@@ -388,6 +355,10 @@ function attachSavedPetsBodyEvents(): void {
           }
         },
       });
+
+      if (state.isPetSaved(petId)) {
+        return;
+      }
 
       const savedPets = state.getSavedPets();
       const matingSaved = savedPets.filter((p) => p.status === 'mating');

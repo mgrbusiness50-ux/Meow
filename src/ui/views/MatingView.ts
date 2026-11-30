@@ -1,6 +1,5 @@
 import { state } from '../../state.ts';
 import { getViewMode } from '../components/Header.ts';
-import { renderThreeDotsMenu } from '../components/BlockMenu.ts';
 import { attachPullToRefresh, showMobileToast } from '../../utils/touchGestures.ts';
 import { escapeAttr, escapeHtml, sanitizeImageSrc } from '../../utils/sanitize.ts';
 import { handleZeroFlashSavePetClick } from '../../utils/savePetDom.ts';
@@ -10,7 +9,6 @@ export function renderMatingView(): string {
   const pets = state.getFilteredMatingPets();
   const matchSummary = state.getMatingMatchSummary();
   const viewMode = getViewMode();
-  const currentUserId = state.getUser().id;
   const refPet = filters.recommendedMatchEnabled ? state.getRecommendedReferencePet() : undefined;
   const loadingState = state.getFilteringLoadingState();
 
@@ -146,7 +144,7 @@ export function renderMatingView(): string {
                           />
                         </div>
 
-                        <!-- Top-left actions: Heart Save Button + 3-Dots More Menu -->
+                        <!-- Top-left action: Heart Save Button -->
                         <div class="absolute top-2 left-2 flex items-center gap-1.5 z-30">
                           <button
                             type="button"
@@ -157,21 +155,6 @@ export function renderMatingView(): string {
                           >
                             <i class="${isSaved ? 'fa-solid fa-heart text-red-500 scale-110' : 'fa-regular fa-heart text-white'} text-sm transition-transform"></i>
                           </button>
-                          ${
-                            pet.ownerId !== currentUserId
-                              ? renderThreeDotsMenu({
-                                  userId: pet.ownerId,
-                                  userName: pet.ownerName,
-                                  userAvatar: pet.ownerAvatar,
-                                  petName: pet.name,
-                                  petId: pet.id,
-                                  reportTargetType: 'pet',
-                                  buttonClass:
-                                    'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-white flex items-center justify-center transition-all active:scale-90 cursor-pointer opacity-95 hover:opacity-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]',
-                                  dropdownAlign: 'left',
-                                })
-                              : ''
-                          }
                         </div>
 
                         <!-- 'للزواج' Badge: Original rounded-xl style -->
@@ -219,11 +202,11 @@ export function renderMatingView(): string {
                           loading="lazy" decoding="async"
                         />
 
-                        <!-- Gradient Overlay from bottom up -->
-                        <div class="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent pointer-events-none"></div>
+                        <!-- Soft Bottom Gradient Overlay -->
+                        <div class="absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t from-black/52 via-black/18 to-transparent pointer-events-none"></div>
                       </div>
 
-                      <!-- Top-left actions: Heart Save Button + 3-Dots More Menu -->
+                      <!-- Top-left action: Heart Save Button -->
                       <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5 z-30">
                         <button
                           type="button"
@@ -234,21 +217,6 @@ export function renderMatingView(): string {
                         >
                           <i class="${isSaved ? 'fa-solid fa-heart text-red-500 scale-110' : 'fa-regular fa-heart text-white'} text-sm transition-transform"></i>
                         </button>
-                        ${
-                          pet.ownerId !== currentUserId
-                            ? renderThreeDotsMenu({
-                                userId: pet.ownerId,
-                                userName: pet.ownerName,
-                                userAvatar: pet.ownerAvatar,
-                                petName: pet.name,
-                                petId: pet.id,
-                                reportTargetType: 'pet',
-                                buttonClass:
-                                  'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-white flex items-center justify-center transition-all active:scale-90 cursor-pointer opacity-95 hover:opacity-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]',
-                                dropdownAlign: 'left',
-                              })
-                            : ''
-                        }
                       </div>
 
                       <!-- 'للزواج' Badge -->

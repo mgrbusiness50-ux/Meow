@@ -1,6 +1,5 @@
 import { state } from '../../state.ts';
 import { getViewMode } from '../components/Header.ts';
-import { renderThreeDotsMenu } from '../components/BlockMenu.ts';
 import { attachPullToRefresh, showMobileToast } from '../../utils/touchGestures.ts';
 import { escapeAttr, escapeHtml, sanitizeImageSrc } from '../../utils/sanitize.ts';
 import { handleZeroFlashSavePetClick } from '../../utils/savePetDom.ts';
@@ -10,7 +9,6 @@ export function renderAdoptionView(): string {
   const pets = state.getFilteredAdoptionPets();
   const matchSummary = state.getAdoptionMatchSummary();
   const viewMode = getViewMode();
-  const currentUserId = state.getUser().id;
   const loadingState = state.getFilteringLoadingState();
 
   return `
@@ -216,10 +214,10 @@ export function renderAdoptionView(): string {
                               class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 pet-card-img"
                               loading="lazy" decoding="async"
                             />
-                            <div class="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none"></div>
+                            <div class="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/50 via-black/16 to-transparent pointer-events-none"></div>
                           </div>
 
-                          <!-- Top-left actions: Heart Save Button + 3-Dots More Menu -->
+                          <!-- Top-left action: Heart Save Button -->
                           <div class="absolute top-2 left-2 flex items-center gap-1.5 z-30">
                             <button
                               type="button"
@@ -230,21 +228,6 @@ export function renderAdoptionView(): string {
                             >
                               <i class="${isSaved ? 'fa-solid fa-heart text-red-500 scale-110' : 'fa-regular fa-heart text-white'} text-sm transition-transform"></i>
                             </button>
-                            ${
-                              pet.ownerId !== currentUserId
-                                ? renderThreeDotsMenu({
-                                    userId: pet.ownerId,
-                                    userName: pet.ownerName,
-                                    userAvatar: pet.ownerAvatar,
-                                    petName: pet.name,
-                                    petId: pet.id,
-                                    reportTargetType: 'pet',
-                                    buttonClass:
-                                      'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-white flex items-center justify-center transition-all active:scale-90 cursor-pointer opacity-95 hover:opacity-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]',
-                                    dropdownAlign: 'left',
-                                  })
-                                : ''
-                            }
                           </div>
 
                           <!-- Clear Group Adoption Status Badge -->
@@ -336,21 +319,6 @@ export function renderAdoptionView(): string {
                           >
                             <i class="${isSaved ? 'fa-solid fa-heart text-red-500 scale-110' : 'fa-regular fa-heart text-white'} text-sm transition-transform"></i>
                           </button>
-                          ${
-                            pet.ownerId !== currentUserId
-                              ? renderThreeDotsMenu({
-                                  userId: pet.ownerId,
-                                  userName: pet.ownerName,
-                                  userAvatar: pet.ownerAvatar,
-                                  petName: pet.name,
-                                  petId: pet.id,
-                                  reportTargetType: 'pet',
-                                  buttonClass:
-                                    'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-white flex items-center justify-center transition-all active:scale-90 cursor-pointer opacity-95 hover:opacity-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]',
-                                  dropdownAlign: 'left',
-                                })
-                              : ''
-                          }
                         </div>
 
                         <!-- Status Badge: Original rounded-xl style -->
@@ -388,10 +356,10 @@ export function renderAdoptionView(): string {
                             class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                             loading="lazy" decoding="async"
                           />
-                          <div class="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent pointer-events-none"></div>
+                          <div class="absolute inset-x-0 bottom-0 h-[50%] bg-gradient-to-t from-black/55 via-black/18 to-transparent pointer-events-none"></div>
                         </div>
 
-                        <!-- Top-left actions: Heart Save Button + 3-Dots More Menu -->
+                        <!-- Top-left action: Heart Save Button -->
                         <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5 z-30">
                           <button
                             type="button"
@@ -402,21 +370,6 @@ export function renderAdoptionView(): string {
                           >
                             <i class="${isSaved ? 'fa-solid fa-heart text-red-500 scale-110' : 'fa-regular fa-heart text-white'} text-sm transition-transform"></i>
                           </button>
-                          ${
-                            pet.ownerId !== currentUserId
-                              ? renderThreeDotsMenu({
-                                  userId: pet.ownerId,
-                                  userName: pet.ownerName,
-                                  userAvatar: pet.ownerAvatar,
-                                  petName: pet.name,
-                                  petId: pet.id,
-                                  reportTargetType: 'pet',
-                                  buttonClass:
-                                    'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-white flex items-center justify-center transition-all active:scale-90 cursor-pointer opacity-95 hover:opacity-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]',
-                                  dropdownAlign: 'left',
-                                })
-                              : ''
-                          }
                         </div>
 
                         <!-- Group Adoption Badge -->
@@ -511,11 +464,11 @@ export function renderAdoptionView(): string {
                           loading="lazy" decoding="async"
                         />
 
-                        <!-- Gradient Overlay from bottom up -->
-                        <div class="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent pointer-events-none"></div>
+                        <!-- Soft Bottom Gradient Overlay -->
+                        <div class="absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t from-black/52 via-black/18 to-transparent pointer-events-none"></div>
                       </div>
 
-                      <!-- Top-left actions: Heart Save Button + 3-Dots More Menu -->
+                      <!-- Top-left action: Heart Save Button -->
                       <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5 z-30">
                         <button
                           type="button"
@@ -526,21 +479,6 @@ export function renderAdoptionView(): string {
                         >
                           <i class="${isSaved ? 'fa-solid fa-heart text-red-500 scale-110' : 'fa-regular fa-heart text-white'} text-sm transition-transform"></i>
                         </button>
-                        ${
-                          pet.ownerId !== currentUserId
-                            ? renderThreeDotsMenu({
-                                userId: pet.ownerId,
-                                userName: pet.ownerName,
-                                userAvatar: pet.ownerAvatar,
-                                petName: pet.name,
-                                petId: pet.id,
-                                reportTargetType: 'pet',
-                                buttonClass:
-                                  'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-white flex items-center justify-center transition-all active:scale-90 cursor-pointer opacity-95 hover:opacity-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]',
-                                dropdownAlign: 'left',
-                              })
-                            : ''
-                        }
                       </div>
 
                       <!-- Status Badge -->

@@ -539,10 +539,10 @@ describe('Meow targeted improvements test suite', () => {
     const speciesBtns = Array.from(
       headerWrap.querySelectorAll<HTMLButtonElement>('.category-species-btn')
     );
-    expect(filterBtn.className).toContain('min-h-[36px]');
+    expect(filterBtn.className).toContain('min-h-[42px]');
     expect(speciesBtns.map((b) => b.getAttribute('data-species-tab'))).toEqual(['all', 'cat', 'dog']);
     speciesBtns.forEach((btn) => {
-      expect(btn.className).toContain('min-h-[36px]');
+      expect(btn.className).toContain('min-h-[42px]');
     });
   });
 });

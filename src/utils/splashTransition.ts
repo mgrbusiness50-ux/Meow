@@ -15,6 +15,47 @@ let hasPlayedSplashWinkInLaunch = false;
 let isSplashWinkSequenceActive = false;
 let activeWinkCleanup: (() => void) | null = null;
 let activeFlipCleanup: (() => void) | null = null;
+let staticLogoPreloadStarted = false;
+
+export function preloadSplashStaticLogo(): void {
+  if (staticLogoPreloadStarted || typeof Image === 'undefined') return;
+  staticLogoPreloadStarted = true;
+  try {
+    const img = new Image();
+    img.decoding = 'sync';
+    img.src = SPLASH_STATIC_LOGO_URL;
+    if (typeof img.decode === 'function') {
+      void img.decode().catch(() => {});
+    }
+  } catch {
+    // Ignore image preload error
+  }
+}
+
+function waitForImageDecode(img: HTMLImageElement | null, maxWaitMs = 90): Promise<void> {
+  if (!img) return Promise.resolve();
+  if (img.complete && img.naturalWidth > 0 && typeof img.decode !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, maxWaitMs);
+    if (typeof img.decode === 'function') {
+      img.decode().then(finish, finish);
+    } else if (img.complete) {
+      finish();
+    } else {
+      img.addEventListener('load', finish, { once: true });
+      img.addEventListener('error', finish, { once: true });
+    }
+  });
+}
 
 export function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -98,6 +139,7 @@ function drawSpriteFrame(
  */
 export function startSplashWinkSequence(options: SplashWinkSequenceOptions): void {
   const { imgEl, canvasEl, onPendingChange } = options;
+  preloadSplashStaticLogo();
 
   if (hasPlayedSplashWinkInLaunch) {
     if (canvasEl) {
@@ -387,7 +429,7 @@ export function runSplashLogoFlipTransition(options: SplashFlipTransitionOptions
   let staggerCleanupTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
     removeStaggerClasses();
     staggerCleanupTimer = null;
-  }, 760);
+  }, 460);
 
   if (prefersReducedMotion()) {
     if (targetImg) targetImg.style.opacity = '1';
@@ -419,6 +461,7 @@ export function runSplashLogoFlipTransition(options: SplashFlipTransitionOptions
     flyLogo.id = 'meow-splash-flip-logo';
     flyLogo.alt = '';
     flyLogo.setAttribute('aria-hidden', 'true');
+    flyLogo.decoding = 'sync';
     flyLogo.src = SPLASH_STATIC_LOGO_URL;
     flyLogo.style.position = 'fixed';
     flyLogo.style.left = `${fromRect.left}px`;
@@ -444,7 +487,13 @@ export function runSplashLogoFlipTransition(options: SplashFlipTransitionOptions
   let rafStart: number | null = null;
   let rafFinish: number | null = null;
 
-  const finalize = () => {
+  const removeOverlaysNow = () => {
+    flyLogo?.remove();
+    backdrop.remove();
+    activeFlipCleanup = null;
+  };
+
+  const finalize = (immediate = false) => {
     if (finished) return;
     finished = true;
     if (safetyTimer !== null) {
@@ -456,21 +505,22 @@ export function runSplashLogoFlipTransition(options: SplashFlipTransitionOptions
       rafStart = null;
     }
 
-    if (targetImg) {
-      targetImg.style.opacity = '1';
+    if (immediate) {
+      if (targetImg) targetImg.style.opacity = '1';
+      removeOverlaysNow();
+      return;
     }
 
-    const removeOverlays = () => {
-      flyLogo?.remove();
-      backdrop.remove();
-    };
-
-    if (typeof requestAnimationFrame === 'function') {
-      rafFinish = requestAnimationFrame(removeOverlays);
-    } else {
-      removeOverlays();
-    }
-    activeFlipCleanup = null;
+    void waitForImageDecode(targetImg, 90).then(() => {
+      if (targetImg) {
+        targetImg.style.opacity = '1';
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        rafFinish = requestAnimationFrame(removeOverlaysNow);
+      } else {
+        removeOverlaysNow();
+      }
+    });
   };
 
   activeFlipCleanup = () => {
@@ -483,7 +533,7 @@ export function runSplashLogoFlipTransition(options: SplashFlipTransitionOptions
       rafFinish = null;
     }
     removeStaggerClasses();
-    finalize();
+    finalize(true);
   };
 
   const startAnimation = () => {

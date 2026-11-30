@@ -58,6 +58,7 @@ export interface SwipeToDismissOptions {
   cardSelector: string;
   idAttribute?: string;
   ignoreSelector?: string;
+  canDismiss?: (id: string, itemEl: HTMLElement) => boolean;
   onDismiss: (id: string, itemEl: HTMLElement) => void;
 }
 
@@ -71,6 +72,7 @@ export function attachSwipeToDismissList({
   cardSelector,
   idAttribute = 'data-notification-id',
   ignoreSelector,
+  canDismiss,
   onDismiss,
 }: SwipeToDismissOptions): void {
   if (!listEl) return;
@@ -200,7 +202,10 @@ export function attachSwipeToDismissList({
     activeCard = null;
     activeItem = null;
 
-    if (!shouldDismiss) {
+    const notifId =
+      card.getAttribute(idAttribute) || item.getAttribute(idAttribute) || '';
+
+    if (!shouldDismiss || (canDismiss && notifId && !canDismiss(notifId, item))) {
       resetCard(card, true);
       return;
     }
@@ -211,9 +216,6 @@ export function attachSwipeToDismissList({
       'transform 190ms ease-in, opacity 190ms ease-in';
     card.style.transform = `translate3d(${exitX}px, 0, 0)`;
     card.style.opacity = '0';
-
-    const notifId =
-      card.getAttribute(idAttribute) || item.getAttribute(idAttribute) || '';
 
     const startHeight = item.offsetHeight;
     item.style.maxHeight = `${startHeight}px`;

@@ -381,8 +381,8 @@ function renderGroupMemberIndividualCard(
             `
         }
 
-        <!-- Consistent Soft Bottom-to-Top Dark Gradient -->
-        <div class="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-black/75 via-black/30 to-transparent pointer-events-none z-[5]"></div>
+        <!-- Soft Bottom-to-Top Dark Gradient -->
+        <div class="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/46 via-black/12 to-transparent pointer-events-none z-[5]"></div>
 
         <!-- Top-Right Order & Status Badge -->
         <div class="absolute top-3 right-3 bg-brand-orange/95 backdrop-blur-sm text-white px-3.5 py-1.5 rounded-full text-xs font-black font-baloo shadow-sm z-10 pointer-events-none">
@@ -602,7 +602,7 @@ export function renderPetDetailModal(pet: Pet | null): string {
 
   return `
     <!-- Full-Screen Pet Profile View -->
-    <div id="pet-detail-modal-backdrop" class="fixed inset-0 z-[70] bg-[#FFF9E9] w-full min-h-[100dvh] overflow-y-auto flex flex-col text-[#2d221b] animate-fade-in" dir="rtl">
+    <div id="pet-detail-modal-backdrop" class="fixed inset-0 z-[70] bg-[#FFF9E9] w-full min-h-[100dvh] overflow-y-auto flex flex-col text-[#2d221b] meow-detail-enter" dir="rtl">
       
       <!-- Top Floating Navigation Buttons -->
       <div class="sticky top-0 z-50 w-full max-w-md mx-auto px-4 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between pointer-events-none">
@@ -684,8 +684,8 @@ export function renderPetDetailModal(pet: Pet | null): string {
               `
           }
 
-          <!-- Light Bottom-to-Top Dark Gradient Overlay (Consistent & Non-Heavy) -->
-          <div class="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/75 via-black/30 to-transparent pointer-events-none z-[5]"></div>
+          <!-- Soft Bottom-to-Top Dark Gradient Overlay -->
+          <div class="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/46 via-black/12 to-transparent pointer-events-none z-[5]"></div>
 
           ${
             isGroupAdoption && !selectedMember && galleryItems.some((item) => Boolean(item.label))
@@ -1149,26 +1149,35 @@ export function renderPetDetailModal(pet: Pet | null): string {
   `;
 }
 
-function rerenderPetDetailModalInPlace(pet: Pet, scrollToTop = false): void {
+function rerenderPetDetailModalInPlace(pet: Pet, scrollToTop = false): boolean {
   const existingBackdrop = document.getElementById('pet-detail-modal-backdrop');
   if (!existingBackdrop) {
     state.setSelectedPetForDetail(
       pet,
       activeGroupMemberId === 'all' ? null : activeGroupMemberId
     );
-    return;
+    return false;
   }
 
   const prevScrollTop = existingBackdrop.scrollTop;
   const wrapper = document.createElement('div');
   wrapper.innerHTML = renderPetDetailModal(pet).trim();
   const nextBackdrop = wrapper.firstElementChild as HTMLElement | null;
-  if (!nextBackdrop) return;
+  if (!nextBackdrop) return false;
 
+  nextBackdrop.classList.remove('meow-detail-enter', 'animate-fade-in');
   existingBackdrop.replaceWith(nextBackdrop);
   nextBackdrop.scrollTop = scrollToTop ? 0 : prevScrollTop;
   attachPetDetailModalEvents(pet);
   attachThreeDotsMenuEvents(nextBackdrop);
+  return true;
+}
+
+export function syncPetDetailModalInPlace(pet: Pet | null): boolean {
+  if (!pet || lastOpenedPetId !== pet.id) return false;
+  const existingBackdrop = document.getElementById('pet-detail-modal-backdrop');
+  if (!existingBackdrop) return false;
+  return rerenderPetDetailModalInPlace(pet, false);
 }
 
 export function attachPetDetailModalEvents(pet: Pet | null): void {
@@ -1491,7 +1500,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
     withdrawReqBtn.addEventListener('click', () => {
       const reqId = withdrawReqBtn.getAttribute('data-request-id');
       if (!reqId) return;
-      state.withdrawContactRequest(reqId);
+      if (!state.withdrawContactRequest(reqId)) return;
       rerenderPetDetailModalInPlace(pet, false);
       showMobileToast('تم سحب الطلب بنجاح', 'success', 1600);
     });
@@ -1503,7 +1512,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
     approveReqBtn.addEventListener('click', () => {
       const reqId = approveReqBtn.getAttribute('data-request-id');
       if (!reqId) return;
-      state.approveContactRequest(reqId);
+      if (!state.approveContactRequest(reqId)) return;
       const conv = state.getConversationForPet(pet);
       handleClose();
       state.setChatSubTab('chats');
@@ -1521,7 +1530,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
     rejectReqBtn.addEventListener('click', () => {
       const reqId = rejectReqBtn.getAttribute('data-request-id');
       if (!reqId) return;
-      state.rejectContactRequest(reqId);
+      if (!state.rejectContactRequest(reqId)) return;
       rerenderPetDetailModalInPlace(pet, false);
       showMobileToast('تم رفض الطلب', 'default', 1600);
     });

@@ -3124,8 +3124,11 @@ export function attachChatEvents(): void {
     muteToggleBtn.addEventListener('click', () => {
       const conv = state.getActiveConversation();
       if (!conv) return;
+      const prevMuted = Boolean(conv.isMuted);
       const nowMuted = state.toggleMuteConversation(conv.id);
-      showMobileToast(nowMuted ? 'تم كتم إشعارات المحادثة' : 'تم إلغاء كتم المحادثة', 'default', 1600);
+      if (nowMuted !== prevMuted) {
+        showMobileToast(nowMuted ? 'تم كتم إشعارات المحادثة' : 'تم إلغاء كتم المحادثة', 'default', 1600);
+      }
     });
   }
 

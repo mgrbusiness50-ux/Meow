@@ -318,12 +318,14 @@ describe('Splash screen minimum duration (2000ms) and readiness gating', () => {
     const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
     const indexCss = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
 
-    // Verify no blocking remote @import inside src/index.css and non-blocking remote stylesheets in index.html
+    // Verify no blocking remote @import inside src/index.css and non-deferred Google Fonts in index.html
     expect(indexCss).not.toContain('@import url(');
     expect(indexHtml).toContain('id="splash-logo-img"');
     expect(indexHtml).toContain('id="splash-brand-credit"');
     expect(indexHtml).toContain('Mohamed Gamil');
-    expect(indexHtml).toContain('media="print"');
+    expect(indexHtml).not.toContain('media="print"');
+    expect(indexHtml).toContain('font-size: 17px');
+    expect(indexHtml).toContain("Baloo Bhaijaan 2");
 
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => false,

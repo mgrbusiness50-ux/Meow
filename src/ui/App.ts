@@ -29,7 +29,11 @@ import {
   setProfileDrawerScrollLock,
 } from './views/ProfileView.ts';
 import { attachHorizontalTabSwipe, showMobileToast } from '../utils/touchGestures.ts';
-import { renderPetDetailModal, attachPetDetailModalEvents } from './modals/PetDetailModal.ts';
+import {
+  renderPetDetailModal,
+  attachPetDetailModalEvents,
+  syncPetDetailModalInPlace,
+} from './modals/PetDetailModal.ts';
 import { renderContactRequestModal, attachContactRequestModalEvents } from './modals/ContactRequestModal.ts';
 import {
   renderAddPetModal,
@@ -47,7 +51,11 @@ import { renderFilterModal, attachFilterModalEvents } from './modals/FilterModal
 import { renderContactView, attachContactEvents } from './views/ContactView.ts';
 import { renderSavedPetsView, attachSavedPetsEvents } from './views/SavedPetsView.ts';
 import { renderGroupAdoptionModal, attachGroupAdoptionModalEvents } from './modals/GroupAdoptionModal.ts';
-import { renderNotificationsModal, attachNotificationsModalEvents } from './modals/NotificationsModal.ts';
+import {
+  renderNotificationsModal,
+  attachNotificationsModalEvents,
+  syncNotificationsModalInPlace,
+} from './modals/NotificationsModal.ts';
 import {
   renderBlockConfirmModal,
   attachBlockConfirmModalEvents,
@@ -61,6 +69,41 @@ import {
 import { escapeAttr, escapeHtml, sanitizeUrl } from '../utils/sanitize.ts';
 import { APP_VERSION_INFO } from '../config/appVersion.ts';
 import { runSplashLogoFlipTransition } from '../utils/splashTransition.ts';
+
+type SharedModalSlotKey =
+  | 'contact-request'
+  | 'add-pet'
+  | 'edit-owner'
+  | 'filter'
+  | 'saved-pets'
+  | 'pet-detail'
+  | 'contact-view'
+  | 'group-adoption'
+  | 'block-confirm'
+  | 'delete-conv'
+  | 'report-modal'
+  | 'notifications'
+  | 'report-toast'
+  | 'ota-notice'
+  | 'apk-update';
+
+const SHARED_MODAL_SLOT_KEYS: SharedModalSlotKey[] = [
+  'contact-request',
+  'add-pet',
+  'edit-owner',
+  'filter',
+  'saved-pets',
+  'pet-detail',
+  'contact-view',
+  'group-adoption',
+  'block-confirm',
+  'delete-conv',
+  'report-modal',
+  'notifications',
+  'report-toast',
+  'ota-notice',
+  'apk-update',
+];
 
 export class MeowApp {
   private container: HTMLElement;
@@ -77,9 +120,10 @@ export class MeowApp {
   private lastPreviewBannerHtml = '';
   private lastHeaderHtml = '';
   private lastOfflineBannerHtml = '';
+  private lastMainTabHtml = '';
   private lastTabBarHtml = '';
   private lastProfileSubModalsHtml = '';
-  private lastSharedModalsHtml = '';
+  private lastSharedModalSlotHtml = new Map<SharedModalSlotKey, string>();
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -239,8 +283,41 @@ export class MeowApp {
   }
 
   private renderOfflineStatusBanner(): string {
-    const { isOffline, isUsingCache } = state.getOfflineStatus();
-    if (!isOffline && !isUsingCache) return '';
+    const {
+      isOffline,
+      isUsingCache,
+      isSyncing,
+      syncBannerKind,
+      syncBannerMessage,
+    } = state.getOfflineStatus();
+    if (!isOffline && !isUsingCache && !isSyncing && !syncBannerKind) return '';
+
+    let toneClass =
+      'bg-[#fff5ea] dark:bg-[#2a211b] border-brand-peachBorder dark:border-warm-darkBorder text-brand-dark dark:text-[#F7EFE8]';
+    let iconClass = 'fa-solid fa-cloud-arrow-down text-brand-orange';
+    let label = 'يتم عرض البيانات المحفوظة • جارٍ التحقق من التحديث...';
+
+    if (syncBannerKind === 'success') {
+      toneClass =
+        'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300/80 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200';
+      iconClass = 'fa-solid fa-circle-check text-emerald-600';
+      label = syncBannerMessage || 'تم تحديث البيانات ومزامنتها بنجاح';
+    } else if (isSyncing || syncBannerKind === 'syncing') {
+      toneClass =
+        'bg-sky-50 dark:bg-sky-950/50 border-sky-300/80 dark:border-sky-800 text-sky-900 dark:text-sky-200';
+      iconClass = 'fa-solid fa-arrows-rotate fa-spin text-sky-600';
+      label = syncBannerMessage || 'عاد الاتصال بالإنترنت — جارٍ تحديث البيانات...';
+    } else if (isOffline) {
+      toneClass =
+        'bg-amber-50 dark:bg-amber-950/50 border-amber-300/80 dark:border-amber-800 text-amber-900 dark:text-amber-200';
+      iconClass = 'fa-solid fa-wifi text-amber-600';
+      label = 'وضع عدم الاتصال • يتم عرض بياناتك المحفوظة وستتم المزامنة تلقائيًا عند عودة الإنترنت';
+    } else if (syncBannerKind === 'error' && syncBannerMessage) {
+      toneClass =
+        'bg-amber-50 dark:bg-amber-950/50 border-amber-300/80 dark:border-amber-800 text-amber-900 dark:text-amber-200';
+      iconClass = 'fa-solid fa-triangle-exclamation text-amber-600';
+      label = syncBannerMessage;
+    }
 
     return `
       <div
@@ -250,19 +327,9 @@ export class MeowApp {
         dir="rtl"
         class="w-full max-w-md mx-auto px-3.5 pt-1.5"
       >
-        <div class="rounded-2xl px-3.5 py-2 border ${
-          isOffline
-            ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300/80 dark:border-amber-800 text-amber-900 dark:text-amber-200'
-            : 'bg-[#fff5ea] dark:bg-[#2a211b] border-brand-peachBorder dark:border-warm-darkBorder text-brand-dark dark:text-[#F7EFE8]'
-        } flex items-center justify-center gap-2 text-[11px] font-bold shadow-xs font-baloo">
-          <i class="fa-solid ${isOffline ? 'fa-wifi text-amber-600' : 'fa-cloud-arrow-down text-brand-orange'} text-xs shrink-0"></i>
-          <span class="truncate">
-            ${
-              isOffline
-                ? 'وضع عدم الاتصال • بياناتك محفوظة وستتم المزامنة عند عودة الإنترنت'
-                : 'عرض سريع من البيانات المحفوظة • جاري التحديث...'
-            }
-          </span>
+        <div class="rounded-2xl px-3.5 py-2 border ${toneClass} flex items-center justify-center gap-2 text-[11px] font-bold shadow-xs font-baloo">
+          <i class="${iconClass} text-xs shrink-0"></i>
+          <span class="truncate">${escapeHtml(label)}</span>
         </div>
       </div>
     `;
@@ -356,9 +423,10 @@ export class MeowApp {
       this.lastPreviewBannerHtml = '';
       this.lastHeaderHtml = '';
       this.lastOfflineBannerHtml = '';
+      this.lastMainTabHtml = '';
       this.lastTabBarHtml = '';
       this.lastProfileSubModalsHtml = '';
-      this.lastSharedModalsHtml = '';
+      this.lastSharedModalSlotHtml.clear();
 
       let splashFromRect: DOMRect | null = null;
       const isLeavingSplash = this.currentRenderedStep === 'splash';
@@ -476,9 +544,13 @@ export class MeowApp {
       this.lastPreviewBannerHtml = '';
       this.lastHeaderHtml = '';
       this.lastOfflineBannerHtml = '';
+      this.lastMainTabHtml = '';
       this.lastTabBarHtml = '';
       this.lastProfileSubModalsHtml = '';
-      this.lastSharedModalsHtml = '';
+      this.lastSharedModalSlotHtml.clear();
+      const sharedSlotContainers = SHARED_MODAL_SLOT_KEYS.map(
+        (key) => `<div id="app-modal-slot-${key}"></div>`
+      ).join('');
       this.container.innerHTML = `
         <div id="app-shell-root" class="min-h-full flex flex-col justify-between bg-warm-bg dark:bg-warm-darkBg text-warm-text dark:text-white transition-colors duration-200">
           <div id="app-preview-banner-slot"></div>
@@ -489,7 +561,7 @@ export class MeowApp {
           <div id="app-overlays-slot">
             <div id="app-profile-drawer-slot"></div>
             <div id="app-profile-submodals-slot"></div>
-            <div id="app-shared-modals-slot"></div>
+            <div id="app-shared-modals-slot">${sharedSlotContainers}</div>
           </div>
         </div>
       `;
@@ -535,6 +607,7 @@ export class MeowApp {
     }
 
     let chatPatchedInPlace = false;
+    let mainSlotUpdated = false;
     if (mainSlot) {
       mainSlot.className = `flex-1 flex flex-col ${isInsideChatRoom ? 'p-0 m-0 pb-0' : ''}`;
       mainSlot.style.paddingBottom = isInsideChatRoom
@@ -558,10 +631,26 @@ export class MeowApp {
       if (wasAlreadyInsideSameChat) {
         chatPatchedInPlace = patchActiveChatRoomInPlace();
         if (!chatPatchedInPlace) {
-          mainSlot.innerHTML = renderChatView();
+          const nextChatHtml = renderChatView();
+          if (nextChatHtml !== this.lastMainTabHtml) {
+            mainSlot.innerHTML = nextChatHtml;
+            this.lastMainTabHtml = nextChatHtml;
+            mainSlotUpdated = true;
+          }
+        } else {
+          this.lastMainTabHtml = '';
         }
-      } else {
+      } else if (tabChanged || insideChatRoomChanged || tabHtml !== this.lastMainTabHtml) {
+        const prevWindowScrollY =
+          !tabChanged && !insideChatRoomChanged && typeof window !== 'undefined'
+            ? Math.max(0, window.scrollY || window.pageYOffset || 0)
+            : null;
         mainSlot.innerHTML = tabHtml;
+        this.lastMainTabHtml = tabHtml;
+        mainSlotUpdated = true;
+        if (prevWindowScrollY !== null && typeof window !== 'undefined') {
+          window.scrollTo({ top: prevWindowScrollY, behavior: 'auto' });
+        }
       }
     }
 
@@ -606,29 +695,56 @@ export class MeowApp {
       }
     }
 
-    let sharedModalsUpdated = false;
+    const updatedSharedSlots = new Set<SharedModalSlotKey>();
     if (sharedModalsSlot) {
-      const nextSharedHtml = `
-        ${renderContactRequestModal(selectedPetRequest)}
-        ${isAddPetOpen ? renderAddPetModal(editingPet) : ''}
-        ${state.isEditOwnerModalVisible() ? renderOwnerEditView() : ''}
-        ${renderFilterModal()}
-        ${state.isSavedPetsVisible() ? renderSavedPetsView() : ''}
-        ${renderPetDetailModal(selectedPetDetail)}
-        ${state.isContactOpen() ? renderContactView() : ''}
-        ${renderGroupAdoptionModal()}
-        ${renderBlockConfirmModal()}
-        ${renderDeleteConversationConfirmModal()}
-        ${renderReportModal()}
-        ${renderNotificationsModal()}
-        ${renderReportSubmittedToast()}
-        ${this.renderOtaUpdateNotice()}
-        ${this.renderApkUpdateModal()}
-      `;
-      if (nextSharedHtml !== this.lastSharedModalsHtml) {
-        sharedModalsSlot.innerHTML = nextSharedHtml;
-        this.lastSharedModalsHtml = nextSharedHtml;
-        sharedModalsUpdated = true;
+      const slotRenders: Array<[SharedModalSlotKey, string]> = [
+        ['contact-request', renderContactRequestModal(selectedPetRequest)],
+        ['add-pet', isAddPetOpen ? renderAddPetModal(editingPet) : ''],
+        ['edit-owner', state.isEditOwnerModalVisible() ? renderOwnerEditView() : ''],
+        ['filter', renderFilterModal()],
+        ['saved-pets', state.isSavedPetsVisible() ? renderSavedPetsView() : ''],
+        ['pet-detail', renderPetDetailModal(selectedPetDetail)],
+        ['contact-view', state.isContactOpen() ? renderContactView() : ''],
+        ['group-adoption', renderGroupAdoptionModal()],
+        ['block-confirm', renderBlockConfirmModal()],
+        ['delete-conv', renderDeleteConversationConfirmModal()],
+        ['report-modal', renderReportModal()],
+        ['notifications', renderNotificationsModal()],
+        ['report-toast', renderReportSubmittedToast()],
+        ['ota-notice', this.renderOtaUpdateNotice()],
+        ['apk-update', this.renderApkUpdateModal()],
+      ];
+
+      for (const [slotKey, nextSlotHtml] of slotRenders) {
+        const prevSlotHtml = this.lastSharedModalSlotHtml.get(slotKey) ?? '';
+        if (nextSlotHtml === prevSlotHtml) continue;
+
+        if (
+          slotKey === 'notifications' &&
+          state.isNotificationsOpen() &&
+          document.getElementById('notifications-modal-backdrop') &&
+          syncNotificationsModalInPlace()
+        ) {
+          this.lastSharedModalSlotHtml.set(slotKey, nextSlotHtml);
+          continue;
+        }
+
+        if (
+          slotKey === 'pet-detail' &&
+          selectedPetDetail &&
+          document.getElementById('pet-detail-modal-backdrop') &&
+          syncPetDetailModalInPlace(selectedPetDetail)
+        ) {
+          this.lastSharedModalSlotHtml.set(slotKey, nextSlotHtml);
+          continue;
+        }
+
+        const slotEl = sharedModalsSlot.querySelector<HTMLElement>(`#app-modal-slot-${slotKey}`);
+        if (slotEl) {
+          slotEl.innerHTML = nextSlotHtml;
+        }
+        this.lastSharedModalSlotHtml.set(slotKey, nextSlotHtml);
+        updatedSharedSlots.add(slotKey);
       }
     }
 
@@ -646,7 +762,7 @@ export class MeowApp {
     this.lastRenderedInsideChatRoom = isInsideChatRoom;
     this.lastRenderedChatConvId = isInsideChatRoom ? activeConversation?.id ?? null : null;
 
-    if (!chatPatchedInPlace) {
+    if (mainSlotUpdated && !chatPatchedInPlace) {
       switch (currentTab) {
         case 'mating':
           attachMatingEvents();
@@ -667,34 +783,61 @@ export class MeowApp {
           attachProfileEvents();
           break;
       }
+      this.ensureTabSwipeAttached(mainSlot);
+      attachThreeDotsMenuEvents(mainSlot ?? document);
     }
 
-    this.ensureTabSwipeAttached(mainSlot);
-
-    // Overlay & Modal events (only rebind sections that changed DOM)
+    // Overlay & Modal events (only rebind the specific modal slot that mounted/changed)
     if (profileSubModalsUpdated) {
       attachProfileSubModalEvents();
     }
-    if (sharedModalsUpdated) {
-      if (selectedPetDetail) attachPetDetailModalEvents(selectedPetDetail);
-      if (selectedPetRequest) attachContactRequestModalEvents(selectedPetRequest);
-      if (isAddPetOpen) attachAddPetModalEvents(editingPet);
-      if (state.isEditOwnerModalVisible()) attachOwnerEditEvents();
-      if (state.getIsFilterModalOpen()) attachFilterModalEvents(() => this.render());
-      if (state.isSavedPetsVisible()) attachSavedPetsEvents();
-      if (state.isContactOpen()) attachContactEvents();
-      attachThreeDotsMenuEvents(sharedModalsSlot ?? document);
-      attachGroupAdoptionModalEvents();
-      if (state.getPendingBlockTarget()) attachBlockConfirmModalEvents();
-      if (state.getPendingDeleteConversation()) attachDeleteConversationModalEvents();
-      if (state.getPendingReportTarget()) attachReportModalEvents();
-      if (state.isNotificationsOpen()) attachNotificationsModalEvents();
-      if (state.getLastSubmittedReportNotice()) attachReportToastEvents();
-      this.attachOtaUpdateNoticeEvents();
-      this.attachApkUpdateModalEvents();
-    }
-    if (!chatPatchedInPlace) {
-      attachThreeDotsMenuEvents(mainSlot ?? document);
+    if (updatedSharedSlots.size > 0) {
+      if (updatedSharedSlots.has('pet-detail') && selectedPetDetail) {
+        attachPetDetailModalEvents(selectedPetDetail);
+        attachThreeDotsMenuEvents(document.getElementById('app-modal-slot-pet-detail') ?? document);
+      }
+      if (updatedSharedSlots.has('contact-request') && selectedPetRequest) {
+        attachContactRequestModalEvents(selectedPetRequest);
+      }
+      if (updatedSharedSlots.has('add-pet') && isAddPetOpen) {
+        attachAddPetModalEvents(editingPet);
+      }
+      if (updatedSharedSlots.has('edit-owner') && state.isEditOwnerModalVisible()) {
+        attachOwnerEditEvents();
+      }
+      if (updatedSharedSlots.has('filter') && state.getIsFilterModalOpen()) {
+        attachFilterModalEvents(() => this.render());
+      }
+      if (updatedSharedSlots.has('saved-pets') && state.isSavedPetsVisible()) {
+        attachSavedPetsEvents();
+      }
+      if (updatedSharedSlots.has('contact-view') && state.isContactOpen()) {
+        attachContactEvents();
+      }
+      if (updatedSharedSlots.has('group-adoption')) {
+        attachGroupAdoptionModalEvents();
+      }
+      if (updatedSharedSlots.has('block-confirm') && state.getPendingBlockTarget()) {
+        attachBlockConfirmModalEvents();
+      }
+      if (updatedSharedSlots.has('delete-conv') && state.getPendingDeleteConversation()) {
+        attachDeleteConversationModalEvents();
+      }
+      if (updatedSharedSlots.has('report-modal') && state.getPendingReportTarget()) {
+        attachReportModalEvents();
+      }
+      if (updatedSharedSlots.has('notifications') && state.isNotificationsOpen()) {
+        attachNotificationsModalEvents();
+      }
+      if (updatedSharedSlots.has('report-toast') && state.getLastSubmittedReportNotice()) {
+        attachReportToastEvents();
+      }
+      if (updatedSharedSlots.has('ota-notice')) {
+        this.attachOtaUpdateNoticeEvents();
+      }
+      if (updatedSharedSlots.has('apk-update')) {
+        this.attachApkUpdateModalEvents();
+      }
     }
 
     const actionToast = state.getActionFeedbackToast();

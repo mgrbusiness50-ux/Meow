@@ -42,7 +42,7 @@ export function renderHeader(): string {
 
   return `
     <header class="sticky top-0 z-40 w-full bg-[#FFF9E9]/95 dark:bg-[#27201B]/95 backdrop-blur-md border-b border-brand-peachBorder/40 dark:border-warm-darkBorder shadow-sm transition-transform duration-300 ease-out will-change-transform" id="main-header">
-      <div class="max-w-md mx-auto px-3.5 min-[360px]:px-4 pt-[max(0.35rem,env(safe-area-inset-top))] pb-2 flex flex-col gap-1.5">
+      <div class="max-w-md mx-auto px-3.5 min-[360px]:px-4 pt-[max(0.15rem,env(safe-area-inset-top))] pb-1.5 flex flex-col gap-1">
         
         <!-- Row 1: Review/View Switcher + Notifications Bell & Meow Logo -->
         <div class="flex items-center justify-between w-full gap-2 min-w-0">
@@ -99,8 +99,10 @@ export function renderHeader(): string {
           <div class="cursor-pointer flex items-center justify-end transition-transform active:scale-95 shrink min-w-0" id="header-logo-container">
             <img
               id="header-logo-img"
+              width="240"
+              height="218"
               alt="Meow Brand Logo"
-              class="h-[76px] min-[360px]:h-[84px] sm:h-[92px] max-w-[165px] w-auto object-contain drop-shadow-sm"
+              class="h-[70px] min-[360px]:h-[78px] sm:h-[86px] max-w-[158px] w-auto aspect-[240/218] object-contain drop-shadow-sm"
               src="${MEOW_LOGO_URL}"
             />
           </div>
@@ -111,28 +113,28 @@ export function renderHeader(): string {
         ${
           isBrowseTab
             ? `
-            <div id="header-filter-row" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5" data-no-ptr="true">
+            <div id="header-filter-row" class="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5" data-no-ptr="true">
               <!-- Filter Button: ONLY filter icon in compact rounded box, no text -->
               <div class="relative shrink-0">
                 <button
                   aria-label="تصفية"
-                  class="h-9 w-9 min-h-[36px] min-w-[36px] rounded-xl border-2 border-brand-peachBorder dark:border-warm-darkBorder bg-white dark:bg-[#342A24] flex items-center justify-center text-brand-orange font-bold shadow-sm transition hover:bg-brand-peachBorder/20 dark:hover:bg-[#3D312A] cursor-pointer"
+                  class="h-[42px] w-[42px] min-h-[42px] min-w-[42px] rounded-2xl border-2 border-brand-peachBorder dark:border-warm-darkBorder bg-white dark:bg-[#342A24] flex items-center justify-center text-brand-orange font-bold shadow-sm transition hover:bg-brand-peachBorder/20 dark:hover:bg-[#3D312A] cursor-pointer"
                   id="filter-toggle-btn"
                   type="button"
                   title="تصفية وفلاتر"
                 >
-                  <i class="fa-solid fa-sliders text-sm"></i>
+                  <i class="fa-solid fa-sliders text-[15px]"></i>
                 </button>
               </div>
 
               <!-- 1. Category: All (الكل) - الأول دائماً -->
               <button
                 data-species-tab="all"
-                class="category-species-btn min-h-[36px] h-9 px-3 sm:px-3.5 rounded-xl ${
+                class="category-species-btn min-h-[42px] h-[42px] px-4 sm:px-[18px] rounded-2xl ${
                   selectedSpecies === 'all'
                     ? 'bg-brand-orange text-white font-black shadow-soft border-2 border-brand-orange'
                     : 'bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-brand-dark dark:text-[#D1C7BD] font-black hover:bg-white/80 dark:hover:bg-[#3D312A]'
-                } text-[11px] sm:text-xs flex items-center justify-center shrink-0 transition-all cursor-pointer font-baloo"
+                } text-xs sm:text-[13px] flex items-center justify-center shrink-0 transition-all cursor-pointer font-baloo"
                 type="button"
               >
                 <span>الكل</span>
@@ -141,11 +143,11 @@ export function renderHeader(): string {
               <!-- 2. Category: Cats (قطط) - الثاني -->
               <button
                 data-species-tab="cat"
-                class="category-species-btn min-h-[36px] h-9 px-3 sm:px-3.5 rounded-xl ${
+                class="category-species-btn min-h-[42px] h-[42px] px-4 sm:px-[18px] rounded-2xl ${
                   selectedSpecies === 'cat'
                     ? 'bg-brand-orange text-white font-black shadow-soft border-2 border-brand-orange'
                     : 'bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-brand-dark dark:text-[#D1C7BD] font-black hover:bg-white/80 dark:hover:bg-[#3D312A]'
-                } text-[11px] sm:text-xs flex items-center justify-center shrink-0 transition-all cursor-pointer font-baloo"
+                } text-xs sm:text-[13px] flex items-center justify-center shrink-0 transition-all cursor-pointer font-baloo"
                 type="button"
               >
                 <span>قطط</span>
@@ -154,11 +156,11 @@ export function renderHeader(): string {
               <!-- 3. Category: Dogs (كلاب) - الثالث -->
               <button
                 data-species-tab="dog"
-                class="category-species-btn min-h-[36px] h-9 px-3 sm:px-3.5 rounded-xl ${
+                class="category-species-btn min-h-[42px] h-[42px] px-4 sm:px-[18px] rounded-2xl ${
                   selectedSpecies === 'dog'
                     ? 'bg-brand-orange text-white font-black shadow-soft border-2 border-brand-orange'
                     : 'bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-brand-dark dark:text-[#D1C7BD] font-black hover:bg-white/80 dark:hover:bg-[#3D312A]'
-                } text-[11px] sm:text-xs flex items-center justify-center shrink-0 transition-all cursor-pointer font-baloo"
+                } text-xs sm:text-[13px] flex items-center justify-center shrink-0 transition-all cursor-pointer font-baloo"
                 type="button"
               >
                 <span>كلاب</span>

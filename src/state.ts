@@ -171,6 +171,7 @@ interface OfflineAccountCacheSnapshot {
   notifications: AppNotification[];
   healthRecords: HealthRecordItem[];
   blockedUsers: BlockedUser[];
+  reports?: ReportRecord[];
   customStickers: CustomStickerModel[];
 }
 
@@ -400,6 +401,11 @@ class AppStateManager {
       : false;
   private isUsingOfflineCacheState: boolean = false;
   private offlineCacheSavedAt: number | null = null;
+  private isSyncingReconnectState: boolean = false;
+  private reconnectSyncBannerKind: 'syncing' | 'success' | 'error' | null = null;
+  private reconnectSyncBannerMessage: string | null = null;
+  private reconnectBannerTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeReconnectSyncPromise: Promise<void> | null = null;
   private selectedPetForDetail: Pet | null = null;
   private selectedGroupMemberFocusId: string | null = null;
   private selectedPetForRequest: Pet | null = null;
@@ -515,7 +521,7 @@ class AppStateManager {
   private firestoreNotificationsUnsub: (() => void) | null = null;
   private workspaceRealtimeUnsub: (() => void) | null = null;
   private isWorkspaceHydrating: boolean = false;
-  private activeWorkspaceHydratePromise: Promise<void> | null = null;
+  private activeWorkspaceHydratePromise: Promise<boolean> | null = null;
 
   // 3. SAVED PETS STATE (Heart Save Button)
   private savedPetIds: Set<string> = new Set();
@@ -815,6 +821,10 @@ class AppStateManager {
     if (typeof window !== 'undefined' && this.canSyncRemotely()) {
       window.addEventListener('offline', () => {
         this.isOfflineState = true;
+        this.isSyncingReconnectState = false;
+        this.clearReconnectBannerTimer();
+        this.reconnectSyncBannerKind = null;
+        this.reconnectSyncBannerMessage = null;
         this.notify();
       });
       window.addEventListener('online', () => {
@@ -871,8 +881,40 @@ class AppStateManager {
     return this.canSyncRemotely() || this.isInternalReviewMode();
   }
 
+  private isNetworkCurrentlyOffline(): boolean {
+    if (this.isReviewOrPreviewMode() || !this.canSyncRemotely()) return false;
+    if (this.isOfflineState) return true;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    return false;
+  }
+
+  private isRemoteSupabaseSessionActive(): boolean {
+    return (
+      this.canSyncRemotely() &&
+      isSupabaseConfigured() &&
+      (this.isSupabaseAuthenticated() ||
+        (this.isUsingOfflineCacheState && Boolean(this.supabaseAuthUserId)))
+    );
+  }
+
+  private blockIfSupabaseOffline(message?: string): boolean {
+    if (!this.isRemoteSupabaseSessionActive()) return false;
+    if (!this.isNetworkCurrentlyOffline()) return false;
+    this.isOfflineState = true;
+    this.pushActionFeedback(
+      message || 'لا يوجد اتصال بالإنترنت حاليًا — يتطلب هذا الإجراء اتصالًا لتنفيذه.',
+      'error'
+    );
+    this.notify();
+    return true;
+  }
+
+  public ensureOnlineForRemoteMutation(message?: string): boolean {
+    return !this.blockIfSupabaseOffline(message);
+  }
+
   private canSyncToSupabase(): boolean {
-    return this.canSyncRemotely() && this.isSupabaseAuthenticated();
+    return this.isRemoteSupabaseSessionActive();
   }
 
   private canSyncToFirestore(): boolean {
@@ -1339,6 +1381,18 @@ class AppStateManager {
       }
     }
 
+    if (
+      isSupabaseConfigured() &&
+      typeof navigator !== 'undefined' &&
+      navigator.onLine === false &&
+      this.tryRestoreLastCompletedOfflineSession()
+    ) {
+      this.isOfflineState = true;
+      this.tryFinalizeSplashTransition();
+      this.notify();
+      return;
+    }
+
     const result = await getCurrentSupabaseSession();
     if (!result.configured) {
       this.isSupabaseAuthReady = true;
@@ -1513,6 +1567,27 @@ class AppStateManager {
       return this.inFlightSupabaseProfileFetch.promise;
     }
 
+    if (
+      !opts?.forceReload &&
+      typeof navigator !== 'undefined' &&
+      navigator.onLine === false
+    ) {
+      if (
+        (this.loadedSupabaseUserId === userId && this.supabaseAccountBundle?.onboardingDone) ||
+        this.tryRestoreOfflineSnapshotForUser(userId)
+      ) {
+        this.isOfflineState = true;
+        this.isUsingOfflineCacheState = true;
+        this.isSupabaseAuthReady = true;
+        this.isSupabaseProfileLoading = false;
+        this.supabaseAuthError = null;
+        this.deferOrSetOnboardingStep('completed');
+        this.tryFinalizeSplashTransition();
+        this.notify();
+        return { success: true, bundle: this.supabaseAccountBundle };
+      }
+    }
+
     const version = ++this.activeSupabaseAuthVersion;
     this.isSupabaseProfileLoading = true;
     this.supabaseAuthError = null;
@@ -1555,6 +1630,18 @@ class AppStateManager {
             this.notify();
             return { success: true, bundle: this.supabaseAccountBundle };
           }
+        }
+        if (
+          !isExplicitAuthInvalidError(res.errorMessage) &&
+          this.loadedSupabaseUserId === userId &&
+          this.supabaseAccountBundle?.onboardingDone &&
+          this.onboardingStep === 'completed'
+        ) {
+          this.isUsingOfflineCacheState = true;
+          this.supabaseAuthError = null;
+          this.tryFinalizeSplashTransition();
+          this.notify();
+          return res;
         }
         this.loadedSupabaseUserId = null;
         this.supabaseAccountBundle = res.bundle ?? null;
@@ -1802,24 +1889,35 @@ class AppStateManager {
     }
   }
 
-  private async hydrateSupabaseWorkspaceForUser(userId: string): Promise<void> {
+  private syncSelectedPetForDetailAfterSync(): void {
+    if (!this.selectedPetForDetail) return;
+    const currentId = this.selectedPetForDetail.id;
+    const updated = this.getAllPets().find((p) => p.id === currentId);
+    if (updated) {
+      this.selectedPetForDetail = updated;
+    }
+  }
+
+  private async hydrateSupabaseWorkspaceForUser(userId: string): Promise<boolean> {
     if (
       !this.canSyncRemotely() ||
       !isSupabaseConfigured() ||
       !isValidUuid(userId) ||
       this.supabaseAuthUserId !== userId
     ) {
-      return;
+      return false;
     }
     if (this.activeWorkspaceHydratePromise) {
       return this.activeWorkspaceHydratePromise;
     }
     this.isWorkspaceHydrating = true;
-    let run: Promise<void> | null = null;
+    let run: Promise<boolean> | null = null;
     run = (async () => {
       try {
         const res = await hydrateSupabaseWorkspace(userId);
-        if (!res.success || !res.data || this.supabaseAuthUserId !== userId) return;
+        if (!res.success || !res.data || this.supabaseAuthUserId !== userId) {
+          return false;
+        }
         const w = res.data;
         this.userPets = w.userPets;
         this.userGroupAdoptionListing = w.userGroupAdoptionListing;
@@ -1836,11 +1934,14 @@ class AppStateManager {
         this.syncOwnedPetsMetadataWithUser(userId);
         this.recalculateAllCompatibilities();
         this.reconcileNotificationsWithState(true);
+        this.syncSelectedPetForDetailAfterSync();
         this.isUsingOfflineCacheState = false;
         this.persistOfflineSnapshotForCurrentUser();
         this.notify();
+        return true;
       } catch (err) {
         console.warn('Workspace hydration skipped:', err);
+        return false;
       } finally {
         this.isWorkspaceHydrating = false;
         if (this.activeWorkspaceHydratePromise === run) {
@@ -2046,6 +2147,10 @@ class AppStateManager {
       this.selectedPetForRequest = null;
       this.isUsingOfflineCacheState = false;
       this.offlineCacheSavedAt = null;
+      this.isSyncingReconnectState = false;
+      this.clearReconnectBannerTimer();
+      this.reconnectSyncBannerKind = null;
+      this.reconnectSyncBannerMessage = null;
       this.syncOwnedPetsMetadataWithUser('');
 
       if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
@@ -2102,6 +2207,7 @@ class AppStateManager {
         notifications: this.notifications,
         healthRecords: this.healthRecords,
         blockedUsers: this.blockedUsers,
+        reports: this.reports,
         customStickers: this.customStickers,
       };
       localStorage.setItem(`${OFFLINE_CACHE_KEY_PREFIX}${userId}`, JSON.stringify(snapshot));
@@ -2150,6 +2256,7 @@ class AppStateManager {
     this.notifications = Array.isArray(snapshot.notifications) ? snapshot.notifications : [];
     this.healthRecords = Array.isArray(snapshot.healthRecords) ? snapshot.healthRecords : [];
     this.blockedUsers = Array.isArray(snapshot.blockedUsers) ? snapshot.blockedUsers : [];
+    this.reports = Array.isArray(snapshot.reports) ? snapshot.reports : [];
     this.customStickers = Array.isArray(snapshot.customStickers) ? snapshot.customStickers : [];
     this.ownerDetailsCompleted = true;
     this.termsAcceptedInOnboarding = true;
@@ -2179,40 +2286,162 @@ class AppStateManager {
     isOffline: boolean;
     isUsingCache: boolean;
     lastSyncedAt: number | null;
+    isSyncing: boolean;
+    syncBannerKind: 'syncing' | 'success' | 'error' | null;
+    syncBannerMessage: string | null;
   } {
     return {
       isOffline: this.isOfflineState,
       isUsingCache: this.isUsingOfflineCacheState,
       lastSyncedAt: this.offlineCacheSavedAt,
+      isSyncing: this.isSyncingReconnectState,
+      syncBannerKind: this.reconnectSyncBannerKind,
+      syncBannerMessage: this.reconnectSyncBannerMessage,
     };
+  }
+
+  private clearReconnectBannerTimer(): void {
+    if (this.reconnectBannerTimer !== null) {
+      clearTimeout(this.reconnectBannerTimer);
+      this.reconnectBannerTimer = null;
+    }
   }
 
   public async syncAfterNetworkReconnect(): Promise<void> {
     if (!this.canSyncRemotely()) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       this.isOfflineState = true;
+      this.isSyncingReconnectState = false;
+      this.clearReconnectBannerTimer();
+      this.reconnectSyncBannerKind = null;
+      this.reconnectSyncBannerMessage = null;
       this.notify();
       return;
     }
+
+    if (this.activeReconnectSyncPromise) {
+      return this.activeReconnectSyncPromise;
+    }
+
+    const hadOfflineOrCacheState =
+      this.isOfflineState || this.isUsingOfflineCacheState;
     this.isOfflineState = false;
+
     if (!isSupabaseConfigured()) {
       this.notify();
       return;
     }
-    const targetUserId = this.supabaseAuthUserId || this.loadedSupabaseUserId;
-    if (targetUserId && isValidUuid(targetUserId)) {
-      const bundleRes = await this.loadSupabaseAccountForUser(targetUserId, {
-        session: this.supabaseSession,
-        isPasswordRecovery: this.isSupabasePasswordRecoveryState,
-        forceReload: true,
-      });
-      if (bundleRes.success) {
-        await this.hydrateSupabaseWorkspaceForUser(targetUserId);
+
+    const run = (async () => {
+      this.clearReconnectBannerTimer();
+      this.isSyncingReconnectState = true;
+      if (hadOfflineOrCacheState || this.onboardingStep === 'completed') {
+        this.reconnectSyncBannerKind = 'syncing';
+        this.reconnectSyncBannerMessage = 'عاد الاتصال بالإنترنت — جارٍ تحديث البيانات...';
       }
-    } else if (this.onboardingStep === 'completed' || this.onboardingStep === 'auth_method') {
-      await this.retrySupabaseAccountLoad();
+      this.notify();
+
+      let syncSucceeded = false;
+      let offlineAgain = false;
+
+      try {
+        if (!this.supabaseSession) {
+          const sessionRes = await getCurrentSupabaseSession();
+          if (sessionRes.session && sessionRes.user?.id) {
+            this.supabaseSession = sessionRes.session;
+            this.supabaseAuthUserId = sessionRes.user.id;
+            this.isSupabasePasswordRecoveryState = Boolean(
+              sessionRes.isPasswordRecovery || isSupabasePasswordRecoveryActive()
+            );
+          } else if (isExplicitAuthInvalidError(sessionRes.errorMessage)) {
+            this.activeSupabaseAuthVersion += 1;
+            this.clearLocalSupabaseSessionState({
+              errorMessage:
+                sessionRes.errorMessage ?? 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى.',
+              markReady: true,
+              preserveOnboardingSubstep: false,
+            });
+            this.onboardingStep = 'auth_method';
+            this.isSyncingReconnectState = false;
+            this.reconnectSyncBannerKind = null;
+            this.reconnectSyncBannerMessage = null;
+            this.notify();
+            return;
+          }
+        }
+
+        const targetUserId = this.supabaseAuthUserId || this.loadedSupabaseUserId;
+        if (targetUserId && isValidUuid(targetUserId)) {
+          const [bundleRes, workspaceOk] = await Promise.all([
+            this.loadSupabaseAccountForUser(targetUserId, {
+              session: this.supabaseSession,
+              isPasswordRecovery: this.isSupabasePasswordRecoveryState,
+              forceReload: true,
+            }),
+            this.hydrateSupabaseWorkspaceForUser(targetUserId),
+          ]);
+          syncSucceeded = Boolean(bundleRes.success && workspaceOk);
+          if (bundleRes.success && !workspaceOk && hadOfflineOrCacheState) {
+            this.isUsingOfflineCacheState = true;
+          }
+          if (syncSucceeded) {
+            this.ensureWorkspaceRealtime(targetUserId);
+            this.persistOfflineSnapshotForCurrentUser();
+          }
+        } else if (this.onboardingStep === 'completed' || this.onboardingStep === 'auth_method') {
+          syncSucceeded = await this.retrySupabaseAccountLoad();
+        } else {
+          syncSucceeded = true;
+        }
+      } catch (err) {
+        if (isNetworkOrOfflineError(err)) {
+          offlineAgain = true;
+        }
+        syncSucceeded = false;
+      } finally {
+        this.isSyncingReconnectState = false;
+        if (
+          offlineAgain ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false)
+        ) {
+          this.isOfflineState = true;
+          this.reconnectSyncBannerKind = null;
+          this.reconnectSyncBannerMessage = null;
+        } else if (syncSucceeded) {
+          this.isOfflineState = false;
+          this.isUsingOfflineCacheState = false;
+          if (hadOfflineOrCacheState || this.onboardingStep === 'completed') {
+            this.reconnectSyncBannerKind = 'success';
+            this.reconnectSyncBannerMessage = 'تم تحديث البيانات ومزامنتها بنجاح';
+            this.reconnectBannerTimer = setTimeout(() => {
+              this.reconnectBannerTimer = null;
+              if (this.reconnectSyncBannerKind === 'success') {
+                this.reconnectSyncBannerKind = null;
+                this.reconnectSyncBannerMessage = null;
+                this.notify();
+              }
+            }, 3500);
+          } else {
+            this.reconnectSyncBannerKind = null;
+            this.reconnectSyncBannerMessage = null;
+          }
+        } else {
+          this.reconnectSyncBannerKind = 'error';
+          this.reconnectSyncBannerMessage =
+            'تعذر تحديث بعض البيانات حاليًا — لا تزال نسختك المحفوظة معروضة.';
+        }
+        this.notify();
+      }
+    })();
+
+    this.activeReconnectSyncPromise = run;
+    try {
+      await run;
+    } finally {
+      if (this.activeReconnectSyncPromise === run) {
+        this.activeReconnectSyncPromise = null;
+      }
     }
-    this.notify();
   }
 
   public handleAppBackgrounded(): void {
@@ -2953,6 +3182,9 @@ class AppStateManager {
     }
     if (changed) {
       this.persistNotifications();
+      if (this.canSyncToSupabase()) {
+        this.persistOfflineSnapshotForCurrentUser();
+      }
       if (!silent) {
         this.notify();
       }
@@ -2969,12 +3201,15 @@ class AppStateManager {
     this.markNotificationsReadWhere((n) => n.id === notificationId);
   }
 
-  public markAllNotificationsRead(): void {
-    this.markNotificationsReadWhere(() => true);
+  public markAllNotificationsRead(opts?: { silent?: boolean }): boolean {
+    if (this.blockIfSupabaseOffline()) return false;
+    this.markNotificationsReadWhere(() => true, Boolean(opts?.silent));
+    return true;
   }
 
-  public dismissNotification(notificationId: string): void {
-    if (!notificationId) return;
+  public dismissNotification(notificationId: string, opts?: { silent?: boolean }): boolean {
+    if (!notificationId) return false;
+    if (this.blockIfSupabaseOffline()) return false;
     this.dismissedNotificationIds.add(notificationId);
     this.persistDismissedNotificationIds();
     this.readNotificationIds.add(notificationId);
@@ -2983,12 +3218,16 @@ class AppStateManager {
     this.persistNotifications();
     if (this.canSyncToSupabase()) {
       void dismissNotificationInSupabase(this.user.id, notificationId);
+      this.persistOfflineSnapshotForCurrentUser();
     } else if (this.canSyncToFirestore()) {
       void deleteNotificationFromFirestore(notificationId).catch((err) =>
         console.warn('Firestore notification delete skipped:', err)
       );
     }
-    this.notify();
+    if (!opts?.silent) {
+      this.notify();
+    }
+    return true;
   }
 
   public async refreshFeed(sourceTab?: 'mating' | 'adoption' | 'chat'): Promise<void> {
@@ -3518,7 +3757,7 @@ class AppStateManager {
     if (this.deferredSplashTargetStep && this.deferredSplashTargetStep !== 'splash') {
       return this.deferredSplashTargetStep;
     }
-    if (this.isSupabaseAuthenticated()) {
+    if (this.isRemoteSupabaseSessionActive()) {
       return this.ownerDetailsCompleted ? 'completed' : 'owner_details';
     }
     if (
@@ -4641,7 +4880,7 @@ class AppStateManager {
           true
         );
         this.triggerMatingCelebrationIfNeeded(conv);
-        if (this.canSyncToSupabase()) {
+        if (this.canSyncToSupabase() && !this.isNetworkCurrentlyOffline()) {
           void markConversationReadInSupabase(conv.id);
         }
       }
@@ -4652,10 +4891,12 @@ class AppStateManager {
   public toggleMuteConversation(id: string): boolean {
     const conv = this.conversations.find((c) => c.id === id);
     if (!conv) return false;
+    if (this.blockIfSupabaseOffline()) return Boolean(conv.isMuted);
     const nextMuted = !conv.isMuted;
     conv.isMuted = nextMuted;
     if (this.canSyncToSupabase()) {
       void setConversationMutedInSupabase(id, this.user.id, nextMuted);
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
     return nextMuted;
@@ -4680,10 +4921,12 @@ class AppStateManager {
   public pinConversation(id: string): void {
     const conv = this.conversations.find((c) => c.id === id);
     if (!conv) return;
+    if (this.blockIfSupabaseOffline()) return;
     conv.isPinned = true;
     conv.pinnedAt = Date.now();
     if (this.canSyncToSupabase()) {
       void setConversationPinnedInSupabase(id, this.user.id, true);
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
   }
@@ -4691,10 +4934,12 @@ class AppStateManager {
   public unpinConversation(id: string): void {
     const conv = this.conversations.find((c) => c.id === id);
     if (!conv) return;
+    if (this.blockIfSupabaseOffline()) return;
     conv.isPinned = false;
     conv.pinnedAt = undefined;
     if (this.canSyncToSupabase()) {
       void setConversationPinnedInSupabase(id, this.user.id, false);
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
   }
@@ -4727,6 +4972,11 @@ class AppStateManager {
   }
 
   public deleteConversation(id: string): void {
+    if (this.blockIfSupabaseOffline()) {
+      this.pendingDeleteConversationId = null;
+      this.notify();
+      return;
+    }
     this.conversations = this.conversations.filter((c) => c.id !== id);
     if (this.activeConversationId === id) {
       this.activeConversationId = null;
@@ -4736,6 +4986,7 @@ class AppStateManager {
     }
     if (this.canSyncToSupabase()) {
       void hideConversationInSupabase(id);
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
   }
@@ -5804,6 +6055,7 @@ class AppStateManager {
     const targetPet = this.userPets.find((p) => p.id === petId);
     if (!targetPet) return;
     if (targetPet.status === 'adoption') return;
+    if (this.blockIfSupabaseOffline()) return;
 
     const otherAdoptionPets = this.userPets.filter((p) => p.status === 'adoption' && p.id !== petId);
     if (otherAdoptionPets.length === 0 && !this.userGroupAdoptionListing) {
@@ -5826,6 +6078,8 @@ class AppStateManager {
               'error'
             );
             this.notify();
+          } else {
+            this.persistOfflineSnapshotForCurrentUser();
           }
         });
       }
@@ -5850,6 +6104,7 @@ class AppStateManager {
         pet.alsoListedIndividually = false;
         if (this.canSyncToSupabase()) {
           void upsertPetInSupabase(pet, this.user.id);
+          this.persistOfflineSnapshotForCurrentUser();
         }
         this.notify();
       }
@@ -5867,6 +6122,7 @@ class AppStateManager {
   }
 
   public chooseIndependentAdoption(petId: string): void {
+    if (this.blockIfSupabaseOffline()) return;
     const targetPet = this.userPets.find((p) => p.id === petId);
     if (targetPet) {
       targetPet.status = 'adoption';
@@ -5907,6 +6163,7 @@ class AppStateManager {
       } else if (targetPet) {
         void upsertPetInSupabase(targetPet, this.user.id);
       }
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
   }
@@ -5945,6 +6202,7 @@ class AppStateManager {
     adoptionReason: string;
     publishMode?: 'group_only' | 'both';
   }): boolean {
+    if (this.blockIfSupabaseOffline()) return false;
     const publishMode = config.publishMode ?? this.groupEditorPublishMode;
     const uniqueOrderedIds = Array.from(new Set(config.orderedPetIds));
     const selectedPets = uniqueOrderedIds
@@ -6116,6 +6374,7 @@ class AppStateManager {
         revertedMemberPets: revertedPets,
         ownerId: this.user.id,
       });
+      this.persistOfflineSnapshotForCurrentUser();
     }
 
     this.isGroupAdoptionEditorOpen = false;
@@ -6127,6 +6386,7 @@ class AppStateManager {
 
   public dissolveGroupAdoptionToIndependent(): void {
     if (!this.userGroupAdoptionListing) return;
+    if (this.blockIfSupabaseOffline()) return;
     const groupIds = this.userGroupAdoptionListing.groupPetIds || [];
     const groupId = this.userGroupAdoptionListing.id;
     const updatedPets: Pet[] = [];
@@ -6143,7 +6403,7 @@ class AppStateManager {
 
     if (this.savedPetIds.has(groupId)) {
       this.savedPetIds.delete(groupId);
-      if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
+      if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isRemoteSupabaseSessionActive()) {
         localStorage.setItem('meow_saved_pets', JSON.stringify(Array.from(this.savedPetIds)));
       }
     }
@@ -6162,12 +6422,14 @@ class AppStateManager {
         ownerId: this.user.id,
         updatedPets,
       });
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
   }
 
   public stopGroupListingOnly(): void {
     if (!this.userGroupAdoptionListing) return;
+    if (this.blockIfSupabaseOffline()) return;
     const groupIds = this.userGroupAdoptionListing.groupPetIds || [];
     const groupId = this.userGroupAdoptionListing.id;
     const updatedPets: Pet[] = [];
@@ -6188,7 +6450,7 @@ class AppStateManager {
 
     if (this.savedPetIds.has(groupId)) {
       this.savedPetIds.delete(groupId);
-      if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
+      if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isRemoteSupabaseSessionActive()) {
         localStorage.setItem('meow_saved_pets', JSON.stringify(Array.from(this.savedPetIds)));
       }
     }
@@ -6207,6 +6469,7 @@ class AppStateManager {
         ownerId: this.user.id,
         updatedPets,
       });
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
   }
@@ -6214,6 +6477,7 @@ class AppStateManager {
   public setPetIndividualDualListing(petId: string, enabled: boolean): void {
     const pet = this.userPets.find((p) => p.id === petId);
     if (!pet) return;
+    if (this.blockIfSupabaseOffline()) return;
     const isInGroup = Boolean(
       this.userGroupAdoptionListing?.groupPetIds?.includes(petId) && pet.status === 'adoption'
     );
@@ -6231,6 +6495,7 @@ class AppStateManager {
     this.recalculateAllCompatibilities();
     if (this.canSyncToSupabase()) {
       void upsertPetInSupabase(pet, this.user.id);
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
   }
@@ -6551,6 +6816,7 @@ class AppStateManager {
   }
 
   public deletePet(petId: string): void {
+    if (this.blockIfSupabaseOffline()) return;
     this.userPets = this.userPets.filter((p) => p.id !== petId);
     if (this.pendingDeletePetId === petId) this.pendingDeletePetId = null;
     if (this.pendingStatusChange?.petId === petId) this.pendingStatusChange = null;
@@ -6558,6 +6824,7 @@ class AppStateManager {
     this.recalculateAllCompatibilities();
     if (this.canSyncToSupabase()) {
       void softDeletePetInSupabase(petId, this.user.id);
+      this.persistOfflineSnapshotForCurrentUser();
     } else if (this.canSyncToFirestore()) {
       void deletePetFromFirestore(petId).catch((err) =>
         console.warn('Firestore pet delete sync skipped:', err)
@@ -6638,6 +6905,7 @@ class AppStateManager {
   public setPetStatus(petId: string, status: PetStatus): void {
     const pet = this.userPets.find((p) => p.id === petId);
     if (!pet) return;
+    if (this.blockIfSupabaseOffline()) return;
 
     const prevStatus = pet.status;
     const prevAdoptionType = pet.adoptionType;
@@ -6668,6 +6936,8 @@ class AppStateManager {
             'error'
           );
           this.notify();
+        } else {
+          this.persistOfflineSnapshotForCurrentUser();
         }
       });
     }
@@ -6679,6 +6949,7 @@ class AppStateManager {
   }
 
   public setShowPhoneInProfile(show: boolean): void {
+    if (this.blockIfSupabaseOffline()) return;
     const next = Boolean(show);
     this.user.showPhoneInProfile = next;
     this.user.privacyMode = next ? 'public' : 'private';
@@ -6718,6 +6989,7 @@ class AppStateManager {
 
     if (this.canSyncToSupabase()) {
       void this.persistSupabasePreferences({ showPhoneInProfile: next });
+      this.persistOfflineSnapshotForCurrentUser();
     } else if (this.canSyncToFirestore()) {
       void syncUserProfileToFirestore(this.user).catch((err) =>
         console.warn('Firestore privacy sync skipped:', err)
@@ -6746,6 +7018,7 @@ class AppStateManager {
   }
 
   public updatePrivacyMode(mode: PrivacySetting): void {
+    if (this.blockIfSupabaseOffline()) return;
     this.user.privacyMode = mode;
     const show = mode === 'public';
     this.user.showPhoneInProfile = show;
@@ -6763,6 +7036,7 @@ class AppStateManager {
     }
     if (this.canSyncToSupabase()) {
       void this.persistSupabasePreferences({ showPhoneInProfile: show });
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
   }
@@ -6888,6 +7162,16 @@ class AppStateManager {
       village?: string;
     }
   ): Promise<{ success: boolean; errorMessage?: string }> {
+    if (
+      this.blockIfSupabaseOffline(
+        'لا يوجد اتصال بالإنترنت حاليًا — تعذر حفظ تعديلات بيانات المالك.'
+      )
+    ) {
+      return {
+        success: false,
+        errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا — تعذر حفظ تعديلات بيانات المالك.',
+      };
+    }
     if (!this.canSyncRemotely() || !isSupabaseConfigured() || !this.canSyncToSupabase()) {
       this.updateUserInfo(name, city, phone, gender, governorate, extraLoc);
       return { success: true };
@@ -6978,6 +7262,7 @@ class AppStateManager {
 
     this.persistOwnerProfileToLocalStorage();
     this.recalculateAllCompatibilities();
+    this.persistOfflineSnapshotForCurrentUser();
     this.notify();
     return { success: true };
   }
@@ -7015,6 +7300,10 @@ class AppStateManager {
       return newRequest;
     }
 
+    if (this.blockIfSupabaseOffline()) {
+      return newRequest;
+    }
+
     if (this.canSyncToSupabase()) {
       if (isMating && !userPet?.id) {
         return newRequest;
@@ -7033,6 +7322,8 @@ class AppStateManager {
         if (!res.success) {
           this.contactRequests = this.contactRequests.filter((r) => r.id !== newRequest.id);
           this.notify();
+        } else {
+          this.persistOfflineSnapshotForCurrentUser();
         }
       });
       this.notify();
@@ -7222,12 +7513,12 @@ class AppStateManager {
     }
   }
 
-  public approveContactRequest(requestId: string): void {
+  public approveContactRequest(requestId: string): boolean {
     const req = this.contactRequests.find((r) => r.id === requestId);
-    if (!req) return;
-    if (req.senderId === this.user.id) return;
-    if (req.receiverOwnerId && req.receiverOwnerId !== this.user.id) return;
-    if (req.status !== 'pending' || req.isWithdrawn) return;
+    if (!req) return false;
+    if (req.senderId === this.user.id) return false;
+    if (req.receiverOwnerId && req.receiverOwnerId !== this.user.id) return false;
+    if (req.status !== 'pending' || req.isWithdrawn) return false;
 
     const allPets = this.getAllPets();
     const receiverPet =
@@ -7236,7 +7527,8 @@ class AppStateManager {
       req.senderPet || (req.senderPetId ? allPets.find((p) => p.id === req.senderPetId) : undefined);
 
     const otherUserId = req.senderId;
-    if (this.isUserBlocked(otherUserId)) return;
+    if (this.isUserBlocked(otherUserId)) return false;
+    if (this.blockIfSupabaseOffline()) return false;
 
     const otherUserName = req.senderName;
     const otherUserAvatar = req.senderAvatar;
@@ -7304,8 +7596,9 @@ class AppStateManager {
           this.notify();
         }
       });
+      this.persistOfflineSnapshotForCurrentUser();
       this.notify();
-      return;
+      return true;
     }
 
     let conv = this.conversations.find(
@@ -7419,13 +7712,15 @@ class AppStateManager {
       targetConversationId: conv.id,
       targetPetId: conv.petId,
     });
+    return true;
   }
 
-  public rejectContactRequest(requestId: string): void {
+  public rejectContactRequest(requestId: string): boolean {
     const req = this.contactRequests.find((r) => r.id === requestId);
-    if (!req || req.senderId === this.user.id) return;
-    if (req.receiverOwnerId && req.receiverOwnerId !== this.user.id) return;
-    if (req.status !== 'pending' || req.isWithdrawn) return;
+    if (!req || req.senderId === this.user.id) return false;
+    if (req.receiverOwnerId && req.receiverOwnerId !== this.user.id) return false;
+    if (req.status !== 'pending' || req.isWithdrawn) return false;
+    if (this.blockIfSupabaseOffline()) return false;
 
     const prevStatus = req.status;
     req.status = 'rejected';
@@ -7443,21 +7738,26 @@ class AppStateManager {
             'error'
           );
           this.notify();
+        } else {
+          this.persistOfflineSnapshotForCurrentUser();
         }
       });
+      this.persistOfflineSnapshotForCurrentUser();
     } else if (this.canSyncToFirestore()) {
       void syncContactRequestToFirestore(req).catch((err) =>
         console.warn('Firestore reject request sync skipped:', err)
       );
     }
     this.notify();
+    return true;
   }
 
-  public withdrawContactRequest(requestId: string): void {
+  public withdrawContactRequest(requestId: string): boolean {
     const req = this.contactRequests.find((r) => r.id === requestId);
     if (!req || req.senderId !== this.user.id || req.status !== 'pending' || req.isWithdrawn) {
-      return;
+      return false;
     }
+    if (this.blockIfSupabaseOffline()) return false;
     req.isWithdrawn = true;
     req.status = 'rejected';
     if (this.canSyncToSupabase()) {
@@ -7470,10 +7770,14 @@ class AppStateManager {
             'error'
           );
           this.notify();
+        } else {
+          this.persistOfflineSnapshotForCurrentUser();
         }
       });
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
+    return true;
   }
 
   // SAVED PETS METHODS (Heart save button)
@@ -7490,6 +7794,9 @@ class AppStateManager {
     opts?: { silent?: boolean; onErrorRollback?: (savedNow: boolean) => void }
   ): boolean {
     const wasSaved = this.savedPetIds.has(petId);
+    if (this.blockIfSupabaseOffline()) {
+      return wasSaved;
+    }
     const shouldSave = !wasSaved;
     if (wasSaved) {
       this.savedPetIds.delete(petId);
@@ -7513,8 +7820,11 @@ class AppStateManager {
           } else {
             this.notify();
           }
+        } else {
+          this.persistOfflineSnapshotForCurrentUser();
         }
       });
+      this.persistOfflineSnapshotForCurrentUser();
     } else if (this.canPersistLocalStorage() && typeof window !== 'undefined') {
       localStorage.setItem('meow_saved_pets', JSON.stringify(Array.from(this.savedPetIds)));
     }
@@ -7688,33 +7998,40 @@ class AppStateManager {
     conv.updatedAt = nowMs;
 
     if (this.canSyncToSupabase()) {
-      void sendExtendedChatMessageInSupabase({
-        id: newMsg.id,
-        conversationId: conv.id,
-        senderId: this.user.id,
-        message: newMsg,
-      }).then((res) => {
-        const targetMsg = conv.messages.find((m) => m.id === newMsg.id);
-        if (!targetMsg) return;
-        if (res.success && res.data) {
-          targetMsg.status = res.data.status || 'sent';
-          targetMsg.localStatus = 'sent';
-          targetMsg.localError = undefined;
-          targetMsg.timestamp = res.data.timestamp || targetMsg.timestamp;
-          targetMsg.createdAtMs = res.data.createdAtMs || targetMsg.createdAtMs;
-          if (res.data.fileUrl) targetMsg.fileUrl = res.data.fileUrl;
-          this.persistOfflineSnapshotForCurrentUser();
-        } else {
-          if (isNetworkOrOfflineError(res.errorMessage)) {
-            this.isOfflineState = true;
+      if (this.isNetworkCurrentlyOffline()) {
+        this.isOfflineState = true;
+        newMsg.localStatus = 'failed';
+        newMsg.localError = 'انقطع الاتصال بالإنترنت — اضغط لإعادة إرسال الرسالة.';
+        this.persistOfflineSnapshotForCurrentUser();
+      } else {
+        void sendExtendedChatMessageInSupabase({
+          id: newMsg.id,
+          conversationId: conv.id,
+          senderId: this.user.id,
+          message: newMsg,
+        }).then((res) => {
+          const targetMsg = conv.messages.find((m) => m.id === newMsg.id);
+          if (!targetMsg) return;
+          if (res.success && res.data) {
+            targetMsg.status = res.data.status || 'sent';
+            targetMsg.localStatus = 'sent';
+            targetMsg.localError = undefined;
+            targetMsg.timestamp = res.data.timestamp || targetMsg.timestamp;
+            targetMsg.createdAtMs = res.data.createdAtMs || targetMsg.createdAtMs;
+            if (res.data.fileUrl) targetMsg.fileUrl = res.data.fileUrl;
+            this.persistOfflineSnapshotForCurrentUser();
+          } else {
+            if (isNetworkOrOfflineError(res.errorMessage)) {
+              this.isOfflineState = true;
+            }
+            targetMsg.localStatus = 'failed';
+            targetMsg.localError = isNetworkOrOfflineError(res.errorMessage)
+              ? 'انقطع الاتصال بالإنترنت — اضغط لإعادة إرسال الرسالة.'
+              : res.errorMessage || 'فشل إرسال الرسالة، اضغط لإعادة المحاولة.';
           }
-          targetMsg.localStatus = 'failed';
-          targetMsg.localError = isNetworkOrOfflineError(res.errorMessage)
-            ? 'انقطع الاتصال بالإنترنت — اضغط لإعادة إرسال الرسالة.'
-            : res.errorMessage || 'فشل إرسال الرسالة، اضغط لإعادة المحاولة.';
-        }
-        this.notify();
-      });
+          this.notify();
+        });
+      }
     } else if (this.canSyncToFirestore()) {
       void syncChatMessageToFirestore(conv.id, newMsg).catch((err) =>
         console.warn('Firestore message sync skipped:', err)
@@ -7726,7 +8043,7 @@ class AppStateManager {
     if (
       (import.meta.env.DEV ||
         (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__)) &&
-      !this.isSupabaseAuthenticated()
+      !this.isRemoteSupabaseSessionActive()
     ) {
       setTimeout(() => {
         if (
@@ -7793,6 +8110,16 @@ class AppStateManager {
     const conv = this.conversations.find((c) => c.id === params.conversationId);
     if (!conv || this.isUserBlocked(conv.otherUserId)) {
       return { success: false, errorMessage: 'المحادثة غير متاحة حاليًا.' };
+    }
+    if (
+      this.blockIfSupabaseOffline(
+        'لا يوجد اتصال بالإنترنت حاليًا — تعذر رفع وإرسال الصورة.'
+      )
+    ) {
+      return {
+        success: false,
+        errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا — تعذر رفع وإرسال الصورة.',
+      };
     }
 
     const compressed = await processImageFileForUpload(params.file, {
@@ -7875,6 +8202,13 @@ class AppStateManager {
     const conv = this.conversations.find((c) => c.id === conversationId);
     const targetMsg = conv?.messages.find((m) => m.id === messageId);
     if (!conv || !targetMsg || targetMsg.localStatus !== 'failed') return;
+    if (
+      this.blockIfSupabaseOffline(
+        'لا يوجد اتصال بالإنترنت حاليًا — تعذر إعادة إرسال الرسالة.'
+      )
+    ) {
+      return;
+    }
 
     targetMsg.localStatus = 'sending';
     targetMsg.localError = undefined;
@@ -7894,6 +8228,7 @@ class AppStateManager {
         targetMsg.timestamp = res.data.timestamp || targetMsg.timestamp;
         targetMsg.createdAtMs = res.data.createdAtMs || targetMsg.createdAtMs;
         if (res.data.fileUrl) targetMsg.fileUrl = res.data.fileUrl;
+        this.persistOfflineSnapshotForCurrentUser();
       } else {
         targetMsg.localStatus = 'failed';
         targetMsg.localError = res.errorMessage || 'فشل إرسال الرسالة، جرب تاني.';
@@ -7917,6 +8252,16 @@ class AppStateManager {
     }
 
     if (this.canSyncToSupabase() && msg.localStatus !== 'failed') {
+      if (
+        this.blockIfSupabaseOffline(
+          'لا يوجد اتصال بالإنترنت حاليًا — تعذر مسح الرسالة من السيرفر.'
+        )
+      ) {
+        return {
+          success: false,
+          errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا — تعذر مسح الرسالة من السيرفر.',
+        };
+      }
       const res = await softDeleteMessageInSupabase(msg.id, this.user.id);
       if (!res.success) {
         this.pushActionFeedback(
@@ -7940,6 +8285,9 @@ class AppStateManager {
     const last = conv.messages[conv.messages.length - 1];
     if (last && last.id === msg.id) {
       conv.lastMessage = 'تم مسح الرسالة';
+    }
+    if (this.canSyncToSupabase()) {
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
     return { success: true };
@@ -8014,6 +8362,7 @@ class AppStateManager {
   }
 
   public addHealthRecord(record: Omit<HealthRecordItem, 'id'>): void {
+    if (this.blockIfSupabaseOffline()) return;
     const newRecord: HealthRecordItem = {
       ...record,
       id: generateUuid(),
@@ -8025,10 +8374,12 @@ class AppStateManager {
           const idx = this.healthRecords.findIndex((r) => r.id === newRecord.id);
           if (idx !== -1) {
             this.healthRecords[idx] = res.data;
+            this.persistOfflineSnapshotForCurrentUser();
             this.notify();
           }
         }
       });
+      this.persistOfflineSnapshotForCurrentUser();
     }
     this.notify();
   }
@@ -8046,6 +8397,16 @@ class AppStateManager {
     if (!cleanUrl) {
       return { success: false, errorMessage: 'صورة الملصق غير صالحة.' };
     }
+    if (
+      this.blockIfSupabaseOffline(
+        'لا يوجد اتصال بالإنترنت حاليًا — تعذر حفظ الملصق المخصص.'
+      )
+    ) {
+      return {
+        success: false,
+        errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا — تعذر حفظ الملصق المخصص.',
+      };
+    }
     const cleanTitle = (title || 'ملصق مخصص').trim() || 'ملصق مخصص';
 
     if (this.canSyncToSupabase()) {
@@ -8061,6 +8422,7 @@ class AppStateManager {
         };
       }
       this.customStickers = [res.data, ...this.customStickers.filter((s) => s.id !== res.data!.id)];
+      this.persistOfflineSnapshotForCurrentUser();
       this.notify();
       return { success: true, sticker: res.data };
     }
@@ -8084,9 +8446,11 @@ class AppStateManager {
   }
 
   public async removeCustomSticker(stickerId: string): Promise<void> {
+    if (this.blockIfSupabaseOffline()) return;
     this.customStickers = this.customStickers.filter((s) => s.id !== stickerId);
     if (this.canSyncToSupabase()) {
       await deleteCustomStickerInSupabase(this.user.id, stickerId);
+      this.persistOfflineSnapshotForCurrentUser();
     } else if (this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem('meow_custom_stickers_v1', JSON.stringify(this.customStickers));
@@ -8113,6 +8477,16 @@ class AppStateManager {
     }
 
     if (isSupabaseConfigured() && this.canSyncRemotely()) {
+      if (
+        this.blockIfSupabaseOffline(
+          'لا يوجد اتصال بالإنترنت حاليًا — تعذر إرسال رسالتك إلى فريق الدعم.'
+        )
+      ) {
+        return {
+          success: false,
+          errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا — تعذر إرسال رسالتك إلى فريق الدعم.',
+        };
+      }
       if (!this.isSupabaseAuthenticated() || !this.supabaseAuthUserId) {
         return {
           success: false,
@@ -8141,7 +8515,7 @@ class AppStateManager {
 
   // BLOCKED USERS METHODS
   private persistBlockedUsers(): void {
-    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isRemoteSupabaseSessionActive()) {
       localStorage.setItem('meow_blocked_users', JSON.stringify(this.blockedUsers));
     }
   }
@@ -8166,6 +8540,11 @@ class AppStateManager {
 
   public blockUser(target: PendingBlockTarget): void {
     if (!target.userId || target.userId === this.user.id) return;
+    if (this.blockIfSupabaseOffline()) {
+      this.pendingBlockTarget = null;
+      this.notify();
+      return;
+    }
     if (!this.isUserBlocked(target.userId)) {
       const blockedEntry: BlockedUser = {
         userId: target.userId,
@@ -8178,6 +8557,7 @@ class AppStateManager {
       this.persistBlockedUsers();
       if (this.canSyncToSupabase()) {
         void syncBlockInSupabase(this.user.id, blockedEntry, false);
+        this.persistOfflineSnapshotForCurrentUser();
       } else if (this.canSyncToFirestore()) {
         void syncBlockedUserToFirestore(blockedEntry, false).catch((err) =>
           console.warn('Firestore block sync skipped:', err)
@@ -8208,12 +8588,14 @@ class AppStateManager {
   }
 
   public unblockUser(userId: string): void {
+    if (this.blockIfSupabaseOffline()) return;
     const existing = this.blockedUsers.find((u) => u.userId === userId);
     this.blockedUsers = this.blockedUsers.filter((u) => u.userId !== userId);
     this.persistBlockedUsers();
     if (existing) {
       if (this.canSyncToSupabase()) {
         void syncBlockInSupabase(this.user.id, existing, true);
+        this.persistOfflineSnapshotForCurrentUser();
       } else if (this.canSyncToFirestore()) {
         void syncBlockedUserToFirestore(existing, true).catch((err) =>
           console.warn('Firestore unblock sync skipped:', err)
@@ -8225,7 +8607,7 @@ class AppStateManager {
 
   // REPORTS METHODS (Honest storage with pending_review status)
   private persistReports(): void {
-    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isSupabaseAuthenticated()) {
+    if (this.canPersistLocalStorage() && typeof window !== 'undefined' && !this.isRemoteSupabaseSessionActive()) {
       try {
         localStorage.setItem('meow_reports_v1', JSON.stringify(this.reports));
       } catch {
@@ -8253,6 +8635,13 @@ class AppStateManager {
     details: string
   ): ReportRecord | null {
     if (!this.pendingReportTarget) return null;
+    if (
+      this.blockIfSupabaseOffline(
+        'لا يوجد اتصال بالإنترنت حاليًا — تعذر إرسال البلاغ.'
+      )
+    ) {
+      return null;
+    }
     const target = this.pendingReportTarget;
     const record: ReportRecord = {
       id: generateUuid(),
@@ -8272,6 +8661,7 @@ class AppStateManager {
     this.persistReports();
     if (this.canSyncToSupabase()) {
       void createReportInSupabase(this.user.id, record);
+      this.persistOfflineSnapshotForCurrentUser();
     } else if (this.canSyncToFirestore()) {
       void syncReportToFirestore(record).catch((err) =>
         console.warn('Firestore report sync skipped:', err)
