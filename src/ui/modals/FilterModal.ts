@@ -18,6 +18,29 @@ import {
 } from '../components/SearchableSelect.ts';
 import { attachSheetDragToDismiss } from '../../utils/touchGestures.ts';
 import { escapeAttr, escapeHtml } from '../../utils/sanitize.ts';
+import {
+  MAX_FILTER_AGE_YEARS,
+  MIN_FILTER_AGE_YEARS,
+  parseFilterAgeValue,
+  validateAgeRange,
+} from '../../utils/ageRange.ts';
+
+function formatFilterAgeOptionLabel(years: number): string {
+  if (years === 0) return 'أقل من سنة';
+  if (years === 1) return 'سنة واحدة';
+  if (years === 2) return 'سنتان';
+  if (years >= 3 && years <= 10) return `${years} سنوات`;
+  return `${years} سنة`;
+}
+
+function renderAgeSelectOptions(selectedValue?: number): string {
+  const options: string[] = [];
+  for (let age = MIN_FILTER_AGE_YEARS; age <= MAX_FILTER_AGE_YEARS; age += 1) {
+    const isSelected = selectedValue === age ? 'selected' : '';
+    options.push(`<option value="${age}" ${isSelected}>${formatFilterAgeOptionLabel(age)}</option>`);
+  }
+  return options.join('');
+}
 
 function nodesToOptions(nodes: GeoNode[], allLabel: string): SearchableOption[] {
   return [
@@ -180,7 +203,7 @@ export function renderFilterModal(): string {
           ${
             isMatingTab
               ? `
-                <!-- زر الترشيح المناسب (خاص بقسم التزاوج فقط - يعبئ الفلتر داخل النافذة قبل التطبيق) -->
+                <!-- زر مياو مناسب (خاص بقسم التزاوج فقط - يعبئ الفلتر داخل النافذة قبل التطبيق) -->
                 <div id="recommended-card-box" class="p-4 rounded-[28px] border-2 ${
                   isRecommendedActive
                     ? 'border-[#e67e22] bg-[#fff5ea]'
@@ -269,9 +292,9 @@ export function renderFilterModal(): string {
               : ''
           }
 
-          <!-- 1. عندك ايه (قطة / كلب / الكل) -->
+          <!-- 1. عايز إيه؟ (قطة / كلب / الكل) -->
           <div class="space-y-1.5">
-            <label class="block text-sm sm:text-base font-bold text-[#2d221b]">عندك ايه</label>
+            <label class="block text-sm sm:text-base font-bold text-[#2d221b]">عايز إيه؟</label>
             <div class="grid grid-cols-3 gap-2 sm:gap-2.5">
               <button
                 type="button"
@@ -355,35 +378,32 @@ export function renderFilterModal(): string {
             </div>
           </div>
 
-          <!-- 4. العمر (سنة & شهر اختياري) -->
+          <!-- 4. العمر (من - إلى) -->
           <div class="space-y-1.5">
             <label class="block text-sm sm:text-base font-black text-[#2d221b]">العمر</label>
-            <div class="grid grid-cols-2 gap-3 h-11 sm:h-12">
+            <div class="grid grid-cols-2 gap-3">
               <div class="relative flex items-center h-11 sm:h-12">
-                <input
-                  id="filter-age-years-input"
-                  type="number"
-                  inputmode="numeric"
-                  min="0"
-                  max="25"
-                  value="${filters.ageYears ?? ''}"
-                  placeholder="سنة"
-                  class="w-full h-11 sm:h-12 py-2 px-2 bg-[#fffefc] border-2 border-[#d6c7b2] rounded-2xl text-sm sm:text-base font-black text-center text-[#1a1612] placeholder:text-[#998b7c] focus:outline-none focus:ring-4 focus:ring-[#e67e22]/20 focus:border-[#e67e22] transition-all shadow-sm"
-                />
+                <select
+                  id="filter-age-min-input"
+                  aria-label="العمر من"
+                  class="w-full h-11 sm:h-12 py-2 px-3 bg-[#fffefc] border-2 border-[#d6c7b2] rounded-2xl text-sm sm:text-base font-black text-center text-[#1a1612] focus:outline-none focus:ring-4 focus:ring-[#e67e22]/20 focus:border-[#e67e22] transition-all shadow-sm cursor-pointer"
+                >
+                  <option value="">من</option>
+                  ${renderAgeSelectOptions(filters.minAgeYears)}
+                </select>
               </div>
               <div class="relative flex items-center h-11 sm:h-12">
-                <input
-                  id="filter-age-months-input"
-                  type="number"
-                  inputmode="numeric"
-                  min="0"
-                  max="11"
-                  value="${filters.ageMonths ?? ''}"
-                  placeholder="شهر (اختياري)"
-                  class="w-full h-11 sm:h-12 py-2 px-2 bg-[#fffefc] border-2 border-[#d6c7b2] rounded-2xl text-sm sm:text-base font-black text-center text-[#1a1612] placeholder:text-[#998b7c] focus:outline-none focus:ring-4 focus:ring-[#e67e22]/20 focus:border-[#e67e22] transition-all shadow-sm"
-                />
+                <select
+                  id="filter-age-max-input"
+                  aria-label="العمر إلى"
+                  class="w-full h-11 sm:h-12 py-2 px-3 bg-[#fffefc] border-2 border-[#d6c7b2] rounded-2xl text-sm sm:text-base font-black text-center text-[#1a1612] focus:outline-none focus:ring-4 focus:ring-[#e67e22]/20 focus:border-[#e67e22] transition-all shadow-sm cursor-pointer"
+                >
+                  <option value="">إلى</option>
+                  ${renderAgeSelectOptions(filters.maxAgeYears)}
+                </select>
               </div>
             </div>
+            <p id="filter-age-range-error" class="hidden text-xs font-bold text-rose-600 mt-1" role="alert"></p>
           </div>
 
           <!-- 5. الجنس -->
@@ -811,19 +831,42 @@ export function attachFilterModalEvents(onApply?: () => void): void {
     });
   });
 
-  // Numeric sanitization for Age inputs
-  const yearsInput = document.getElementById('filter-age-years-input') as HTMLInputElement | null;
-  const monthsInput = document.getElementById('filter-age-months-input') as HTMLInputElement | null;
-  if (yearsInput) {
-    yearsInput.addEventListener('input', () => {
-      yearsInput.value = yearsInput.value.replace(/[^0-9]/g, '');
-    });
-  }
-  if (monthsInput) {
-    monthsInput.addEventListener('input', () => {
-      monthsInput.value = monthsInput.value.replace(/[^0-9]/g, '');
-    });
-  }
+  // Age range (Min / Max) controls + live validation
+  const minAgeInput = document.getElementById('filter-age-min-input') as HTMLSelectElement | null;
+  const maxAgeInput = document.getElementById('filter-age-max-input') as HTMLSelectElement | null;
+  const ageRangeErrorEl = document.getElementById('filter-age-range-error');
+  const BASE_AGE_SELECT_CLASS =
+    'w-full h-11 sm:h-12 py-2 px-3 bg-[#fffefc] border-2 border-[#d6c7b2] rounded-2xl text-sm sm:text-base font-black text-center text-[#1a1612] focus:outline-none focus:ring-4 focus:ring-[#e67e22]/20 focus:border-[#e67e22] transition-all shadow-sm cursor-pointer';
+  const ERROR_AGE_SELECT_CLASS =
+    'w-full h-11 sm:h-12 py-2 px-3 bg-[#fffefc] border-2 border-rose-500 ring-2 ring-rose-200 rounded-2xl text-sm sm:text-base font-black text-center text-[#1a1612] focus:outline-none focus:ring-4 focus:ring-rose-200 focus:border-rose-500 transition-all shadow-sm cursor-pointer';
+
+  const syncAgeRangeValidity = (): boolean => {
+    const minVal = parseFilterAgeValue(minAgeInput?.value);
+    const maxVal = parseFilterAgeValue(maxAgeInput?.value);
+    const result = validateAgeRange(minVal, maxVal);
+    if (minAgeInput) {
+      minAgeInput.className = result.valid ? BASE_AGE_SELECT_CLASS : ERROR_AGE_SELECT_CLASS;
+    }
+    if (maxAgeInput) {
+      maxAgeInput.className = result.valid ? BASE_AGE_SELECT_CLASS : ERROR_AGE_SELECT_CLASS;
+    }
+    if (ageRangeErrorEl) {
+      if (result.valid) {
+        ageRangeErrorEl.textContent = '';
+        ageRangeErrorEl.classList.add('hidden');
+      } else {
+        ageRangeErrorEl.textContent = result.errorMessage || 'نطاق العمر غير صحيح.';
+        ageRangeErrorEl.classList.remove('hidden');
+      }
+    }
+    return result.valid;
+  };
+
+  minAgeInput?.addEventListener('change', syncAgeRangeValidity);
+  minAgeInput?.addEventListener('input', syncAgeRangeValidity);
+  maxAgeInput?.addEventListener('change', syncAgeRangeValidity);
+  maxAgeInput?.addEventListener('input', syncAgeRangeValidity);
+  syncAgeRangeValidity();
 
   // Recommended Match Button & Pet Selector (Mating only — fills modal controls in-place, stays open!)
   let chosenRecPetId = (state.getRecommendedReferencePet() || state.getUserPets()[0])?.id;
@@ -881,12 +924,13 @@ export function attachFilterModalEvents(onApply?: () => void): void {
       if (colorInputEl) {
         colorInputEl.value = preset.color || '';
       }
-      if (yearsInput) {
-        yearsInput.value = preset.ageYears !== undefined ? String(preset.ageYears) : '';
+      if (minAgeInput) {
+        minAgeInput.value = preset.minAgeYears !== undefined ? String(preset.minAgeYears) : '';
       }
-      if (monthsInput) {
-        monthsInput.value = preset.ageMonths !== undefined ? String(preset.ageMonths) : '';
+      if (maxAgeInput) {
+        maxAgeInput.value = preset.maxAgeYears !== undefined ? String(preset.maxAgeYears) : '';
       }
+      syncAgeRangeValidity();
 
       // 3. Auto-fill opposite Gender & Vaccination status
       syncGenderButtons(preset.gender);
@@ -966,6 +1010,8 @@ export function attachFilterModalEvents(onApply?: () => void): void {
         villageId: '',
         locationId: '',
         vaccinationStatus: 'all' as const,
+        minAgeYears: undefined,
+        maxAgeYears: undefined,
         ageYears: undefined,
         ageMonths: undefined,
         recommendedMatchEnabled: false,
@@ -984,8 +1030,17 @@ export function attachFilterModalEvents(onApply?: () => void): void {
   if (applyBtn) {
     applyBtn.addEventListener('click', () => {
       const colorInput = document.getElementById('filter-color-input') as HTMLInputElement | null;
-      const yearsRaw = yearsInput?.value?.trim() || '';
-      const monthsRaw = monthsInput?.value?.trim() || '';
+      const minAgeYears = parseFilterAgeValue(minAgeInput?.value);
+      const maxAgeYears = parseFilterAgeValue(maxAgeInput?.value);
+      const ageRangeCheck = validateAgeRange(minAgeYears, maxAgeYears);
+      if (!ageRangeCheck.valid) {
+        syncAgeRangeValidity();
+        (maxAgeInput || minAgeInput)?.focus();
+        if (ageRangeErrorEl && typeof ageRangeErrorEl.scrollIntoView === 'function') {
+          ageRangeErrorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        return;
+      }
 
       const govId = govSelectCtrl ? govSelectCtrl.getValue().trim() : '';
       const markazId = markazSelectCtrl ? markazSelectCtrl.getValue().trim() : '';
@@ -1005,8 +1060,10 @@ export function attachFilterModalEvents(onApply?: () => void): void {
         breed: breedSelectCtrl ? breedSelectCtrl.getValue().trim() : '',
         hybridBreed: hybridSelectCtrl ? hybridSelectCtrl.getValue().trim() : '',
         color: colorInput ? colorInput.value.trim() : '',
-        ageYears: yearsRaw !== '' ? parseInt(yearsRaw, 10) : undefined,
-        ageMonths: monthsRaw !== '' ? parseInt(monthsRaw, 10) : undefined,
+        minAgeYears,
+        maxAgeYears,
+        ageYears: undefined,
+        ageMonths: undefined,
         governorateId: govId,
         markazId,
         cityId,

@@ -657,8 +657,13 @@ export async function toggleSavedPetInSupabase(
     if (shouldSave) {
       const { error } = await client
         .from('saved_pets')
-        .upsert({ user_id: userId, pet_id: petId }, { onConflict: 'user_id,pet_id' });
+        .insert({ user_id: userId, pet_id: petId });
       if (error) {
+        const errCode = String((error as { code?: unknown }).code || '').trim();
+        const errMsg = String((error as { message?: unknown }).message || '').toLowerCase();
+        if (errCode === '23505' || errMsg.includes('duplicate key')) {
+          return { success: true };
+        }
         return { success: false, errorMessage: getDbErrorMessage(error, 'تعذر حفظ الأليف.') };
       }
     } else {
@@ -1007,16 +1012,20 @@ export async function syncBlockInSupabase(
         .eq('blocker_id', blockerId)
         .eq('blocked_id', entry.userId);
     } else {
-      await client.from('blocked_users').upsert(
-        {
-          blocker_id: blockerId,
-          blocked_id: entry.userId,
-          blocked_user_name: entry.userName || null,
-          blocked_user_avatar: entry.userAvatar || null,
-          pet_name: entry.petName || null,
-        },
-        { onConflict: 'blocker_id,blocked_id' }
-      );
+      const { error } = await client.from('blocked_users').insert({
+        blocker_id: blockerId,
+        blocked_id: entry.userId,
+        blocked_user_name: entry.userName || null,
+        blocked_user_avatar: entry.userAvatar || null,
+        pet_name: entry.petName || null,
+      });
+      if (error) {
+        const errCode = String((error as { code?: unknown }).code || '').trim();
+        const errMsg = String((error as { message?: unknown }).message || '').toLowerCase();
+        if (errCode !== '23505' && !errMsg.includes('duplicate key')) {
+          console.warn('[Meow] Failed to sync block entry:', error);
+        }
+      }
     }
   } catch {
     // Ignore sync error

@@ -65,6 +65,15 @@ import {
 import { processImageFileForUpload } from './utils/imageUpload.ts';
 import { generateUuid, isValidUuid } from './utils/uuid.ts';
 import {
+  getAgeRangeMonthBounds,
+  getPetTotalMonths,
+  hasAgeRangeCriteria,
+  MAX_FILTER_AGE_YEARS,
+  MIN_FILTER_AGE_YEARS,
+  petMatchesAgeRange,
+  sanitizeIncomingAgeRangeFilters,
+} from './utils/ageRange.ts';
+import {
   normalizeArabic,
   findGovernorateByCity,
   resolveLocationLineage,
@@ -611,6 +620,8 @@ class AppStateManager {
   private splashMaxTimer: ReturnType<typeof setTimeout> | null = null;
   private isSigningOutSupabase: boolean = false;
   private supabaseAccountWriteQueue: Promise<unknown> = Promise.resolve();
+  private pendingWorkspaceRehydrate: boolean = false;
+  private approvingRequestIds: Set<string> = new Set();
   private activeDeepLinkAuthPromise: Promise<boolean> | null = null;
   private activeDeepLinkUrl: string | null = null;
   private deepLinkInitChecked: boolean = false;
@@ -655,6 +666,8 @@ class AppStateManager {
     gender: 'all',
     breed: '',
     hybridBreed: '',
+    minAgeYears: undefined,
+    maxAgeYears: undefined,
     ageYears: undefined,
     ageMonths: undefined,
     color: '',
@@ -680,6 +693,8 @@ class AppStateManager {
     gender: 'all',
     breed: '',
     hybridBreed: '',
+    minAgeYears: undefined,
+    maxAgeYears: undefined,
     ageYears: undefined,
     ageMonths: undefined,
     color: '',
@@ -828,7 +843,6 @@ class AppStateManager {
         this.notify();
       });
       window.addEventListener('online', () => {
-        this.isOfflineState = false;
         void this.syncAfterNetworkReconnect();
       });
     }
@@ -901,10 +915,7 @@ class AppStateManager {
     if (!this.isRemoteSupabaseSessionActive()) return false;
     if (!this.isNetworkCurrentlyOffline()) return false;
     this.isOfflineState = true;
-    this.pushActionFeedback(
-      message || 'لا يوجد اتصال بالإنترنت حاليًا — يتطلب هذا الإجراء اتصالًا لتنفيذه.',
-      'error'
-    );
+    this.pushActionFeedback(message || 'لا يوجد اتصال بالإنترنت', 'error');
     this.notify();
     return true;
   }
@@ -1898,6 +1909,23 @@ class AppStateManager {
     }
   }
 
+  private getMonotonicMessageStatus(
+    prevStatus: ChatMessage['status'] | undefined,
+    nextStatus: ChatMessage['status'] | undefined
+  ): ChatMessage['status'] {
+    const rank: Record<'sent' | 'delivered' | 'read', number> = {
+      sent: 1,
+      delivered: 2,
+      read: 3,
+    };
+    const prevRank = prevStatus ? rank[prevStatus] ?? 1 : 0;
+    const nextRank = nextStatus ? rank[nextStatus] ?? 1 : 1;
+    if (prevRank > nextRank && prevStatus) {
+      return prevStatus;
+    }
+    return nextStatus || prevStatus || 'sent';
+  }
+
   private async hydrateSupabaseWorkspaceForUser(userId: string): Promise<boolean> {
     if (
       !this.canSyncRemotely() ||
@@ -1908,6 +1936,7 @@ class AppStateManager {
       return false;
     }
     if (this.activeWorkspaceHydratePromise) {
+      this.pendingWorkspaceRehydrate = true;
       return this.activeWorkspaceHydratePromise;
     }
     this.isWorkspaceHydrating = true;
@@ -1919,13 +1948,82 @@ class AppStateManager {
           return false;
         }
         const w = res.data;
+
+        // Preserve any unconfirmed local optimistic messages ('sending' / 'failed') across rehydration
+        const pendingByConvId = new Map<string, ChatMessage[]>();
+        for (const existingConv of this.conversations) {
+          const pendingMsgs = existingConv.messages.filter(
+            (m) => m.localStatus === 'sending' || m.localStatus === 'failed'
+          );
+          if (pendingMsgs.length > 0) {
+            pendingByConvId.set(existingConv.id, pendingMsgs);
+          }
+        }
+
+        const mergedConversations = w.conversations.map((hydratedConv) => {
+          const clonedMessages = hydratedConv.messages.map((m) => ({ ...m }));
+          const pending = pendingByConvId.get(hydratedConv.id);
+          if (pending && pending.length > 0) {
+            const existingIds = new Set(clonedMessages.map((m) => m.id));
+            for (const pMsg of pending) {
+              if (!existingIds.has(pMsg.id)) {
+                clonedMessages.push({ ...pMsg });
+              }
+            }
+            clonedMessages.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
+          }
+
+          const isViewingThisConv =
+            this.currentTab === 'chat' && this.activeConversationId === hydratedConv.id;
+          let unreadCount = hydratedConv.unreadCount;
+          if (isViewingThisConv) {
+            let markedAnyRead = unreadCount > 0;
+            unreadCount = 0;
+            for (const m of clonedMessages) {
+              if (!m.isFromUser && m.senderId !== 'system' && m.status !== 'read') {
+                m.status = 'read';
+                markedAnyRead = true;
+              }
+            }
+            if (markedAnyRead && !this.isNetworkCurrentlyOffline()) {
+              void markConversationReadInSupabase(hydratedConv.id);
+            }
+          }
+
+          const latest = clonedMessages[clonedMessages.length - 1];
+          const updatedAt = Math.max(
+            hydratedConv.updatedAt ?? 0,
+            latest?.createdAtMs ?? 0
+          );
+          const lastMessage =
+            latest && (latest.localStatus === 'sending' || latest.localStatus === 'failed')
+              ? latest.type === 'sticker'
+                ? `🎭 ملصق: ${latest.stickerTitle || latest.stickerEmoji || 'مياو'}`
+                : latest.type === 'image'
+                ? '📷 صورة'
+                : latest.type === 'audio'
+                ? '🎤 رسالة صوتية'
+                : latest.type === 'file'
+                ? `📎 ${latest.fileName || 'ملف مرفق'}`
+                : latest.text || hydratedConv.lastMessage
+              : hydratedConv.lastMessage;
+
+          return {
+            ...hydratedConv,
+            messages: clonedMessages,
+            unreadCount,
+            updatedAt,
+            lastMessage,
+          };
+        });
+
         this.userPets = w.userPets;
         this.userGroupAdoptionListing = w.userGroupAdoptionListing;
         this.matingPets = w.matingPets;
         this.adoptionPets = w.adoptionPets;
         this.savedPetIds = new Set(w.savedPetIds);
         this.contactRequests = w.contactRequests;
-        this.conversations = w.conversations;
+        this.conversations = mergedConversations;
         this.notifications = w.notifications;
         this.healthRecords = w.healthRecords;
         this.blockedUsers = w.blockedUsers;
@@ -1946,6 +2044,12 @@ class AppStateManager {
         this.isWorkspaceHydrating = false;
         if (this.activeWorkspaceHydratePromise === run) {
           this.activeWorkspaceHydratePromise = null;
+        }
+        if (this.pendingWorkspaceRehydrate && this.supabaseAuthUserId === userId) {
+          this.pendingWorkspaceRehydrate = false;
+          void this.hydrateSupabaseWorkspaceForUser(userId);
+        } else {
+          this.pendingWorkspaceRehydrate = false;
         }
       }
     })();
@@ -1982,12 +2086,22 @@ class AppStateManager {
       }
     }
 
+    const isViewingThisConv =
+      this.currentTab === 'chat' && this.activeConversationId === conv.id;
+
+    if (eventType === 'INSERT' && !mapped.isFromUser && !row.is_system && isViewingThisConv) {
+      mapped.status = 'read';
+    }
+
     const existingIdx = conv.messages.findIndex((m) => m.id === mapped.id);
     if (existingIdx !== -1) {
       const existing = conv.messages[existingIdx];
       conv.messages[existingIdx] = {
         ...existing,
         ...mapped,
+        status: this.getMonotonicMessageStatus(existing.status, mapped.status),
+        localStatus: 'sent',
+        localError: undefined,
         fileUrl: mapped.fileUrl || existing.fileUrl,
         replyTo: mapped.replyTo || existing.replyTo,
       };
@@ -2003,15 +2117,17 @@ class AppStateManager {
       if (eventType === 'INSERT') {
         conv.lastMessageTime = 'الآن';
       }
-      conv.updatedAt = mapped.createdAtMs || Date.now();
+      conv.updatedAt = Math.max(conv.updatedAt ?? 0, mapped.createdAtMs || Date.now());
     }
-
-    const isViewingThisConv =
-      this.currentTab === 'chat' && this.activeConversationId === conv.id;
 
     if (eventType === 'INSERT' && !mapped.isFromUser && !row.is_system) {
       if (isViewingThisConv) {
         conv.unreadCount = 0;
+        conv.messages.forEach((m) => {
+          if (!m.isFromUser && m.senderId !== 'system' && m.status !== 'read') {
+            m.status = 'read';
+          }
+        });
         void markConversationReadInSupabase(conv.id);
       } else {
         conv.unreadCount = (conv.unreadCount || 0) + 1;
@@ -2335,9 +2451,9 @@ class AppStateManager {
     const run = (async () => {
       this.clearReconnectBannerTimer();
       this.isSyncingReconnectState = true;
-      if (hadOfflineOrCacheState || this.onboardingStep === 'completed') {
+      if (hadOfflineOrCacheState) {
         this.reconnectSyncBannerKind = 'syncing';
-        this.reconnectSyncBannerMessage = 'عاد الاتصال بالإنترنت — جارٍ تحديث البيانات...';
+        this.reconnectSyncBannerMessage = 'تم الاتصال بالإنترنت';
       }
       this.notify();
 
@@ -2412,7 +2528,7 @@ class AppStateManager {
           this.isUsingOfflineCacheState = false;
           if (hadOfflineOrCacheState || this.onboardingStep === 'completed') {
             this.reconnectSyncBannerKind = 'success';
-            this.reconnectSyncBannerMessage = 'تم تحديث البيانات ومزامنتها بنجاح';
+            this.reconnectSyncBannerMessage = 'تم الاتصال بالإنترنت';
             this.reconnectBannerTimer = setTimeout(() => {
               this.reconnectBannerTimer = null;
               if (this.reconnectSyncBannerKind === 'success') {
@@ -2426,9 +2542,8 @@ class AppStateManager {
             this.reconnectSyncBannerMessage = null;
           }
         } else {
-          this.reconnectSyncBannerKind = 'error';
-          this.reconnectSyncBannerMessage =
-            'تعذر تحديث بعض البيانات حاليًا — لا تزال نسختك المحفوظة معروضة.';
+          this.reconnectSyncBannerKind = null;
+          this.reconnectSyncBannerMessage = null;
         }
         this.notify();
       }
@@ -2481,6 +2596,9 @@ class AppStateManager {
     if (!offlineNow && (prevOffline || this.isUsingOfflineCacheState)) {
       void this.syncAfterNetworkReconnect();
     } else if (!offlineNow && this.onboardingStep === 'completed' && this.supabaseAuthUserId) {
+      if (wasInBackground || !this.workspaceRealtimeUnsub) {
+        this.ensureWorkspaceRealtime(this.supabaseAuthUserId);
+      }
       void this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
     } else if (prevOffline !== offlineNow) {
       this.notify();
@@ -3581,8 +3699,7 @@ class AppStateManager {
     if (this.isOfflineState || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       return {
         success: false,
-        errorMessage:
-          'لا يوجد اتصال بالإنترنت حاليًا. تم الاحتفاظ ببياناتك التي كتبتها محليًا، يرجى إعادة المحاولة فور عودة الاتصال.',
+        errorMessage: 'لا يوجد اتصال بالإنترنت',
       };
     }
 
@@ -4367,6 +4484,8 @@ class AppStateManager {
     breed: string;
     hybridBreed: string;
     color: string;
+    minAgeYears?: number;
+    maxAgeYears?: number;
     ageYears?: number;
     ageMonths?: number;
     vaccinationStatus: 'all' | 'fully_vaccinated' | 'not_vaccinated';
@@ -4444,6 +4563,20 @@ class AppStateManager {
       ? lineage.village?.name || (petHasAnyLoc ? refPet.village : this.user.village) || ''
       : '';
 
+    const hasRefAge =
+      (typeof refPet.ageYears === 'number' && !Number.isNaN(refPet.ageYears)) ||
+      (typeof refPet.ageMonths === 'number' && !Number.isNaN(refPet.ageMonths));
+    const refBaseYears =
+      typeof refPet.ageYears === 'number' && !Number.isNaN(refPet.ageYears)
+        ? Math.max(MIN_FILTER_AGE_YEARS, Math.min(MAX_FILTER_AGE_YEARS, Math.floor(refPet.ageYears)))
+        : 0;
+    const presetMinAgeYears = hasRefAge
+      ? Math.max(MIN_FILTER_AGE_YEARS, refBaseYears === 0 ? 0 : refBaseYears - 1)
+      : undefined;
+    const presetMaxAgeYears = hasRefAge
+      ? Math.min(MAX_FILTER_AGE_YEARS, refBaseYears + 1)
+      : undefined;
+
     return {
       refPet,
       species,
@@ -4451,14 +4584,10 @@ class AppStateManager {
       breed: matchedBreed,
       hybridBreed: matchedHybrid,
       color: (refPet.color || '').trim(),
-      ageYears:
-        typeof refPet.ageYears === 'number' && !Number.isNaN(refPet.ageYears)
-          ? refPet.ageYears
-          : undefined,
-      ageMonths:
-        typeof refPet.ageMonths === 'number' && !Number.isNaN(refPet.ageMonths)
-          ? refPet.ageMonths
-          : undefined,
+      minAgeYears: presetMinAgeYears,
+      maxAgeYears: presetMaxAgeYears,
+      ageYears: undefined,
+      ageMonths: undefined,
       vaccinationStatus:
         refPet.vaccinationStatus === 'fully_vaccinated' ||
         refPet.vaccinationStatus === 'partially_vaccinated'
@@ -4484,6 +4613,8 @@ class AppStateManager {
         gender: 'all',
         breed: '',
         hybridBreed: '',
+        minAgeYears: undefined,
+        maxAgeYears: undefined,
         ageYears: undefined,
         ageMonths: undefined,
         color: '',
@@ -4516,8 +4647,10 @@ class AppStateManager {
       breed: preset?.breed ?? '',
       hybridBreed: preset?.hybridBreed ?? '',
       color: preset?.color ?? '',
-      ageYears: preset?.ageYears,
-      ageMonths: preset?.ageMonths,
+      minAgeYears: preset?.minAgeYears,
+      maxAgeYears: preset?.maxAgeYears,
+      ageYears: undefined,
+      ageMonths: undefined,
       vaccinationStatus: preset?.vaccinationStatus ?? 'all',
       governorateId: preset?.governorateId ?? '',
       governorate: preset?.governorate ?? '',
@@ -4541,22 +4674,24 @@ class AppStateManager {
   }
 
   public setMatingFilters(filters: Partial<FilterState>): void {
-    this.matingFilters = { ...this.matingFilters, ...filters };
-    if (filters.recommendedMatchEnabled !== undefined) {
+    const sanitized = sanitizeIncomingAgeRangeFilters(this.matingFilters, filters);
+    this.matingFilters = { ...this.matingFilters, ...sanitized };
+    if (sanitized.recommendedMatchEnabled !== undefined) {
       this.recalculateAllCompatibilities();
     }
     this.notify();
   }
 
   public applyMatingFiltersWithLoading(filters: Partial<FilterState>, label?: string): void {
+    const sanitized = sanitizeIncomingAgeRangeFilters(this.matingFilters, filters);
     const msg =
       label ||
-      (filters.recommendedMatchEnabled
+      (sanitized.recommendedMatchEnabled
         ? 'جاري تحليل التوافق وترتيب أنسب الأليفات...'
         : 'جاري تطبيق الفلترة والبحث...');
     this.runWithFilteringLoading(msg, () => {
-      this.matingFilters = { ...this.matingFilters, ...filters };
-      if (filters.recommendedMatchEnabled !== undefined) {
+      this.matingFilters = { ...this.matingFilters, ...sanitized };
+      if (sanitized.recommendedMatchEnabled !== undefined) {
         this.recalculateAllCompatibilities();
       }
     });
@@ -4567,14 +4702,16 @@ class AppStateManager {
   }
 
   public setAdoptionFilters(filters: Partial<FilterState>): void {
-    this.adoptionFilters = { ...this.adoptionFilters, ...filters };
+    const sanitized = sanitizeIncomingAgeRangeFilters(this.adoptionFilters, filters);
+    this.adoptionFilters = { ...this.adoptionFilters, ...sanitized };
     this.notify();
   }
 
   public applyAdoptionFiltersWithLoading(filters: Partial<FilterState>, label?: string): void {
+    const sanitized = sanitizeIncomingAgeRangeFilters(this.adoptionFilters, filters);
     const msg = label || 'جاري البحث وتصفية حالات التبني...';
     this.runWithFilteringLoading(msg, () => {
-      this.adoptionFilters = { ...this.adoptionFilters, ...filters };
+      this.adoptionFilters = { ...this.adoptionFilters, ...sanitized };
     });
   }
 
@@ -4772,6 +4909,22 @@ class AppStateManager {
     return true;
   }
 
+  public isAdoptionConversationApproved(conv: Conversation): boolean {
+    if (conv.petType !== 'adoption') return false;
+    if (conv.requestId) {
+      const req = this.contactRequests.find((r) => r.id === conv.requestId);
+      if (req) return req.status === 'accepted';
+    }
+    return true;
+  }
+
+  public isConversationApprovedForCelebration(conv: Conversation): boolean {
+    return (
+      this.isMatingConversationApproved(conv) ||
+      this.isAdoptionConversationApproved(conv)
+    );
+  }
+
   public hasCelebratedApproval(key: string): boolean {
     return this.celebratedApprovals.has(key);
   }
@@ -4798,7 +4951,7 @@ class AppStateManager {
   }
 
   public triggerMatingCelebrationIfNeeded(conv: Conversation): boolean {
-    if (!this.isMatingConversationApproved(conv)) return false;
+    if (!this.isConversationApprovedForCelebration(conv)) return false;
     const key = this.getCelebrationKeyForConversation(conv);
     if (this.celebratedApprovals.has(key)) {
       return false;
@@ -4816,6 +4969,10 @@ class AppStateManager {
       }
     }
     return true;
+  }
+
+  public triggerApprovalCelebrationIfNeeded(conv: Conversation): boolean {
+    return this.triggerMatingCelebrationIfNeeded(conv);
   }
 
   public getRequestsPrivacySummary(requests: ContactRequest[]): {
@@ -5357,6 +5514,7 @@ class AppStateManager {
         (f.breed && f.breed.trim() !== '') ||
         (f.hybridBreed && f.hybridBreed.trim() !== '' && f.hybridBreed !== 'all') ||
         (f.color && f.color.trim() !== '') ||
+        hasAgeRangeCriteria(f) ||
         (f.ageYears !== undefined && !Number.isNaN(f.ageYears)) ||
         (f.ageMonths !== undefined && !Number.isNaN(f.ageMonths)) ||
         (f.vaccinationStatus && f.vaccinationStatus !== 'all') ||
@@ -5557,15 +5715,38 @@ class AppStateManager {
       }
     }
 
-    // 6. Age
+    // 6. Age Range (من - إلى) + fallback support
+    const rangeBounds = getAgeRangeMonthBounds(f.minAgeYears, f.maxAgeYears);
     const hasYearsFilter = f.ageYears !== undefined && !Number.isNaN(f.ageYears);
     const hasMonthsFilter = f.ageMonths !== undefined && !Number.isNaN(f.ageMonths);
-    if (hasYearsFilter || hasMonthsFilter) {
+    if (rangeBounds) {
+      activeCount++;
+      const agePool = members
+        ? members.map((m) => getPetTotalMonths(m.ageYears, m.ageMonths))
+        : [getPetTotalMonths(pet.ageYears, pet.ageMonths)];
+      const withinRange = agePool.some(
+        (m) => m >= rangeBounds.minMonths && m <= rangeBounds.maxMonths
+      );
+      if (withinRange) {
+        score += 18;
+        matchedCount++;
+      } else {
+        const minDist = Math.min(
+          ...agePool.map((m) =>
+            m < rangeBounds.minMonths ? rangeBounds.minMonths - m : m - rangeBounds.maxMonths
+          )
+        );
+        if (minDist <= 6) score += 12;
+        else if (minDist <= 12) score += 8;
+        else if (minDist <= 24) score += 4;
+        exactMatch = false;
+      }
+    } else if (hasYearsFilter || hasMonthsFilter) {
       activeCount++;
       const targetMonths = (hasYearsFilter ? f.ageYears! : 0) * 12 + (hasMonthsFilter ? f.ageMonths! : 0);
       const agePool = members
-        ? members.map((m) => (m.ageYears || 0) * 12 + (m.ageMonths || 0))
-        : [(pet.ageYears || 0) * 12 + (pet.ageMonths || 0)];
+        ? members.map((m) => getPetTotalMonths(m.ageYears, m.ageMonths))
+        : [getPetTotalMonths(pet.ageYears, pet.ageMonths)];
       const minDiff = Math.min(...agePool.map((m) => Math.abs(m - targetMonths)));
 
       if (minDiff === 0) {
@@ -5809,6 +5990,7 @@ class AppStateManager {
     // - Own pet / blocked user
     // - Cross-species mismatch (biological impossibility when species or reference pet is fixed)
     // - Same-gender mismatch (biological impossibility when target gender or reference pet is fixed)
+    const hasExplicitAgeRange = hasAgeRangeCriteria(f);
     const eligible = this.matingPets.filter((pet) => {
       if (pet.status !== 'mating') return false;
       if (pet.ownerId === currentUserId || ownedIds.has(pet.id)) return false;
@@ -5821,6 +6003,8 @@ class AppStateManager {
         if (pet.id === refPet.id) return false;
         if (pet.species !== refPet.species) return false;
         if (pet.gender === refPet.gender) return false;
+      } else if (hasExplicitAgeRange && !petMatchesAgeRange(pet, f.minAgeYears, f.maxAgeYears)) {
+        return false;
       }
 
       return true;
@@ -5936,11 +6120,15 @@ class AppStateManager {
     });
 
     const f = this.adoptionFilters;
+    const hasExplicitAgeRange = hasAgeRangeCriteria(f);
     // Hard exclusions for Adoption: status (already filtered above), blocked owners (filtered above),
-    // and explicit adoptionType tab separation (individual vs group) when selected.
+    // explicit adoptionType tab separation (individual vs group) when selected, and explicit age range (من - إلى).
     const eligible = Array.from(dedupedMap.values()).filter((pet) => {
       if (f.adoptionType && f.adoptionType !== 'all') {
         if (pet.adoptionType !== f.adoptionType) return false;
+      }
+      if (hasExplicitAgeRange && !petMatchesAgeRange(pet, f.minAgeYears, f.maxAgeYears)) {
+        return false;
       }
       return true;
     });
@@ -6753,8 +6941,7 @@ class AppStateManager {
         this.notify();
         return {
           success: false,
-          errorMessage:
-            'لا يوجد اتصال بالإنترنت حاليًا — تم الاحتفاظ ببيانات وصور أليفك مؤقتًا داخل النموذج حتى عودة الاتصال.',
+          errorMessage: 'لا يوجد اتصال بالإنترنت',
         };
       }
       const res = await upsertPetInSupabase(candidate, this.user.id);
@@ -6764,8 +6951,7 @@ class AppStateManager {
           this.notify();
           return {
             success: false,
-            errorMessage:
-              'تعذر حفظ بيانات الأليف بسبب انقطاع الإنترنت. تم الاحتفاظ بكل ما أدخلته، أعد المحاولة عند عودة الاتصال.',
+            errorMessage: 'لا يوجد اتصال بالإنترنت',
           };
         }
         // Keep AddPetModal open & draft untouched so user never loses entered fields/photos
@@ -7162,14 +7348,10 @@ class AppStateManager {
       village?: string;
     }
   ): Promise<{ success: boolean; errorMessage?: string }> {
-    if (
-      this.blockIfSupabaseOffline(
-        'لا يوجد اتصال بالإنترنت حاليًا — تعذر حفظ تعديلات بيانات المالك.'
-      )
-    ) {
+    if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return {
         success: false,
-        errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا — تعذر حفظ تعديلات بيانات المالك.',
+        errorMessage: 'لا يوجد اتصال بالإنترنت',
       };
     }
     if (!this.canSyncRemotely() || !isSupabaseConfigured() || !this.canSyncToSupabase()) {
@@ -7390,7 +7572,7 @@ class AppStateManager {
         this.notify();
         return {
           success: false,
-          errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا. تعذر إرسال الطلب، حاول مرة أخرى عند عودة الاتصال.',
+          errorMessage: 'لا يوجد اتصال بالإنترنت',
         };
       }
       const res = await createContactRequestInSupabase({
@@ -7410,7 +7592,7 @@ class AppStateManager {
         return {
           success: false,
           errorMessage: isNetworkOrOfflineError(res.errorMessage)
-            ? 'تعذر إرسال الطلب لعدم توفر اتصال بالإنترنت. حاول مرة أخرى عند عودة الاتصال.'
+            ? 'لا يوجد اتصال بالإنترنت'
             : res.errorMessage || 'تعذر إرسال طلب التواصل. حاول مرة أخرى.',
         };
       }
@@ -7514,6 +7696,7 @@ class AppStateManager {
   }
 
   public approveContactRequest(requestId: string): boolean {
+    if (this.approvingRequestIds.has(requestId)) return false;
     const req = this.contactRequests.find((r) => r.id === requestId);
     if (!req) return false;
     if (req.senderId === this.user.id) return false;
@@ -7529,6 +7712,8 @@ class AppStateManager {
     const otherUserId = req.senderId;
     if (this.isUserBlocked(otherUserId)) return false;
     if (this.blockIfSupabaseOffline()) return false;
+
+    this.approvingRequestIds.add(requestId);
 
     const otherUserName = req.senderName;
     const otherUserAvatar = req.senderAvatar;
@@ -7569,40 +7754,53 @@ class AppStateManager {
 
     if (this.canSyncToSupabase()) {
       this.markNotificationsReadWhere((n) => n.targetRequestId === req.id, true);
-      void respondContactRequestInSupabase(req.id, this.user.id, 'accepted').then(async (res) => {
-        if (!res.success) {
-          req.status = previousStatus;
-          delete this.processedRequestStatuses[req.id];
-          this.persistProcessedRequestStatuses();
-          this.pushActionFeedback(
-            res.errorMessage || 'ماقدرناش نأكد الموافقة على الطلب، جرب تاني.',
-            'error'
-          );
-          this.notify();
-          return;
-        }
-        await this.hydrateSupabaseWorkspaceForUser(this.user.id);
-        const conv =
-          (res.data?.conversationId
-            ? this.conversations.find((c) => c.id === res.data?.conversationId)
-            : undefined) || this.conversations.find((c) => c.requestId === req.id);
-        if (conv) {
-          this.selectedPetForDetail = null;
-          this.currentTab = 'chat';
-          this.chatSubTab = 'chats';
-          this.setActiveConversationId(conv.id);
-          await this.sendAutoMatingGreetingOnce(req, conv);
-        } else {
-          this.notify();
-        }
-      });
+      void respondContactRequestInSupabase(req.id, this.user.id, 'accepted')
+        .then(async (res) => {
+          if (!res.success) {
+            req.status = previousStatus;
+            delete this.processedRequestStatuses[req.id];
+            this.persistProcessedRequestStatuses();
+            this.pushActionFeedback(
+              res.errorMessage || 'ماقدرناش نأكد الموافقة على الطلب، جرب تاني.',
+              'error'
+            );
+            this.notify();
+            return;
+          }
+          await this.hydrateSupabaseWorkspaceForUser(this.user.id);
+          const conv =
+            (res.data?.conversationId
+              ? this.conversations.find((c) => c.id === res.data?.conversationId)
+              : undefined) ||
+            this.conversations.find((c) => c.requestId === req.id) ||
+            this.conversations.find(
+              (c) =>
+                c.otherUserId === otherUserId &&
+                c.petId === (subjectPet?.id || req.receiverPetId)
+            );
+          if (conv) {
+            this.selectedPetForDetail = null;
+            this.currentTab = 'chat';
+            this.chatSubTab = 'chats';
+            this.setActiveConversationId(conv.id);
+            await this.sendAutoMatingGreetingOnce(req, conv);
+          } else {
+            this.notify();
+          }
+        })
+        .finally(() => {
+          this.approvingRequestIds.delete(requestId);
+        });
       this.persistOfflineSnapshotForCurrentUser();
       this.notify();
       return true;
     }
 
+    const targetPetId = subjectPet?.id || req.receiverPetId;
     let conv = this.conversations.find(
-      (c) => c.requestId === requestId || c.otherUserId === otherUserId
+      (c) =>
+        c.requestId === requestId ||
+        (c.otherUserId === otherUserId && c.petId === targetPetId)
     );
     if (!conv) {
       const now = Date.now();
@@ -7712,6 +7910,7 @@ class AppStateManager {
       targetConversationId: conv.id,
       targetPetId: conv.petId,
     });
+    this.approvingRequestIds.delete(requestId);
     return true;
   }
 
@@ -8001,7 +8200,7 @@ class AppStateManager {
       if (this.isNetworkCurrentlyOffline()) {
         this.isOfflineState = true;
         newMsg.localStatus = 'failed';
-        newMsg.localError = 'انقطع الاتصال بالإنترنت — اضغط لإعادة إرسال الرسالة.';
+        newMsg.localError = 'لا يوجد اتصال بالإنترنت';
         this.persistOfflineSnapshotForCurrentUser();
       } else {
         void sendExtendedChatMessageInSupabase({
@@ -8013,11 +8212,15 @@ class AppStateManager {
           const targetMsg = conv.messages.find((m) => m.id === newMsg.id);
           if (!targetMsg) return;
           if (res.success && res.data) {
-            targetMsg.status = res.data.status || 'sent';
+            targetMsg.status = this.getMonotonicMessageStatus(
+              targetMsg.status,
+              res.data.status || 'sent'
+            );
             targetMsg.localStatus = 'sent';
             targetMsg.localError = undefined;
             targetMsg.timestamp = res.data.timestamp || targetMsg.timestamp;
             targetMsg.createdAtMs = res.data.createdAtMs || targetMsg.createdAtMs;
+            conv.messages.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
             if (res.data.fileUrl) targetMsg.fileUrl = res.data.fileUrl;
             this.persistOfflineSnapshotForCurrentUser();
           } else {
@@ -8026,7 +8229,7 @@ class AppStateManager {
             }
             targetMsg.localStatus = 'failed';
             targetMsg.localError = isNetworkOrOfflineError(res.errorMessage)
-              ? 'انقطع الاتصال بالإنترنت — اضغط لإعادة إرسال الرسالة.'
+              ? 'لا يوجد اتصال بالإنترنت'
               : res.errorMessage || 'فشل إرسال الرسالة، اضغط لإعادة المحاولة.';
           }
           this.notify();
@@ -8111,14 +8314,10 @@ class AppStateManager {
     if (!conv || this.isUserBlocked(conv.otherUserId)) {
       return { success: false, errorMessage: 'المحادثة غير متاحة حاليًا.' };
     }
-    if (
-      this.blockIfSupabaseOffline(
-        'لا يوجد اتصال بالإنترنت حاليًا — تعذر رفع وإرسال الصورة.'
-      )
-    ) {
+    if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return {
         success: false,
-        errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا — تعذر رفع وإرسال الصورة.',
+        errorMessage: 'لا يوجد اتصال بالإنترنت',
       };
     }
 
@@ -8202,11 +8401,7 @@ class AppStateManager {
     const conv = this.conversations.find((c) => c.id === conversationId);
     const targetMsg = conv?.messages.find((m) => m.id === messageId);
     if (!conv || !targetMsg || targetMsg.localStatus !== 'failed') return;
-    if (
-      this.blockIfSupabaseOffline(
-        'لا يوجد اتصال بالإنترنت حاليًا — تعذر إعادة إرسال الرسالة.'
-      )
-    ) {
+    if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return;
     }
 
@@ -8222,11 +8417,20 @@ class AppStateManager {
         message: targetMsg,
       });
       if (res.success && res.data) {
-        targetMsg.status = res.data.status || 'sent';
+        targetMsg.status = this.getMonotonicMessageStatus(
+          targetMsg.status,
+          res.data.status || 'sent'
+        );
         targetMsg.localStatus = 'sent';
         targetMsg.localError = undefined;
         targetMsg.timestamp = res.data.timestamp || targetMsg.timestamp;
         targetMsg.createdAtMs = res.data.createdAtMs || targetMsg.createdAtMs;
+        conv.messages.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
+        const latest = conv.messages[conv.messages.length - 1];
+        if (latest && latest.id === targetMsg.id) {
+          conv.lastMessageTime = 'الآن';
+          conv.updatedAt = Math.max(conv.updatedAt ?? 0, targetMsg.createdAtMs || Date.now());
+        }
         if (res.data.fileUrl) targetMsg.fileUrl = res.data.fileUrl;
         this.persistOfflineSnapshotForCurrentUser();
       } else {
@@ -8252,14 +8456,10 @@ class AppStateManager {
     }
 
     if (this.canSyncToSupabase() && msg.localStatus !== 'failed') {
-      if (
-        this.blockIfSupabaseOffline(
-          'لا يوجد اتصال بالإنترنت حاليًا — تعذر مسح الرسالة من السيرفر.'
-        )
-      ) {
+      if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
         return {
           success: false,
-          errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا — تعذر مسح الرسالة من السيرفر.',
+          errorMessage: 'لا يوجد اتصال بالإنترنت',
         };
       }
       const res = await softDeleteMessageInSupabase(msg.id, this.user.id);
@@ -8397,14 +8597,10 @@ class AppStateManager {
     if (!cleanUrl) {
       return { success: false, errorMessage: 'صورة الملصق غير صالحة.' };
     }
-    if (
-      this.blockIfSupabaseOffline(
-        'لا يوجد اتصال بالإنترنت حاليًا — تعذر حفظ الملصق المخصص.'
-      )
-    ) {
+    if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return {
         success: false,
-        errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا — تعذر حفظ الملصق المخصص.',
+        errorMessage: 'لا يوجد اتصال بالإنترنت',
       };
     }
     const cleanTitle = (title || 'ملصق مخصص').trim() || 'ملصق مخصص';
@@ -8477,14 +8673,10 @@ class AppStateManager {
     }
 
     if (isSupabaseConfigured() && this.canSyncRemotely()) {
-      if (
-        this.blockIfSupabaseOffline(
-          'لا يوجد اتصال بالإنترنت حاليًا — تعذر إرسال رسالتك إلى فريق الدعم.'
-        )
-      ) {
+      if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
         return {
           success: false,
-          errorMessage: 'لا يوجد اتصال بالإنترنت حاليًا — تعذر إرسال رسالتك إلى فريق الدعم.',
+          errorMessage: 'لا يوجد اتصال بالإنترنت',
         };
       }
       if (!this.isSupabaseAuthenticated() || !this.supabaseAuthUserId) {
@@ -8635,11 +8827,7 @@ class AppStateManager {
     details: string
   ): ReportRecord | null {
     if (!this.pendingReportTarget) return null;
-    if (
-      this.blockIfSupabaseOffline(
-        'لا يوجد اتصال بالإنترنت حاليًا — تعذر إرسال البلاغ.'
-      )
-    ) {
+    if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return null;
     }
     const target = this.pendingReportTarget;

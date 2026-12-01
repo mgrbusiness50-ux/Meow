@@ -432,7 +432,7 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     ).toBeNull();
   });
 
-  it('7. MeowApp + ChatView patches active room in-place keeping input focus/draft, and supports search, reply, soft-delete, mute, and sticker tabs', async () => {
+  it('7. MeowApp + ChatView patches active room in-place keeping input focus/draft, pins privacy notice cleanly, supports context menu Copy/Delete, mute, and Coming Soon stickers', async () => {
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => false,
     }));
@@ -490,6 +490,16 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
       isPinned: false,
       isMuted: false,
       messages: [
+        {
+          id: 'sys-privacy-1',
+          conversationId: convId,
+          senderId: 'system',
+          senderName: 'Meow',
+          text: 'اتوافق على طلب التواصل 🐾 عشان خصوصيتك، المحادثة جوه التطبيق بس من غير مشاركة رقم التليفون.',
+          timestamp: '09:59',
+          createdAtMs: Date.now() - 8000,
+          isFromUser: false,
+        },
         {
           id: 'msg-1',
           conversationId: convId,
@@ -560,13 +570,13 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     expect(conv.isMuted).toBe(true);
     expect(document.getElementById('active-chat-room')).toBe(roomEl);
 
-    // In-room search highlights matching hit
-    const searchToggleBtn = document.getElementById('chat-inroom-search-toggle-btn')!;
-    searchToggleBtn.click();
-    const searchInput = document.getElementById('chat-inroom-search-input') as HTMLInputElement;
-    searchInput.value = 'التجمع';
-    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(document.querySelectorAll('.meow-chat-search-hit').length).toBeGreaterThan(0);
+    // Removed UI clutter checks & pinned privacy notice deduplication
+    expect(document.getElementById('chat-inroom-search-toggle-btn')).toBeNull();
+    expect(document.getElementById('mating-approved-banner')).toBeNull();
+    const pinnedNotice = document.getElementById('chat-pinned-privacy-notice');
+    expect(pinnedNotice).not.toBeNull();
+    expect(pinnedNotice?.textContent).toContain('اتوافق على طلب التواصل');
+    expect(document.querySelector('#chat-messages-list [data-msg-id="sys-privacy-1"]')).toBeNull();
 
     // Reply to msg-2 and send new message
     const replyBtn = document.querySelector<HTMLButtonElement>(
@@ -586,36 +596,41 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     expect(sentMsg.replyTo?.messageId).toBe('msg-2');
     expect(state.getChatDraft(convId)).toBe('');
 
-    // Soft-delete own sent message
-    const deleteBtn = document.querySelector<HTMLButtonElement>(
-      `.chat-msg-delete-btn[data-delete-msg-id="${sentMsg.id}"]`
+    // Long-press / contextmenu on incoming msg-2 shows Copy only (never Delete)
+    const incomingRow = document.querySelector<HTMLElement>(
+      '#chat-messages-list [data-msg-id="msg-2"]'
     )!;
-    deleteBtn.click();
+    incomingRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    let ctxMenu = document.getElementById('chat-msg-context-menu');
+    expect(ctxMenu).not.toBeNull();
+    expect(ctxMenu?.querySelector('[data-context-action="copy"]')).not.toBeNull();
+    expect(ctxMenu?.querySelector('[data-context-action="delete"]')).toBeNull();
+    document.getElementById('chat-msg-context-backdrop')?.click();
+    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+
+    // Context menu on own sent message requires confirmation before soft-delete
+    const sentRow = document.querySelector<HTMLElement>(
+      `#chat-messages-list [data-msg-id="${sentMsg.id}"]`
+    )!;
+    sentRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    ctxMenu = document.getElementById('chat-msg-context-menu');
+    expect(ctxMenu?.querySelector('[data-context-action="delete"]')).not.toBeNull();
+    ctxMenu?.querySelector<HTMLButtonElement>('[data-context-action="delete"]')?.click();
+    ctxMenu = document.getElementById('chat-msg-context-menu');
+    expect(ctxMenu?.textContent).toContain('تأكيد حذف الرسالة؟');
+    ctxMenu?.querySelector<HTMLButtonElement>('[data-context-action="confirm-delete"]')?.click();
     await flushMicrotasks();
     expect(sentMsg.deletedAt).toBeTruthy();
     expect(document.getElementById('chat-messages-list')?.textContent).toContain('اتمسحت الرسالة دي');
 
-    // Sticker drawer tabs (favorite toggle + Favorites/Recent tabs)
-    document.getElementById('chat-stickers-btn')!.click();
-    const firstFavBtn = document.querySelector<HTMLButtonElement>('.sticker-fav-toggle-btn')!;
-    const stickerId = firstFavBtn.getAttribute('data-sticker-id')!;
-    expect(stickerId).toBe('stk-test-1');
-    firstFavBtn.click();
-    expect(state.isStickerFavorite(stickerId)).toBe(true);
-
-    const favTabBtn = document.querySelector<HTMLButtonElement>('[data-sticker-tab="favorites"]')!;
-    favTabBtn.click();
-    const favSendBtn = document.querySelector<HTMLButtonElement>(
-      `.custom-sticker-send-btn[data-sticker-id="${stickerId}"]`
-    )!;
-    expect(favSendBtn).not.toBeNull();
-    favSendBtn.click();
-    expect(state.getRecentStickerIds()).toContain(stickerId);
-
-    document.getElementById('chat-stickers-btn')!.click();
-    document.querySelector<HTMLButtonElement>('[data-sticker-tab="recent"]')!.click();
-    expect(
-      document.querySelectorAll(`.custom-sticker-send-btn[data-sticker-id="${stickerId}"]`).length
-    ).toBe(1);
+    // Sticker drawer shows Coming Soon ("قريبًا") without creating/sending stickers
+    const stickersBtn = document.getElementById('chat-stickers-btn') as HTMLButtonElement;
+    expect(stickersBtn).not.toBeNull();
+    stickersBtn.click();
+    const stickersDrawer = document.getElementById('chat-stickers-drawer');
+    expect(stickersDrawer?.classList.contains('flex')).toBe(true);
+    expect(stickersDrawer?.textContent).toContain('قريبًا');
+    expect(document.querySelectorAll('.custom-sticker-send-btn').length).toBe(0);
+    expect(document.querySelectorAll('.sticker-fav-toggle-btn').length).toBe(0);
   });
 });

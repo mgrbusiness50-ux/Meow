@@ -17,6 +17,18 @@ let isConfirmationDialogOpen = false;
 let activeGroupMemberId: string | 'all' = 'all';
 let pendingRequestMemberId: string | null = null;
 const memberPhotoIndices: Record<string, number> = {};
+let cleanupGalleryListeners: Array<() => void> = [];
+
+function disposeGalleryListeners(): void {
+  while (cleanupGalleryListeners.length > 0) {
+    const fn = cleanupGalleryListeners.pop();
+    try {
+      fn?.();
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
 
 interface GalleryItem {
   url: string;
@@ -602,10 +614,10 @@ export function renderPetDetailModal(pet: Pet | null): string {
 
   return `
     <!-- Full-Screen Pet Profile View -->
-    <div id="pet-detail-modal-backdrop" class="fixed inset-0 z-[70] bg-[#FFF9E9] w-full min-h-[100dvh] overflow-y-auto flex flex-col text-[#2d221b] meow-detail-enter" dir="rtl">
+    <div id="pet-detail-modal-backdrop" class="fixed inset-0 z-[70] bg-[#FFF9E9] w-full h-[100dvh] overflow-y-auto overflow-x-hidden overscroll-y-contain flex flex-col text-[#2d221b] meow-detail-enter" dir="rtl">
       
       <!-- Top Floating Navigation Buttons -->
-      <div class="sticky top-0 z-50 w-full max-w-md mx-auto px-4 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between pointer-events-none">
+      <div class="sticky top-0 z-50 w-full max-w-md mx-auto px-4 pt-[max(0.75rem,env(safe-area-inset-top))] shrink-0 flex items-center justify-between pointer-events-none">
         <button
           id="close-pet-detail-btn"
           class="w-10 h-10 rounded-full bg-black/50 backdrop-blur-md text-white flex items-center justify-center hover:bg-brand-orange transition-all active:scale-95 cursor-pointer shadow-md pointer-events-auto"
@@ -644,7 +656,7 @@ export function renderPetDetailModal(pet: Pet | null): string {
       </div>
 
       <!-- Main Profile Scrollable Content -->
-      <div class="w-full max-w-md mx-auto -mt-14 pb-32 flex-1 flex flex-col relative z-10 min-w-0">
+      <div class="w-full max-w-md mx-auto -mt-14 pb-0 flex-1 flex flex-col relative z-10 min-w-0">
         
         <!-- 1. Locked-Aspect Photo Gallery (Never stretches vertically regardless of photo proportions) -->
         <div
@@ -761,7 +773,7 @@ export function renderPetDetailModal(pet: Pet | null): string {
         </div>
 
         <!-- 2. Profile Details Body -->
-        <div class="-mt-10 relative z-20 bg-[#FFF9E9] rounded-t-[40px] px-5 pt-6 pb-6 shadow-2xl border-t border-brand-peachBorder/50 flex flex-col gap-5">
+        <div class="-mt-10 relative z-20 bg-[#FFF9E9] rounded-t-[40px] px-5 pt-6 pb-4 flex-1 shadow-2xl border-t border-brand-peachBorder/50 flex flex-col gap-5">
           ${
             isGroupAdoption && groupMembers.length > 0
               ? `
@@ -977,8 +989,8 @@ export function renderPetDetailModal(pet: Pet | null): string {
 
       </div>
 
-      <!-- 6. Fixed Bottom Action Bar -->
-      <footer class="fixed bottom-0 inset-x-0 z-40 bg-[#FFF9E9]/95 backdrop-blur-md border-t border-brand-peachBorder/60 px-4 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl">
+      <!-- 6. Sticky Bottom Action Bar (Eliminates extra dead space while staying pinned & unclipped) -->
+      <footer class="sticky bottom-0 inset-x-0 z-40 mt-auto shrink-0 bg-[#FFF9E9]/95 backdrop-blur-md border-t border-brand-peachBorder/60 px-4 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] shadow-2xl">
         <div class="max-w-md mx-auto">
           ${
             relState === 'owner' || isUserPet
@@ -1181,6 +1193,7 @@ export function syncPetDetailModalInPlace(pet: Pet | null): boolean {
 }
 
 export function attachPetDetailModalEvents(pet: Pet | null): void {
+  disposeGalleryListeners();
   if (!pet) return;
 
   const isGroupAdoption = pet.status === 'adoption' && pet.adoptionType === 'group';
@@ -1202,6 +1215,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
 
   const closeBtn = document.getElementById('close-pet-detail-btn');
   const handleClose = () => {
+    disposeGalleryListeners();
     activePhotoIndex = 0;
     lastOpenedPetId = null;
     isConfirmationDialogOpen = false;
@@ -1341,14 +1355,16 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
       };
 
       if (mViewport && mTrack) {
-        attachHorizontalCarouselSwipe({
-          viewport: mViewport,
-          track: mTrack,
-          count: mCount,
-          getIndex: () => memberPhotoIndices[member.petId] || 0,
-          onChangeIndex: (idx) => syncMemberGallery(idx),
-          onSync: () => syncMemberGallery(memberPhotoIndices[member.petId] || 0),
-        });
+        cleanupGalleryListeners.push(
+          attachHorizontalCarouselSwipe({
+            viewport: mViewport,
+            track: mTrack,
+            count: mCount,
+            getIndex: () => memberPhotoIndices[member.petId] || 0,
+            onChangeIndex: (idx) => syncMemberGallery(idx),
+            onSync: () => syncMemberGallery(memberPhotoIndices[member.petId] || 0),
+          })
+        );
       }
 
       if (mPrev) {
@@ -1387,96 +1403,21 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
     });
   }
 
-  // Touch swipe & pointer drag on top gallery viewport
+  // Touch swipe & pointer drag on top gallery viewport (axis-locked, flick-responsive, bounds-clamped)
   if (viewport && track && photoCount > 1) {
-    let startX = 0;
-    let startY = 0;
-    let deltaX = 0;
-    let isDragging = false;
-    let isHorizontalSwipe = false;
-
-    const beginDrag = (x: number, y: number) => {
-      startX = x;
-      startY = y;
-      deltaX = 0;
-      isDragging = true;
-      isHorizontalSwipe = false;
-      track.style.transition = 'none';
-    };
-
-    const moveDrag = (x: number, y: number) => {
-      if (!isDragging) return;
-      const dx = x - startX;
-      const dy = y - startY;
-      if (!isHorizontalSwipe) {
-        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
-          isHorizontalSwipe = true;
-        } else if (Math.abs(dy) > 10) {
-          isDragging = false;
+    cleanupGalleryListeners.push(
+      attachHorizontalCarouselSwipe({
+        viewport,
+        track,
+        count: photoCount,
+        getIndex: () => activePhotoIndex,
+        onChangeIndex: (nextIdx) => {
+          activePhotoIndex = Math.max(0, Math.min(photoCount - 1, nextIdx));
           syncGalleryUI(true);
-          return;
-        }
-      }
-      if (isHorizontalSwipe) {
-        deltaX = dx;
-        const width = viewport.clientWidth || 1;
-        const atFirstEdge = activePhotoIndex === 0 && deltaX < 0;
-        const atLastEdge = activePhotoIndex === photoCount - 1 && deltaX > 0;
-        const dampedDx = atFirstEdge || atLastEdge ? deltaX * 0.32 : deltaX;
-        const pctOffset = (dampedDx / width) * 100;
-        track.style.transform = `translate3d(calc(-${activePhotoIndex * 100}% + ${pctOffset}%), 0, 0)`;
-      }
-    };
-
-    const endDrag = () => {
-      if (!isDragging) return;
-      isDragging = false;
-      const threshold = Math.min(50, (viewport.clientWidth || 300) * 0.14);
-      if (isHorizontalSwipe && Math.abs(deltaX) > threshold) {
-        if (deltaX > 0) {
-          activePhotoIndex = Math.min(photoCount - 1, activePhotoIndex + 1);
-        } else {
-          activePhotoIndex = Math.max(0, activePhotoIndex - 1);
-        }
-      }
-      syncGalleryUI(true);
-    };
-
-    viewport.addEventListener(
-      'touchstart',
-      (e) => {
-        if (e.touches.length === 1) {
-          beginDrag(e.touches[0].clientX, e.touches[0].clientY);
-        }
-      },
-      { passive: true }
+        },
+        onSync: () => syncGalleryUI(true),
+      })
     );
-    viewport.addEventListener(
-      'touchmove',
-      (e) => {
-        if (e.touches.length === 1) {
-          moveDrag(e.touches[0].clientX, e.touches[0].clientY);
-        }
-      },
-      { passive: true }
-    );
-    viewport.addEventListener('touchend', endDrag, { passive: true });
-    viewport.addEventListener('touchcancel', endDrag, { passive: true });
-
-    const onDocMouseMove = (e: MouseEvent) => {
-      if (isDragging) moveDrag(e.clientX, e.clientY);
-    };
-    const onDocMouseUp = () => {
-      if (isDragging) endDrag();
-      document.removeEventListener('mousemove', onDocMouseMove);
-      document.removeEventListener('mouseup', onDocMouseUp);
-    };
-    viewport.addEventListener('mousedown', (e) => {
-      if ((e.target as HTMLElement)?.closest('button')) return;
-      beginDrag(e.clientX, e.clientY);
-      document.addEventListener('mousemove', onDocMouseMove);
-      document.addEventListener('mouseup', onDocMouseUp);
-    });
   }
 
   // Open existing conversation directly when relationship is accepted

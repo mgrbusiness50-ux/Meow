@@ -50,71 +50,85 @@ let inRoomSearchQuery = '';
 let firstUnreadMsgId: string | null = null;
 let userIsNearBottom = true;
 let justSentMessageFlag = false;
+let contextMenuState: {
+  msgId: string;
+  canCopy: boolean;
+  canDelete: boolean;
+  confirmDelete: boolean;
+  x: number;
+  y: number;
+} | null = null;
+let activeContextMenuKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 const knownConvMsgCountMap = new Map<string, number>();
 
-// Calm scattered pattern: cat paws, dog paws, pet toys (yarn ball, bone, mouse), and supplies (food bowl, collar bell)
+// Calm low-contrast WhatsApp-style line-art pattern: cats, dogs, pet food, cat toys & supplies
 const ASYMMETRIC_PAW_SVG = encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
-    <!-- آثار أقدام قطط هادئة -->
-    <g fill="#E67E22" fill-opacity="0.10">
-      <g transform="translate(26,24) rotate(-20) scale(0.8)">
-        <circle cx="7" cy="8.5" r="2"/><circle cx="11" cy="6.5" r="2"/><circle cx="15" cy="7.5" r="2"/><circle cx="18" cy="10.5" r="1.8"/>
-        <path d="M13 11c-2.6 0-4.6 1.8-4.6 4.2 0 2 1.8 3.3 4.2 3.3s4.2-1.3 4.2-3.3c0-2.4-1.2-4.2-3.8-4.2z"/>
-      </g>
-      <g transform="translate(238,166) rotate(28) scale(0.76)">
-        <circle cx="7" cy="8.5" r="2"/><circle cx="11" cy="6.5" r="2"/><circle cx="15" cy="7.5" r="2"/><circle cx="18" cy="10.5" r="1.8"/>
-        <path d="M13 11c-2.6 0-4.6 1.8-4.6 4.2 0 2 1.8 3.3 4.2 3.3s4.2-1.3 4.2-3.3c0-2.4-1.2-4.2-3.8-4.2z"/>
-      </g>
+    <!-- وجه قطة بخطوط رفيعة -->
+    <g transform="translate(26,22) rotate(-12)" fill="none" stroke="#B46934" stroke-opacity="0.085" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 12 L8 4 L13 9 H19 L24 4 L26 12 C28 15 27 21 16 23 C5 21 4 15 6 12 Z"/>
+      <circle cx="12" cy="14" r="0.9"/><circle cx="20" cy="14" r="0.9"/>
+      <path d="M14.5 17 L16 18.2 L17.5 17"/>
+      <path d="M2 14.5 H7 M2 17 H7 M25 14.5 H30 M25 17 H30"/>
     </g>
 
-    <!-- آثار أقدام كلاب مبعثرة -->
-    <g fill="#B46934" fill-opacity="0.095">
-      <g transform="translate(182,24) rotate(24) scale(0.95)">
-        <ellipse cx="6.5" cy="8" rx="2.1" ry="2.6"/><ellipse cx="11.5" cy="5.5" rx="2.1" ry="2.7"/><ellipse cx="16.8" cy="6.5" rx="2.1" ry="2.6"/><ellipse cx="20.5" cy="10.5" rx="1.9" ry="2.4"/>
-        <path d="M13.5 11.5c-3.4 0-5.8 2.4-5.8 5.1 0 2.4 2.4 3.9 5.8 3.9s5.8-1.5 5.8-3.9c0-2.7-2.4-5.1-5.8-5.1z"/>
-      </g>
-      <g transform="translate(42,216) rotate(-32) scale(0.9)">
-        <ellipse cx="6.5" cy="8" rx="2.1" ry="2.6"/><ellipse cx="11.5" cy="5.5" rx="2.1" ry="2.7"/><ellipse cx="16.8" cy="6.5" rx="2.1" ry="2.6"/><ellipse cx="20.5" cy="10.5" rx="1.9" ry="2.4"/>
-        <path d="M13.5 11.5c-3.4 0-5.8 2.4-5.8 5.1 0 2.4 2.4 3.9 5.8 3.9s5.8-1.5 5.8-3.9c0-2.7-2.4-5.1-5.8-5.1z"/>
-      </g>
+    <!-- وجه كلب لطيف بخطوط رفيعة -->
+    <g transform="translate(184,22) rotate(14)" fill="none" stroke="#E67E22" stroke-opacity="0.085" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9 10 C6 10 4 14 5 18 C6 20 8 19 8.5 17"/>
+      <path d="M23 10 C26 10 28 14 27 18 C26 20 24 19 23.5 17"/>
+      <path d="M9 10 C11 7 21 7 23 10 L23 18 C23 22 19 24 16 24 C13 24 9 22 9 18 Z"/>
+      <ellipse cx="16" cy="17.5" rx="2" ry="1.3"/>
+      <path d="M14 20.5 Q16 22 18 20.5"/>
     </g>
 
-    <!-- عظمة لعبة -->
-    <g transform="translate(116,74) rotate(-18)" fill="#E67E22" fill-opacity="0.10">
-      <circle cx="4" cy="5" r="3.4"/><circle cx="4" cy="11" r="3.4"/>
-      <circle cx="26" cy="5" r="3.4"/><circle cx="26" cy="11" r="3.4"/>
-      <rect x="4" y="5.5" width="22" height="5" rx="2"/>
+    <!-- كرة خيط صوف لعبة للقطط -->
+    <g transform="translate(260,82) rotate(10)" fill="none" stroke="#B46934" stroke-opacity="0.085" stroke-width="1.3" stroke-linecap="round">
+      <circle cx="13" cy="13" r="10"/>
+      <path d="M5 10 C10 8 16 9 21 14 M4 16 C10 15 16 17 20 20 M9 22 C13 18 17 13 20 7 M22 20 C26 22 28 21 30 18"/>
     </g>
 
-    <!-- كرة خيط صوف -->
-    <g transform="translate(262,64) rotate(12)" stroke="#B46934" stroke-opacity="0.11" stroke-width="1.6" fill="none" stroke-linecap="round">
-      <circle cx="14" cy="14" r="11"/>
-      <path d="M6 10c5-2 11-1 16 4M4 16c6-1 13 1 18 5M9 23c4-4 9-9 13-15M24 21c3 2 5 1 7-1"/>
+    <!-- عظمة طعام ومستلزمات -->
+    <g transform="translate(108,84) rotate(-18)" fill="none" stroke="#E67E22" stroke-opacity="0.08" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M7 6 A3 3 0 1 1 7 11 L21 11 A3 3 0 1 1 21 6 A3 3 0 1 1 21 11 L21 11 A3 3 0 1 1 21 16 L7 16 A3 3 0 1 1 7 11 A3 3 0 1 1 7 6 Z"/>
     </g>
 
-    <!-- طبق طعام ومستلزمات -->
-    <g transform="translate(138,176) rotate(-8)" fill="#E67E22" fill-opacity="0.10">
-      <path d="M5 12c0-2 3-3 11-3s11 1 11 3l3 8c.4 1.2-.5 2-2 2H4c-1.5 0-2.4-.8-2-2l3-8z"/>
-      <ellipse cx="16" cy="10.5" rx="8.5" ry="2.1" fill="#B46934" fill-opacity="0.095"/>
+    <!-- طبق طعام حيوانات أليفة -->
+    <g transform="translate(142,172) rotate(-7)" fill="none" stroke="#B46934" stroke-opacity="0.085" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="16" cy="10" rx="9" ry="2.4"/>
+      <path d="M7 10 L4 20 C3.7 21.2 4.5 22 6 22 H26 C27.5 22 28.3 21.2 28 20 L25 10"/>
+      <path d="M12 16.5 H20"/>
+    </g>
+
+    <!-- أثر قدم رقيق -->
+    <g transform="translate(46,162) rotate(-22)" fill="none" stroke="#E67E22" stroke-opacity="0.08" stroke-width="1.3">
+      <circle cx="6" cy="8" r="1.8"/><circle cx="11" cy="5.5" r="1.8"/><circle cx="16" cy="6.5" r="1.8"/><circle cx="19.5" cy="10" r="1.6"/>
+      <path d="M13 11.5 C10 11.5 7.8 13.5 7.8 16 C7.8 18.2 9.8 19.6 12.8 19.6 C15.8 19.6 17.8 18.2 17.8 16 C17.8 13.5 16 11.5 13 11.5 Z"/>
     </g>
 
     <!-- فأرة لعبة للقطط -->
-    <g transform="translate(206,258) rotate(-25)" fill="#B46934" fill-opacity="0.10" stroke="#B46934" stroke-opacity="0.10" stroke-width="1.4" stroke-linecap="round">
-      <ellipse cx="14" cy="14" rx="9" ry="5.5"/>
-      <circle cx="9" cy="8.5" r="2.6"/><circle cx="13" cy="8.2" r="2.3"/>
-      <path d="M23 14c4 0 6-3 8-2" fill="none"/>
+    <g transform="translate(226,222) rotate(-20)" fill="none" stroke="#B46934" stroke-opacity="0.085" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="13" cy="14" rx="8.5" ry="5"/>
+      <circle cx="8.5" cy="8.5" r="2.3"/><circle cx="12.5" cy="8.2" r="2.1"/>
+      <path d="M21.5 14 C25 14 27 11 29.5 12"/>
     </g>
 
     <!-- جرس طوق -->
-    <g transform="translate(96,264) rotate(14)" stroke="#E67E22" stroke-opacity="0.11" stroke-width="1.6" fill="#E67E22" fill-opacity="0.085">
-      <circle cx="12" cy="13" r="8"/>
-      <circle cx="12" cy="4" r="2.2" fill="none"/>
-      <path d="M7 14h10" fill="none"/>
-      <circle cx="12" cy="17" r="1.4"/>
+    <g transform="translate(88,252) rotate(14)" fill="none" stroke="#E67E22" stroke-opacity="0.085" stroke-width="1.3" stroke-linecap="round">
+      <circle cx="12" cy="13" r="7.5"/>
+      <circle cx="12" cy="4" r="2"/>
+      <path d="M7.5 13.5 H16.5"/>
+      <circle cx="12" cy="16.5" r="1.1"/>
+    </g>
+
+    <!-- سمكة لعبة صغيرة -->
+    <g transform="translate(254,154) rotate(22)" fill="none" stroke="#E67E22" stroke-opacity="0.08" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 12 C8 7 15 7 19 12 C15 17 8 17 4 12 Z"/>
+      <path d="M19 12 L24 8.5 V15.5 Z"/>
+      <circle cx="9" cy="11.5" r="0.8"/>
     </g>
   </svg>`
 );
-const CHAT_PAW_BACKDROP_STYLE = `background-image: url("data:image/svg+xml,${ASYMMETRIC_PAW_SVG}"); background-size: 320px 320px; background-repeat: repeat;`;
+const CHAT_PAW_BACKDROP_STYLE = `background-image: url('data:image/svg+xml,${ASYMMETRIC_PAW_SVG}'); background-size: 320px 320px; background-repeat: repeat;`;
 
 // Audio recording state
 let mediaRecorder: MediaRecorder | null = null;
@@ -945,8 +959,38 @@ function renderReplyPreviewBarHtml(): string {
   `;
 }
 
-function renderChatMessagesListHtml(conv: Conversation): string {
-  if (conv.messages.length === 0) {
+function getPinnedPrivacySystemMessage(conv: Conversation): ChatMessage | undefined {
+  return conv.messages.find(
+    (m) =>
+      m.senderId === 'system' &&
+      !m.deletedAt &&
+      ((m.text || '').includes('اتوافق على طلب التواصل') ||
+        (m.text || '').includes('طلب التواصل') ||
+        (m.text || '').includes('الخصوصية'))
+  );
+}
+
+function renderPinnedPrivacyNoticeHtml(pinnedMsg: ChatMessage | undefined): string {
+  if (!pinnedMsg) return '<div id="chat-pinned-privacy-notice" class="hidden"></div>';
+  return `
+    <div id="chat-pinned-privacy-notice" class="shrink-0 px-3 pt-2 pb-1.5 bg-[#FAF4ED]/95 dark:bg-[#1A1512]/95 border-b border-brand-peachBorder/35 dark:border-warm-darkBorder/60 flex justify-center select-none z-15">
+      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/95 dark:bg-[#27201B]/95 border border-brand-peachBorder/70 dark:border-warm-darkBorder text-[11px] font-bold text-brand-orange text-center max-w-[96%] shadow-xs leading-snug font-baloo">
+        <i class="fa-solid fa-shield-halved text-[10px] shrink-0"></i>
+        <span>${escapeHtml(pinnedMsg.text)}</span>
+      </span>
+    </div>
+  `;
+}
+
+function renderChatMessagesListHtml(
+  conv: Conversation,
+  pinnedSystemMsgId?: string
+): string {
+  const visibleMessages = pinnedSystemMsgId
+    ? conv.messages.filter((m) => m.id !== pinnedSystemMsgId)
+    : conv.messages;
+
+  if (visibleMessages.length === 0) {
     return `
       <div class="flex justify-center my-4 select-none">
         <span class="px-4 py-2 rounded-2xl bg-white/90 dark:bg-[#27201B]/90 border border-brand-peachBorder/70 dark:border-warm-darkBorder text-xs font-bold text-brand-subtleGray dark:text-[#D1C7BD] text-center shadow-xs font-baloo">
@@ -959,7 +1003,7 @@ function renderChatMessagesListHtml(conv: Conversation): string {
   const normalizedSearch = inRoomSearchOpen ? inRoomSearchQuery.trim().toLowerCase() : '';
   let renderedFirstRetryId = false;
 
-  return conv.messages
+  return visibleMessages
     .map((msg, idx) => {
       const unreadDividerHtml =
         firstUnreadMsgId && msg.id === firstUnreadMsgId
@@ -1184,14 +1228,15 @@ function renderChatMessagesListHtml(conv: Conversation): string {
           ${
             !isDeleted
               ? `
-                <div class="flex items-center gap-1 mt-1 px-1 opacity-85">
+                <div class="flex items-center gap-1.5 mt-1 px-1 opacity-85">
                   <button
                     type="button"
                     data-reply-msg-id="${escapeAttr(msg.id)}"
-                    class="chat-msg-reply-btn px-2 py-0.5 rounded-full bg-white/80 dark:bg-[#27201B]/80 border border-brand-peachBorder/60 dark:border-warm-darkBorder text-[10px] font-black text-warm-textSec dark:text-[#D1C7BD] hover:text-brand-orange transition cursor-pointer"
+                    class="chat-msg-reply-btn w-7 h-7 rounded-full bg-white/85 dark:bg-[#27201B]/85 border border-brand-peachBorder/60 dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD] hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90"
                     title="رد على الرسالة"
+                    aria-label="رد على الرسالة"
                   >
-                    <i class="fa-solid fa-reply text-[9px] ml-0.5"></i> رد
+                    <i class="fa-solid fa-reply text-[11px]"></i>
                   </button>
                   ${
                     msg.text
@@ -1199,10 +1244,11 @@ function renderChatMessagesListHtml(conv: Conversation): string {
                         <button
                           type="button"
                           data-copy-msg-id="${escapeAttr(msg.id)}"
-                          class="chat-msg-copy-btn px-2 py-0.5 rounded-full bg-white/80 dark:bg-[#27201B]/80 border border-brand-peachBorder/60 dark:border-warm-darkBorder text-[10px] font-black text-warm-textSec dark:text-[#D1C7BD] hover:text-brand-orange transition cursor-pointer"
+                          class="chat-msg-copy-btn w-7 h-7 rounded-full bg-white/85 dark:bg-[#27201B]/85 border border-brand-peachBorder/60 dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD] hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90"
                           title="نسخ النص"
+                          aria-label="نسخ النص"
                         >
-                          <i class="fa-regular fa-copy text-[9px] ml-0.5"></i> نسخ
+                          <i class="fa-regular fa-copy text-[11px]"></i>
                         </button>
                       `
                       : ''
@@ -1213,10 +1259,11 @@ function renderChatMessagesListHtml(conv: Conversation): string {
                         <button
                           type="button"
                           data-delete-msg-id="${escapeAttr(msg.id)}"
-                          class="chat-msg-delete-btn px-2 py-0.5 rounded-full bg-white/80 dark:bg-[#27201B]/80 border border-red-200/70 dark:border-red-900/60 text-[10px] font-black text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition cursor-pointer"
+                          class="chat-msg-delete-btn w-7 h-7 rounded-full bg-white/85 dark:bg-[#27201B]/85 border border-red-200/70 dark:border-red-900/60 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center transition cursor-pointer active:scale-90"
                           title="مسح الرسالة"
+                          aria-label="مسح الرسالة"
                         >
-                          <i class="fa-solid fa-trash-can text-[9px] ml-0.5"></i> مسح
+                          <i class="fa-solid fa-trash-can text-[11px]"></i>
                         </button>
                       `
                       : ''
@@ -1266,41 +1313,20 @@ function getStickerTabTitle(): { icon: string; label: string } {
 }
 
 function renderStickersDrawerInnerHtml(): string {
-  const { allStickers, filteredStickers } = getVisibleStickersForActiveTab();
-  const tabMeta = getStickerTabTitle();
-
   return `
-    <!-- 1. Top Drag Handle & Switcher Header -->
+    <!-- 1. Top Drag Handle & Header -->
     <div id="chat-stickers-drag-handle" class="pt-2.5 pb-2 px-4 flex flex-col items-center border-b border-brand-peachBorder/60 dark:border-warm-darkBorder shrink-0 bg-[#FFF9E9]/95 dark:bg-[#27201B] touch-none cursor-grab">
       <div class="w-11 h-1.5 bg-brand-peachBorder dark:bg-warm-darkBorder rounded-full mb-2"></div>
 
       <div class="w-full flex items-center justify-between gap-2">
-        <button
-          type="button"
-          id="sticker-search-btn"
-          class="w-9 h-9 rounded-full bg-white dark:bg-[#2F241C] border border-brand-peachBorder dark:border-warm-darkBorder ${isStickerSearchOpen ? 'text-brand-orange border-brand-orange' : 'text-warm-textSec dark:text-[#D1C7BD]'} hover:text-brand-orange flex items-center justify-center text-sm transition active:scale-90 cursor-pointer shadow-sm shrink-0"
-          title="بحث في الملصقات"
-        >
-          <i class="fa-solid fa-magnifying-glass"></i>
-        </button>
-
-        <div class="flex items-center gap-1.5 min-w-0">
-          <div class="flex items-center bg-brand-peachBorder/30 dark:bg-black/30 p-1 rounded-full border border-brand-peachBorder/60 dark:border-warm-darkBorder shadow-sm">
-            <span class="px-3 py-1 rounded-full text-xs font-black bg-white dark:bg-[#2F241C] text-brand-orange shadow-sm flex items-center gap-1.5 font-baloo">
-              <i class="${tabMeta.icon} text-xs"></i>
-              <span>${tabMeta.label}</span>
-              <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-brand-orange/15 text-brand-orange font-mono">${filteredStickers.length}</span>
-            </span>
-          </div>
-          <button
-            type="button"
-            id="import-stickers-btn"
-            class="h-8 px-2.5 rounded-full bg-brand-orange/15 text-brand-orange hover:bg-brand-orange hover:text-white text-[11px] font-black transition cursor-pointer font-baloo flex items-center gap-1 shrink-0 active:scale-95"
-            title="استيراد عدة صور كملصقات"
-          >
-            <i class="fa-solid fa-file-import text-[10px]"></i>
-            <span>استيراد ملصقات</span>
-          </button>
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="px-3 py-1 rounded-full text-xs font-black bg-white dark:bg-[#2F241C] text-brand-orange border border-brand-peachBorder/60 dark:border-warm-darkBorder shadow-sm flex items-center gap-1.5 font-baloo">
+            <i class="fa-solid fa-paw text-xs"></i>
+            <span>ملصقات مياو</span>
+          </span>
+          <span class="px-2.5 py-0.5 rounded-full bg-brand-orange/15 text-brand-orange text-[11px] font-black font-baloo">
+            قريبًا
+          </span>
         </div>
 
         <button 
@@ -1308,178 +1334,27 @@ function renderStickersDrawerInnerHtml(): string {
           type="button" 
           class="w-9 h-9 rounded-full bg-white dark:bg-[#2F241C] border border-brand-peachBorder dark:border-warm-darkBorder text-warm-textSec hover:text-brand-orange flex items-center justify-center text-sm cursor-pointer transition active:scale-90 shadow-sm shrink-0"
           title="إغلاق لوحة الملصقات"
+          aria-label="إغلاق لوحة الملصقات"
         >
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
-
-      ${
-        isStickerSearchOpen
-          ? `
-          <div class="w-full mt-2">
-            <input
-              id="sticker-search-input"
-              type="text"
-              value="${escapeAttr(stickerSearchQuery)}"
-              placeholder="ابحث باسم الملصق..."
-              class="w-full h-8 px-3 rounded-full bg-white dark:bg-[#1E1713] border border-brand-peachBorder dark:border-warm-darkBorder text-xs font-bold text-brand-dark dark:text-white focus:outline-none focus:border-brand-orange"
-            />
-          </div>
-          `
-          : ''
-      }
     </div>
 
-    <!-- 2. Stickers Content Grid with Smooth Scroll -->
-    <div id="chat-stickers-scroll" class="flex-1 overflow-y-auto px-4 py-3 min-h-0 overscroll-contain">
-      <div class="grid grid-cols-4 sm:grid-cols-5 gap-3">
-        ${
-          activeStickerTab === 'all' || activeStickerTab === 'custom'
-            ? `
-              <div
-                id="create-sticker-tile"
-                class="create-sticker-tile group aspect-square rounded-2xl border-2 border-dashed border-brand-orange/80 bg-brand-orange/5 hover:bg-brand-orange/15 hover:border-brand-orange flex flex-col items-center justify-center p-2 text-center cursor-pointer transition-all active:scale-95 shadow-sm"
-                title="إنشاء ملصق جديد من صورك"
-              >
-                <div class="w-9 h-9 rounded-full bg-brand-orange text-white flex items-center justify-center shadow-soft mb-1 group-hover:scale-110 transition-transform">
-                  <i class="fa-solid fa-plus text-sm"></i>
-                </div>
-                <span class="text-[11px] font-black text-brand-orange font-baloo leading-tight">
-                  إنشاء ملصق
-                </span>
-              </div>
-            `
-            : ''
-        }
-
-        ${filteredStickers
-          .map((stk) => {
-            const safeStickerImg = sanitizeImageSrc(stk.imageUrl, SAFE_FALLBACK_PET_SVG);
-            const isFav = state.isStickerFavorite(stk.id);
-            return `
-              <div class="relative group aspect-square rounded-2xl bg-white dark:bg-[#2F241C] border-2 border-brand-peachBorder dark:border-warm-darkBorder hover:border-brand-orange p-1.5 flex items-center justify-center transition-all shadow-sm hover:shadow-md">
-                <button
-                  type="button"
-                  class="custom-sticker-send-btn w-full h-full flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
-                  data-sticker-id="${escapeAttr(stk.id)}"
-                  data-sticker-url="${escapeAttr(safeStickerImg)}"
-                  data-sticker-title="${escapeAttr(stk.title)}"
-                  title="إرسال هذا الملصق"
-                >
-                  <img src="${escapeAttr(safeStickerImg)}" alt="${escapeAttr(stk.title)}" decoding="async" class="max-w-full max-h-full object-contain rounded-xl select-none" />
-                </button>
-                <button
-                  type="button"
-                  class="sticker-fav-toggle-btn absolute -top-2 -left-2 w-6 h-6 rounded-full bg-white dark:bg-[#27201B] border border-brand-peachBorder dark:border-warm-darkBorder ${
-                    isFav ? 'text-amber-400' : 'text-brand-subtleGray hover:text-amber-400'
-                  } flex items-center justify-center text-[10px] shadow-sm hover:scale-110 active:scale-90 transition cursor-pointer"
-                  data-sticker-id="${escapeAttr(stk.id)}"
-                  title="${isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}"
-                >
-                  <i class="${isFav ? 'fa-solid' : 'fa-regular'} fa-star"></i>
-                </button>
-                <button
-                  type="button"
-                  class="delete-custom-sticker-btn absolute -top-2 -right-2 w-6 h-6 rounded-full bg-red-500 text-white flex items-center justify-center text-[11px] shadow-sm hover:scale-110 active:scale-90 transition cursor-pointer"
-                  data-sticker-id="${escapeAttr(stk.id)}"
-                  title="حذف الملصق"
-                >
-                  <i class="fa-solid fa-xmark"></i>
-                </button>
-              </div>
-            `;
-          })
-          .join('')}
+    <!-- 2. Coming Soon State -->
+    <div id="chat-stickers-scroll" class="flex-1 flex flex-col items-center justify-center px-6 py-5 text-center">
+      <div class="w-16 h-16 rounded-3xl bg-brand-orange/12 border-2 border-brand-peachBorder/80 dark:border-warm-darkBorder text-brand-orange flex items-center justify-center text-2xl mb-3 shadow-sm">
+        <i class="fa-solid fa-face-smile-wink"></i>
       </div>
-
-      ${
-        allStickers.length === 0
-          ? `
-            <div class="mt-4 p-3 rounded-2xl bg-white/70 dark:bg-[#27201B]/70 border border-brand-peachBorder/60 dark:border-warm-darkBorder text-center">
-              <p class="text-xs font-bold text-warm-textSec dark:text-[#D1C7BD] font-baloo m-0">
-                حوّل صور أليفك إلى ملصقات مخصصة محفوظة في حسابك عبر زر «إنشاء ملصق» أو «استيراد ملصقات».
-              </p>
-            </div>
-          `
-          : filteredStickers.length === 0
-            ? `
-              <div class="mt-4 p-3 rounded-2xl bg-white/70 dark:bg-[#27201B]/70 border border-brand-peachBorder/60 dark:border-warm-darkBorder text-center">
-                <p class="text-xs font-bold text-warm-textSec dark:text-[#D1C7BD] font-baloo m-0">
-                  ${
-                    activeStickerTab === 'recent'
-                      ? 'لسه مفيش ملصقات استخدمتها مؤخراً.'
-                      : activeStickerTab === 'favorites'
-                        ? 'اضغط على النجمة فوق أي ملصق لإضافته للمفضلة.'
-                        : 'لا توجد ملصقات مطابقة للبحث.'
-                  }
-                </p>
-              </div>
-            `
-            : ''
-      }
-    </div>
-
-    <!-- 3. Bottom Pack Navigation Bar -->
-    <div class="shrink-0 px-4 py-1.5 bg-[#FFF9E9] dark:bg-[#231C17] border-t border-brand-peachBorder/60 dark:border-warm-darkBorder flex items-center justify-between">
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          data-sticker-tab="recent"
-          class="sticker-tab-btn relative ${
-            activeStickerTab === 'recent' ? 'text-brand-orange' : 'text-warm-textSec dark:text-[#A89F91] hover:text-brand-orange'
-          } transition p-2 min-w-[36px] min-h-[36px] flex items-center justify-center text-sm cursor-pointer active:scale-90"
-          title="الأخيرة"
-          aria-label="الأخيرة"
-        >
-          <i class="fa-regular fa-clock"></i>
-          ${activeStickerTab === 'recent' ? '<span class="absolute bottom-0.5 inset-x-0 mx-auto w-3.5 h-0.5 bg-brand-orange rounded-full"></span>' : ''}
-        </button>
-        <button
-          type="button"
-          data-sticker-tab="favorites"
-          class="sticker-tab-btn relative ${
-            activeStickerTab === 'favorites' ? 'text-brand-orange' : 'text-warm-textSec dark:text-[#A89F91] hover:text-brand-orange'
-          } transition p-2 min-w-[36px] min-h-[36px] flex items-center justify-center text-sm cursor-pointer active:scale-90"
-          title="المفضلة"
-          aria-label="المفضلة"
-        >
-          <i class="${activeStickerTab === 'favorites' ? 'fa-solid' : 'fa-regular'} fa-star"></i>
-          ${activeStickerTab === 'favorites' ? '<span class="absolute bottom-0.5 inset-x-0 mx-auto w-3.5 h-0.5 bg-brand-orange rounded-full"></span>' : ''}
-        </button>
-        <button
-          type="button"
-          data-sticker-tab="all"
-          class="sticker-tab-btn relative ${
-            activeStickerTab === 'all' ? 'text-brand-orange' : 'text-warm-textSec dark:text-[#A89F91] hover:text-brand-orange'
-          } transition p-2 min-w-[36px] min-h-[36px] flex items-center justify-center text-base cursor-pointer active:scale-90"
-          title="كل الملصقات"
-          aria-label="الكل"
-        >
-          <i class="fa-solid fa-paw"></i>
-          ${activeStickerTab === 'all' ? '<span class="absolute bottom-0.5 inset-x-0 mx-auto w-3.5 h-0.5 bg-brand-orange rounded-full"></span>' : ''}
-        </button>
-        <button
-          type="button"
-          data-sticker-tab="custom"
-          class="sticker-tab-btn relative ${
-            activeStickerTab === 'custom' ? 'text-brand-orange' : 'text-warm-textSec dark:text-[#A89F91] hover:text-brand-orange'
-          } transition p-2 min-w-[36px] min-h-[36px] flex items-center justify-center text-sm cursor-pointer active:scale-90"
-          title="ملصقاتي"
-          aria-label="ملصقاتي"
-        >
-          <i class="fa-solid fa-note-sticky"></i>
-          ${activeStickerTab === 'custom' ? '<span class="absolute bottom-0.5 inset-x-0 mx-auto w-3.5 h-0.5 bg-brand-orange rounded-full"></span>' : ''}
-        </button>
-      </div>
-
-      <button
-        id="add-sticker-pack-btn"
-        type="button"
-        class="w-9 h-9 rounded-full bg-brand-orange/15 text-brand-orange hover:bg-brand-orange hover:text-white flex items-center justify-center text-sm transition active:scale-90 cursor-pointer"
-        title="إضافة ملصق جديد من صورة"
-      >
-        <i class="fa-solid fa-plus"></i>
-      </button>
+      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-orange text-white text-xs font-black font-baloo shadow-soft mb-2">
+        قريبًا
+      </span>
+      <h4 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">
+        الملصقات قريبًا ✨
+      </h4>
+      <p class="text-xs font-semibold text-brand-subtleGray dark:text-[#D1C7BD] mt-1.5 mb-0 max-w-xs leading-relaxed font-baloo">
+        نعمل على تجهيز مكتبة ملصقات مياو المخصصة لتجربة استخدام مكتملة وسلسة قريبًا.
+      </p>
     </div>
   `;
 }
@@ -1616,9 +1491,11 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
     firstUnreadMsgId = null;
     userIsNearBottom = true;
     justSentMessageFlag = false;
+    contextMenuState = null;
     knownConvMsgCountMap.set(conv.id, conv.messages.length);
   }
 
+  const pinnedPrivacyMsg = getPinnedPrivacySystemMessage(conv);
   const resolvedPet = state.getPetForConversation(conv);
   const isGroupConv =
     conv.adoptionType === 'group' || resolvedPet?.adoptionType === 'group';
@@ -1703,15 +1580,6 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
 
         <div class="flex items-center gap-1 shrink-0">
           <button
-            id="chat-inroom-search-toggle-btn"
-            type="button"
-            aria-label="بحث في المحادثة"
-            title="بحث في المحادثة"
-            class="w-9 h-9 rounded-full ${inRoomSearchOpen ? 'bg-brand-orange text-white' : 'bg-transparent hover:bg-black/5 dark:hover:bg-white/10 text-brand-dark dark:text-white'} flex items-center justify-center text-sm transition cursor-pointer active:scale-90"
-          >
-            <i class="fa-solid fa-magnifying-glass"></i>
-          </button>
-          <button
             id="chat-mute-toggle-btn"
             type="button"
             aria-label="${conv.isMuted ? 'إلغاء كتم المحادثة' : 'كتم المحادثة'}"
@@ -1751,8 +1619,6 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
           })}
         </div>
       </header>
-
-      ${renderInRoomSearchBarHtml(conv)}
 
       ${
         isGroupConv
@@ -1903,43 +1769,16 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
           : ''
       }
 
-      <!-- Messages Body (Bubble layout with calm pet supplies & paws backdrop) -->
+      <!-- Messages Body (Bubble layout with calm pet line-art backdrop) -->
       <div class="relative flex-1 min-h-0 flex flex-col">
+        ${renderPinnedPrivacyNoticeHtml(pinnedPrivacyMsg)}
         <div 
           id="chat-messages-container" 
-          class="flex-1 overflow-y-auto px-3.5 pt-4 pb-6 space-y-2 overscroll-contain bg-[#FAF4ED] dark:bg-[#1A1512]"
+          class="flex-1 overflow-y-auto px-3.5 pt-3 pb-6 space-y-2 overscroll-contain bg-[#FAF4ED] dark:bg-[#1A1512]"
           style="${CHAT_PAW_BACKDROP_STYLE}"
         >
-          ${
-            state.isMatingConversationApproved(conv)
-              ? `
-                <div
-                  id="mating-approved-banner"
-                  class="rounded-[28px] p-4 bg-gradient-to-l from-[#FFF5EA] via-white to-[#FFF9E9] border-2 border-brand-orange/60 shadow-sm flex items-center gap-3.5 text-right select-none mb-2"
-                >
-                  <div class="w-12 h-12 rounded-full bg-brand-orange text-white flex items-center justify-center shrink-0 shadow-soft">
-                    <svg viewBox="0 0 64 48" class="w-8 h-6 text-white" fill="none" aria-hidden="true">
-                      <path d="M12.5 23.5 14 14.5l5.5 4.2h4l5.5-4.2 1.5 9c1.2 1.8 1.8 4 1.8 6.4 0 6.2-4.4 10.6-10.3 10.6S11 36.1 11 29.9c0-2.4.6-4.6 1.5-6.4Z" fill="currentColor"/>
-                      <path d="M33.5 24.5 35 15.8l5 3.9h3.8l5-3.9 1.5 8.7c1.1 1.7 1.7 3.8 1.7 6 0 6-4.2 10-9.7 10s-9.7-4-9.7-10c0-2.2.5-4.3.9-6Z" fill="currentColor"/>
-                      <path d="M23.5 33.5c2.2-6.5 8-12 8.5-18.8.4-4.8-3.2-8.2-6.6-8.2-2.6 0-4.6 1.6-5.2 4.1" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>
-                      <path d="M40.5 33.5c-2.2-6.5-8-12-8.5-18.8-.4-4.8 3.2-8.2 6.6-8.2 2.6 0 4.6 1.6 5.2 4.1" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>
-                      <path d="M32 13.5c-1.4-2.5-5.1-2.4-5.9.3-.8 2.6 2.1 5.1 5.9 7.5 3.8-2.4 6.7-4.9 5.9-7.5-.8-2.7-4.5-2.8-5.9-.3Z" fill="#FFE082"/>
-                    </svg>
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <h4 class="text-sm sm:text-base font-black font-baloo text-brand-orange m-0">
-                      تمت الموافقة على التزاوج! بالتوفيق 🐾
-                    </h4>
-                    <p class="text-xs font-bold text-brand-dark/85 mt-0.5 mb-0 leading-relaxed">
-                      وفّق ديلين في الحلال — يمكنك الآن الاتفاق على الموعد والفحوصات الطبية بهدوء ووضوح.
-                    </p>
-                  </div>
-                </div>
-              `
-              : ''
-          }
           <div id="chat-messages-list" class="space-y-2">
-            ${renderChatMessagesListHtml(conv)}
+            ${renderChatMessagesListHtml(conv, pinnedPrivacyMsg?.id)}
           </div>
         </div>
 
@@ -1963,7 +1802,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
         accept="image/*,application/pdf,.doc,.docx"
       />
 
-      <!-- Hidden File Input for Custom Sticker Creation (supports multi-import) -->
+      <!-- Hidden File Input for Custom Sticker Creation (kept dormant while Coming Soon) -->
       <input
         type="file"
         id="sticker-upload-input"
@@ -1979,37 +1818,50 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
           ${renderReplyPreviewBarHtml()}
         </div>
 
-        <!-- Live Voice Recording Floating Bubble Bar -->
+        <!-- WhatsApp-Inspired Voice Recording Bar -->
         <div 
           id="recording-ui-bar" 
-          class="hidden pointer-events-auto bg-[#FFF0E0]/95 backdrop-blur-md border-2 border-brand-orange rounded-[30px] px-4 py-3 items-center justify-between shadow-nav animate-slide-up"
+          class="hidden pointer-events-auto bg-[#FFF9E9]/98 dark:bg-[#27201B]/98 backdrop-blur-md border-2 border-brand-orange rounded-[30px] px-3.5 py-2.5 items-center justify-between gap-2.5 shadow-nav animate-slide-up"
         >
-          <div class="flex items-center gap-3">
-            <span class="w-3.5 h-3.5 rounded-full bg-red-600 animate-ping"></span>
-            <span class="text-sm font-black text-red-600 font-baloo">جاري تسجيل رسالة صوتية...</span>
-            <span id="recording-live-timer" class="font-mono text-sm font-black text-brand-dark">00:00</span>
+          <button 
+            id="cancel-recording-btn" 
+            type="button" 
+            class="w-10 h-10 rounded-full bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 text-red-600 flex items-center justify-center text-base hover:bg-red-100 transition cursor-pointer active:scale-90 shrink-0"
+            title="إلغاء التسجيل"
+            aria-label="إلغاء التسجيل"
+          >
+            <i class="fa-solid fa-trash-can"></i>
+          </button>
+
+          <div class="flex-1 min-w-0 flex items-center justify-center gap-2.5 px-1">
+            <span class="relative flex h-2.5 w-2.5 shrink-0">
+              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75"></span>
+              <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600"></span>
+            </span>
+            <span id="recording-live-timer" class="font-mono text-sm font-black text-brand-dark dark:text-white shrink-0">00:00</span>
+            <div class="flex items-center gap-1 h-6 overflow-hidden" aria-hidden="true">
+              <span class="meow-rec-wave-bar w-1 h-4 rounded-full bg-brand-orange" style="animation-delay:0s;"></span>
+              <span class="meow-rec-wave-bar w-1 h-5 rounded-full bg-brand-orange/85" style="animation-delay:0.12s;"></span>
+              <span class="meow-rec-wave-bar w-1 h-3 rounded-full bg-brand-orange" style="animation-delay:0.24s;"></span>
+              <span class="meow-rec-wave-bar w-1 h-6 rounded-full bg-brand-orange/90" style="animation-delay:0.36s;"></span>
+              <span class="meow-rec-wave-bar w-1 h-3.5 rounded-full bg-brand-orange" style="animation-delay:0.48s;"></span>
+              <span class="meow-rec-wave-bar w-1 h-5 rounded-full bg-brand-orange/80" style="animation-delay:0.6s;"></span>
+              <span class="meow-rec-wave-bar w-1 h-4 rounded-full bg-brand-orange" style="animation-delay:0.18s;"></span>
+              <span class="meow-rec-wave-bar w-1 h-6 rounded-full bg-brand-orange/90" style="animation-delay:0.32s;"></span>
+              <span class="meow-rec-wave-bar w-1 h-3 rounded-full bg-brand-orange/75" style="animation-delay:0.44s;"></span>
+            </div>
           </div>
 
-          <div class="flex items-center gap-2.5">
-            <button 
-              id="cancel-recording-btn" 
-              type="button" 
-              class="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center text-base hover:bg-red-200 transition cursor-pointer active:scale-90"
-              title="إلغاء التسجيل"
-            >
-              <i class="fa-solid fa-trash-can"></i>
-            </button>
-
-            <button 
-              id="send-recording-btn" 
-              type="button" 
-              class="h-10 px-5 rounded-full bg-brand-orange text-white text-xs font-black flex items-center gap-2 shadow-soft hover:bg-brand-orangeHover transition cursor-pointer font-baloo active:scale-90"
-              title="إرسال الصوت"
-            >
-              <span>إرسال</span>
-              <i class="fa-solid fa-check"></i>
-            </button>
-          </div>
+          <button 
+            id="send-recording-btn" 
+            type="button" 
+            class="h-10 px-4 rounded-full bg-brand-orange text-white text-xs font-black flex items-center gap-1.5 shadow-soft hover:bg-brand-orangeHover transition cursor-pointer font-baloo active:scale-90 shrink-0"
+            title="إرسال الرسالة الصوتية"
+            aria-label="إرسال الرسالة الصوتية"
+          >
+            <span>إرسال</span>
+            <i class="fa-solid fa-check"></i>
+          </button>
         </div>
 
         <!-- Floating Bubble Sticker Drawer -->
@@ -2035,12 +1887,12 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
           <button
             id="chat-stickers-btn"
             type="button"
-            class="w-11 h-11 rounded-full bg-white dark:bg-[#342A24] border-2 ${
+            class="relative w-11 h-11 rounded-full bg-white dark:bg-[#342A24] border-2 ${
               isStickersOpen
                 ? 'border-brand-orange text-brand-orange bg-brand-orange/15 shadow-soft'
                 : 'border-brand-peachBorder dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD]'
             } hover:border-brand-orange hover:text-brand-orange flex items-center justify-center transition-all active:scale-90 cursor-pointer shadow-sm shrink-0"
-            title="ملصقات مياو"
+            title="ملصقات مياو (قريبًا)"
             aria-label="ملصقات"
           >
             <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -2075,6 +1927,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
 
       <div id="chat-media-preview-slot">${renderMediaPreviewModalHtml()}</div>
       <div id="chat-image-lightbox-slot">${renderImageLightboxHtml()}</div>
+      <div id="chat-msg-context-slot">${renderMessageContextMenuHtml()}</div>
 
     </div>
   `;
@@ -2167,13 +2020,16 @@ function attachChatListBodyEvents(scope: ParentNode = document): void {
     });
   });
 
-  // Approve request
+  // Approve request (guarded against double clicks)
   const approveBtns = scope.querySelectorAll<HTMLButtonElement>('.approve-request-btn');
   approveBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.disabled) return;
       const reqId = btn.getAttribute('data-approve-request-id');
-      if (reqId) {
-        state.approveContactRequest(reqId);
+      if (!reqId) return;
+      btn.disabled = true;
+      if (!state.approveContactRequest(reqId)) {
+        btn.disabled = false;
       }
     });
   });
@@ -2615,18 +2471,193 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   });
 
-  // Long-press on message copies text
+  // Long-press on message opens WhatsApp-style Copy / Delete context menu
   scope.querySelectorAll<HTMLElement>('#chat-messages-list > [data-msg-id]').forEach((row) => {
-    attachLongPress(row, () => {
+    const triggerMenuForRow = (anchorX?: number, anchorY?: number) => {
       const msgId = row.getAttribute('data-msg-id');
+      if (!msgId) return;
       const targetMsg = conv.messages.find((m) => m.id === msgId);
-      if (targetMsg?.deletedAt) return;
-      const textToCopy = targetMsg?.text?.trim() || '';
-      if (!textToCopy) {
-        showMobileToast('يمكن نسخ الرسائل النصية فقط', 'default');
-        return;
+      if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
+      const canCopy = Boolean(targetMsg.text?.trim());
+      const canDelete = Boolean(targetMsg.isFromUser);
+      if (!canCopy && !canDelete) return;
+
+      const rect = row.getBoundingClientRect();
+      const x = anchorX ?? (targetMsg.isFromUser ? rect.right - 90 : rect.left + 90);
+      const y = anchorY ?? rect.top + Math.min(rect.height / 2, 36);
+      openMessageContextMenu(conv, {
+        msgId: targetMsg.id,
+        canCopy,
+        canDelete,
+        x,
+        y,
+      });
+    };
+
+    attachLongPress(row, () => {
+      triggerMenuForRow();
+    });
+
+    row.addEventListener('contextmenu', (e) => {
+      const targetMsg = conv.messages.find((m) => m.id === row.getAttribute('data-msg-id'));
+      if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
+      e.preventDefault();
+      triggerMenuForRow(e.clientX, e.clientY);
+    });
+  });
+}
+
+function renderMessageContextMenuHtml(): string {
+  if (!contextMenuState) return '';
+  const { canCopy, canDelete, confirmDelete, x, y } = contextMenuState;
+  const menuW = 176;
+  const menuH = confirmDelete ? 96 : canCopy && canDelete ? 96 : 52;
+  const vw = typeof window !== 'undefined' ? window.innerWidth || 420 : 420;
+  const vh = typeof window !== 'undefined' ? window.innerHeight || 760 : 760;
+  const clampedLeft = Math.max(12, Math.min(x - menuW / 2, vw - menuW - 12));
+  const clampedTop = Math.max(64, Math.min(y - 12, vh - menuH - 80));
+
+  return `
+    <div id="chat-msg-context-backdrop" class="fixed inset-0 z-[85] bg-black/20"></div>
+    <div
+      id="chat-msg-context-menu"
+      role="menu"
+      dir="rtl"
+      style="left:${Math.round(clampedLeft)}px;top:${Math.round(clampedTop)}px;width:${menuW}px;"
+      class="fixed z-[86] rounded-2xl bg-white dark:bg-[#27201B] border border-brand-peachBorder dark:border-warm-darkBorder shadow-2xl p-1.5 flex flex-col gap-1 animate-fade-in"
+    >
+      ${
+        confirmDelete
+          ? `
+            <p class="text-[11px] font-black text-red-600 dark:text-red-400 px-2.5 pt-1 pb-0.5 m-0 font-baloo text-center">
+              تأكيد حذف الرسالة؟
+            </p>
+            <div class="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                data-context-action="confirm-delete"
+                class="h-9 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black transition cursor-pointer font-baloo"
+              >
+                حذف
+              </button>
+              <button
+                type="button"
+                data-context-action="cancel-delete"
+                class="h-9 rounded-xl bg-black/5 dark:bg-white/10 text-brand-dark dark:text-white text-xs font-black transition cursor-pointer font-baloo"
+              >
+                إلغاء
+              </button>
+            </div>
+          `
+          : `
+            ${
+              canCopy
+                ? `
+                  <button
+                    type="button"
+                    data-context-action="copy"
+                    class="w-full h-10 px-3 rounded-xl hover:bg-brand-orange/10 text-brand-dark dark:text-white text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
+                  >
+                    <span>نسخ</span>
+                    <i class="fa-regular fa-copy text-brand-orange text-sm"></i>
+                  </button>
+                `
+                : ''
+            }
+            ${
+              canDelete
+                ? `
+                  <button
+                    type="button"
+                    data-context-action="delete"
+                    class="w-full h-10 px-3 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
+                  >
+                    <span>حذف</span>
+                    <i class="fa-solid fa-trash-can text-sm"></i>
+                  </button>
+                `
+                : ''
+            }
+          `
       }
-      copyTextToClipboard(textToCopy);
+    </div>
+  `;
+}
+
+function dismissMessageContextMenu(): void {
+  if (!contextMenuState) return;
+  contextMenuState = null;
+  if (activeContextMenuKeyHandler && typeof document !== 'undefined') {
+    document.removeEventListener('keydown', activeContextMenuKeyHandler);
+    activeContextMenuKeyHandler = null;
+  }
+  const slot = document.getElementById('chat-msg-context-slot');
+  if (slot) slot.innerHTML = '';
+}
+
+function openMessageContextMenu(
+  conv: Conversation,
+  opts: { msgId: string; canCopy: boolean; canDelete: boolean; x: number; y: number }
+): void {
+  contextMenuState = {
+    ...opts,
+    confirmDelete: false,
+  };
+  updateMessageContextMenuInPlace(conv);
+}
+
+function updateMessageContextMenuInPlace(conv: Conversation): void {
+  const slot = document.getElementById('chat-msg-context-slot');
+  if (!slot) return;
+  slot.innerHTML = renderMessageContextMenuHtml();
+
+  if (activeContextMenuKeyHandler && typeof document !== 'undefined') {
+    document.removeEventListener('keydown', activeContextMenuKeyHandler);
+    activeContextMenuKeyHandler = null;
+  }
+
+  if (!contextMenuState) return;
+
+  activeContextMenuKeyHandler = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      dismissMessageContextMenu();
+    }
+  };
+  document.addEventListener('keydown', activeContextMenuKeyHandler);
+
+  document.getElementById('chat-msg-context-backdrop')?.addEventListener('click', () => {
+    dismissMessageContextMenu();
+  });
+
+  const menuEl = document.getElementById('chat-msg-context-menu');
+  menuEl?.querySelectorAll<HTMLButtonElement>('[data-context-action]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const action = btn.getAttribute('data-context-action');
+      const currentState = contextMenuState;
+      if (!currentState) return;
+      const targetMsg = conv.messages.find((m) => m.id === currentState.msgId);
+
+      if (action === 'copy') {
+        const text = targetMsg?.text?.trim() || '';
+        if (text) copyTextToClipboard(text);
+        dismissMessageContextMenu();
+      } else if (action === 'delete') {
+        if (!targetMsg || !targetMsg.isFromUser || targetMsg.senderId === 'system' || targetMsg.deletedAt) {
+          dismissMessageContextMenu();
+          return;
+        }
+        contextMenuState = { ...currentState, confirmDelete: true };
+        updateMessageContextMenuInPlace(conv);
+      } else if (action === 'cancel-delete') {
+        dismissMessageContextMenu();
+      } else if (action === 'confirm-delete') {
+        const msgId = currentState.msgId;
+        dismissMessageContextMenu();
+        if (targetMsg && targetMsg.isFromUser && targetMsg.senderId !== 'system' && !targetMsg.deletedAt) {
+          void state.softDeleteMessage(conv.id, msgId);
+        }
+      }
     });
   });
 }
@@ -2806,12 +2837,6 @@ function attachStickersDrawerInnerEvents(): void {
   const stickersBtn = document.getElementById('chat-stickers-btn');
   const stickersDrawer = document.getElementById('chat-stickers-drawer');
   const closeStickersBtn = document.getElementById('close-stickers-btn');
-  const createStickerTile = document.getElementById('create-sticker-tile');
-  const addStickerPackBtn = document.getElementById('add-sticker-pack-btn');
-  const importStickersBtn = document.getElementById('import-stickers-btn');
-  const stickerSearchBtn = document.getElementById('sticker-search-btn');
-  const stickerSearchInput = document.getElementById('sticker-search-input') as HTMLInputElement | null;
-  const stickerUploadInput = document.getElementById('sticker-upload-input') as HTMLInputElement | null;
 
   if (closeStickersBtn && stickersDrawer && stickersBtn) {
     const closeStickers = () => {
@@ -2829,101 +2854,6 @@ function attachStickersDrawerInnerEvents(): void {
       onClose: closeStickers,
     });
   }
-
-  stickerSearchBtn?.addEventListener('click', () => {
-    isStickerSearchOpen = !isStickerSearchOpen;
-    if (!isStickerSearchOpen) stickerSearchQuery = '';
-    isStickersOpen = true;
-    refreshStickersDrawerInPlace();
-    if (isStickerSearchOpen) {
-      document.getElementById('sticker-search-input')?.focus();
-    }
-  });
-
-  stickerSearchInput?.addEventListener('input', () => {
-    stickerSearchQuery = stickerSearchInput.value;
-    isStickersOpen = true;
-    refreshStickersDrawerInPlace();
-  });
-
-  const triggerStickerPicker = () => {
-    stickerUploadInput?.click();
-  };
-  createStickerTile?.addEventListener('click', triggerStickerPicker);
-  addStickerPackBtn?.addEventListener('click', triggerStickerPicker);
-  importStickersBtn?.addEventListener('click', triggerStickerPicker);
-
-  document.querySelectorAll<HTMLButtonElement>('.sticker-tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const nextTab = btn.getAttribute('data-sticker-tab') as
-        | 'all'
-        | 'recent'
-        | 'favorites'
-        | 'custom'
-        | null;
-      if (!nextTab || nextTab === activeStickerTab) return;
-      activeStickerTab = nextTab;
-      isStickersOpen = true;
-      refreshStickersDrawerInPlace();
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>('.sticker-fav-toggle-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const stickerId = btn.getAttribute('data-sticker-id');
-      if (!stickerId) return;
-      const nowFav = state.toggleFavoriteSticker(stickerId);
-      showMobileToast(nowFav ? 'انضاف للمفضلة ⭐' : 'اتشال من المفضلة', 'default', 1300);
-      refreshStickersDrawerInPlace();
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>('.custom-sticker-send-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const stickerId = btn.getAttribute('data-sticker-id') || '';
-      const stickerUrl = btn.getAttribute('data-sticker-url') || '';
-      const stickerTitle = btn.getAttribute('data-sticker-title') || 'ملصق مخصص';
-      if (stickerId) state.recordRecentSticker(stickerId);
-
-      state.sendMessage(
-        {
-          type: 'sticker',
-          stickerUrl,
-          stickerTitle,
-        },
-        activeReplyTarget ?? undefined
-      );
-      activeReplyTarget = null;
-      justSentMessageFlag = true;
-      updateReplyPreviewBarInPlace();
-
-      isStickersOpen = false;
-      if (stickersDrawer) {
-        stickersDrawer.classList.remove('flex');
-        stickersDrawer.classList.add('hidden');
-      }
-      if (stickersBtn) {
-        stickersBtn.classList.remove('border-brand-orange', 'text-brand-orange', 'bg-brand-orange/15', 'shadow-soft');
-        stickersBtn.classList.add('text-warm-textSec');
-      }
-
-      setTimeout(() => scrollChatToBottom(), 80);
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>('.delete-custom-sticker-btn').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const id = btn.getAttribute('data-sticker-id');
-      if (id) {
-        isStickersOpen = true;
-        await state.removeCustomSticker(id);
-        refreshStickersDrawerInPlace();
-        showMobileToast('تم حذف الملصق', 'default', 1400);
-      }
-    });
-  });
 }
 
 export function patchActiveChatRoomInPlace(): boolean {
@@ -2988,31 +2918,15 @@ export function patchActiveChatRoomInPlace(): boolean {
     muteBtn.innerHTML = `<i class="fa-solid ${conv.isMuted ? 'fa-bell-slash' : 'fa-bell'}"></i>`;
   }
 
-  // Update search hit counter if open
-  if (inRoomSearchOpen) {
-    const countEl = document.getElementById('chat-inroom-search-count');
-    const q = inRoomSearchQuery.trim().toLowerCase();
-    if (countEl) {
-      if (q) {
-        const hits = conv.messages.filter(
-          (m) =>
-            m.senderId !== 'system' &&
-            !m.deletedAt &&
-            ((m.text || '').toLowerCase().includes(q) ||
-              (m.fileName || '').toLowerCase().includes(q) ||
-              (m.stickerTitle || '').toLowerCase().includes(q))
-        ).length;
-        countEl.textContent = String(hits);
-        countEl.className =
-          'text-[11px] font-black text-brand-orange px-2 py-1 rounded-full bg-brand-orange/10 shrink-0';
-      } else {
-        countEl.className = 'hidden';
-      }
-    }
+  // Keep pinned privacy notice in sync without duplicating inside messages list
+  const pinnedPrivacyMsg = getPinnedPrivacySystemMessage(conv);
+  const pinnedSlot = document.getElementById('chat-pinned-privacy-notice');
+  if (pinnedSlot) {
+    pinnedSlot.outerHTML = renderPinnedPrivacyNoticeHtml(pinnedPrivacyMsg);
   }
 
   // Patch ONLY the messages list container (preserving #chat-message-input focus/value & drawers)
-  listEl.innerHTML = renderChatMessagesListHtml(conv);
+  listEl.innerHTML = renderChatMessagesListHtml(conv, pinnedPrivacyMsg?.id);
   attachChatMessagesEvents(listEl, conv);
 
   if (justSentMessageFlag || wasNearBottom) {
@@ -3056,15 +2970,19 @@ export function attachChatEvents(): void {
     });
   }
 
-  // Trigger one-time confetti celebration on approved mating chat open
+  // Trigger one-time celebration on approved mating (hearts) or adoption (confetti) chat open
   const currentActiveConv = state.getActiveConversation();
   if (
     currentActiveConv &&
-    state.isMatingConversationApproved(currentActiveConv) &&
+    state.isConversationApprovedForCelebration(currentActiveConv) &&
     state.getActiveConfettiBurstKey() === state.getCelebrationKeyForConversation(currentActiveConv)
   ) {
     state.consumeActiveConfettiBurstKey();
-    launchOneTimeMatingConfetti();
+    if (currentActiveConv.petType === 'mating') {
+      launchOneTimeMatingHearts();
+    } else if (currentActiveConv.petType === 'adoption') {
+      launchOneTimeAdoptionConfetti();
+    }
   }
 
   // Pull-to-refresh on chat list (when outside active chat room and no modal open)
@@ -3114,6 +3032,7 @@ export function attachChatEvents(): void {
       inRoomSearchOpen = false;
       inRoomSearchQuery = '';
       firstUnreadMsgId = null;
+      dismissMessageContextMenu();
       state.setActiveConversationId(null);
     });
   }
@@ -3131,47 +3050,6 @@ export function attachChatEvents(): void {
       }
     });
   }
-
-  // In-room search bar toggle & live filtering
-  const searchToggleBtn = document.getElementById('chat-inroom-search-toggle-btn');
-  const searchBar = document.getElementById('chat-inroom-search-bar');
-  const searchInput = document.getElementById('chat-inroom-search-input') as HTMLInputElement | null;
-  const searchCloseBtn = document.getElementById('chat-inroom-search-close-btn');
-
-  if (searchToggleBtn && searchBar) {
-    searchToggleBtn.addEventListener('click', () => {
-      inRoomSearchOpen = !inRoomSearchOpen;
-      if (inRoomSearchOpen) {
-        searchBar.classList.remove('hidden');
-        searchBar.classList.add('flex');
-        searchToggleBtn.classList.add('bg-brand-orange', 'text-white');
-        searchToggleBtn.classList.remove('bg-transparent');
-        searchInput?.focus();
-      } else {
-        inRoomSearchQuery = '';
-        if (searchInput) searchInput.value = '';
-        searchBar.classList.remove('flex');
-        searchBar.classList.add('hidden');
-        searchToggleBtn.classList.remove('bg-brand-orange', 'text-white');
-        searchToggleBtn.classList.add('bg-transparent');
-      }
-      patchActiveChatRoomInPlace();
-    });
-  }
-  searchInput?.addEventListener('input', () => {
-    inRoomSearchQuery = searchInput.value;
-    patchActiveChatRoomInPlace();
-  });
-  searchCloseBtn?.addEventListener('click', () => {
-    inRoomSearchOpen = false;
-    inRoomSearchQuery = '';
-    if (searchInput) searchInput.value = '';
-    searchBar?.classList.remove('flex');
-    searchBar?.classList.add('hidden');
-    searchToggleBtn?.classList.remove('bg-brand-orange', 'text-white');
-    searchToggleBtn?.classList.add('bg-transparent');
-    patchActiveChatRoomInPlace();
-  });
 
   // Group adoption toggle & full pet profile inside active chat
   const toggleGroupDetailsBtn = document.getElementById('toggle-chat-group-details-btn');
@@ -3218,6 +3096,7 @@ export function attachChatEvents(): void {
   // Lightbox & Media Preview Modal bindings
   attachImageLightboxEvents();
   attachMediaPreviewModalEvents();
+  updateMessageContextMenuInPlace(currentActiveConv);
 
   // --- WHATSAPP-LIKE TOOLS: Text, File Picker, Voice Notes ---
   const input = document.getElementById('chat-message-input') as HTMLInputElement | null;
@@ -3238,6 +3117,9 @@ export function attachChatEvents(): void {
     container.addEventListener(
       'scroll',
       () => {
+        if (contextMenuState) {
+          dismissMessageContextMenu();
+        }
         const dist = container.scrollHeight - container.scrollTop - container.clientHeight;
         userIsNearBottom = dist <= 90;
         if (userIsNearBottom) {
@@ -3397,56 +3279,9 @@ export function attachChatEvents(): void {
   attachStickersDrawerInnerEvents();
 
   if (stickerUploadInput) {
-    stickerUploadInput.addEventListener('change', async () => {
-      const files = Array.from(stickerUploadInput.files || []);
+    stickerUploadInput.addEventListener('change', () => {
+      // Stickers feature is currently marked Coming Soon ("قريبًا")
       stickerUploadInput.value = '';
-      if (files.length === 0) return;
-
-      let addedCount = 0;
-      let lastError = '';
-
-      for (const file of files) {
-        const check = validateUploadedFile(file, 'image');
-        if (!check.valid) {
-          lastError = check.errorMessage || 'يرجى اختيار صور صالحة للملصقات.';
-          continue;
-        }
-
-        const dataUrl = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (e) => {
-            const rawUrl = typeof e.target?.result === 'string' ? e.target.result : '';
-            resolve(sanitizeImageSrc(rawUrl, ''));
-          };
-          reader.onerror = () => resolve('');
-          reader.readAsDataURL(file);
-        });
-
-        if (!dataUrl) {
-          lastError = 'تعذر قراءة إحدى الصور المحددة.';
-          continue;
-        }
-
-        const title = file.name.replace(/\.[^/.]+$/, '') || 'ملصق مخصص';
-        const res = await state.addCustomSticker(dataUrl, title);
-        if (res.success) {
-          addedCount++;
-        } else if (res.errorMessage) {
-          lastError = res.errorMessage;
-        }
-      }
-
-      isStickersOpen = true;
-      refreshStickersDrawerInPlace();
-      if (addedCount > 0) {
-        showMobileToast(
-          addedCount === 1 ? 'تمت إضافة الملصق بنجاح' : `تمت إضافة ${addedCount} ملصقات بنجاح`,
-          'success',
-          1800
-        );
-      } else if (lastError) {
-        showMobileToast(lastError, 'danger');
-      }
     });
   }
 
@@ -3630,17 +3465,43 @@ export function attachChatEvents(): void {
   }
 }
 
-function launchOneTimeMatingConfetti(): void {
+function launchOneTimeMatingHearts(): void {
   if (typeof document === 'undefined') return;
-  const existing = document.getElementById('meow-mating-confetti-overlay');
+  const existing = document.getElementById('meow-mating-hearts-overlay');
   if (existing) existing.remove();
 
   const overlay = document.createElement('div');
-  overlay.id = 'meow-mating-confetti-overlay';
+  overlay.id = 'meow-mating-hearts-overlay';
   overlay.className = 'fixed inset-0 z-[120] pointer-events-none overflow-hidden';
 
-  const colors = ['#E67E22', '#F59E0B', '#FB7185', '#10B981', '#38BDF8', '#FBBF24'];
-  const piecesHtml = Array.from({ length: 42 }, (_, idx) => {
+  const colors = ['#E67E22', '#FB7185', '#F43F5E', '#F59E0B', '#EC4899'];
+  const heartsHtml = Array.from({ length: 30 }, (_, idx) => {
+    const left = ((idx * 19 + 5) % 92) + 4;
+    const delay = (idx % 6) * 0.09;
+    const duration = 1.7 + (idx % 5) * 0.22;
+    const size = idx % 3 === 0 ? 18 : idx % 2 === 0 ? 14 : 12;
+    const color = colors[idx % colors.length];
+    return `<span class="meow-heart-piece" style="left:${left}%;width:${size}px;height:${size}px;color:${color};animation-delay:${delay}s;animation-duration:${duration}s;"><svg viewBox="0 0 24 24" class="w-full h-full fill-current" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></span>`;
+  }).join('');
+
+  overlay.innerHTML = heartsHtml;
+  document.body.appendChild(overlay);
+  window.setTimeout(() => {
+    overlay.remove();
+  }, 2600);
+}
+
+function launchOneTimeAdoptionConfetti(): void {
+  if (typeof document === 'undefined') return;
+  const existing = document.getElementById('meow-adoption-confetti-overlay');
+  if (existing) existing.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'meow-adoption-confetti-overlay';
+  overlay.className = 'fixed inset-0 z-[120] pointer-events-none overflow-hidden';
+
+  const colors = ['#E67E22', '#F59E0B', '#10B981', '#38BDF8', '#FB7185', '#FBBF24'];
+  const piecesHtml = Array.from({ length: 40 }, (_, idx) => {
     const left = ((idx * 17 + 7) % 94) + 3;
     const delay = (idx % 7) * 0.08;
     const duration = 1.65 + (idx % 5) * 0.22;

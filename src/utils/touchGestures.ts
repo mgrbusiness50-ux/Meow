@@ -757,91 +757,193 @@ export function attachHorizontalCarouselSwipe(options: {
   getIndex: () => number;
   onChangeIndex: (nextIndex: number) => void;
   onSync: () => void;
-}): void {
-  const {viewport, track, count, getIndex, onChangeIndex, onSync} = options;
-  if (!viewport || !track || count <= 1) return;
+  enableMouseDrag?: boolean;
+}): () => void {
+  const {
+    viewport,
+    track,
+    count,
+    getIndex,
+    onChangeIndex,
+    onSync,
+    enableMouseDrag = true,
+  } = options;
+  if (!viewport || !track || count <= 1) return () => {};
 
   let startX = 0;
   let startY = 0;
   let deltaX = 0;
+  let startTime = 0;
   let mode: 'idle' | 'pending' | 'horizontal' | 'vertical' = 'idle';
+  let activeSource: 'touch' | 'mouse' | null = null;
+  let suppressClickUntil = 0;
 
-  viewport.addEventListener(
-    'touchstart',
-    (e) => {
-      if (e.touches.length !== 1) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('button')) return;
-      startX = e.touches[0].clientX;
-      startY = e.touches[0].clientY;
+  const getViewportWidth = (): number =>
+    Math.max(viewport.clientWidth || 0, viewport.offsetWidth || 0, 1);
+
+  const startGesture = (x: number, y: number, source: 'touch' | 'mouse') => {
+    startX = x;
+    startY = y;
+    deltaX = 0;
+    startTime = Date.now();
+    mode = 'pending';
+    activeSource = source;
+  };
+
+  const moveGesture = (x: number, y: number, event?: Event) => {
+    if (mode === 'idle' || mode === 'vertical') return;
+    const dx = x - startX;
+    const dy = y - startY;
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
+
+    if (mode === 'pending') {
+      if (absDx > 8 && absDx > absDy * 1.05) {
+        mode = 'horizontal';
+        track.style.transition = 'none';
+      } else if (absDy > 12 && absDy > absDx * 1.15) {
+        mode = 'vertical';
+        return;
+      } else {
+        return;
+      }
+    }
+
+    if (mode === 'horizontal') {
+      if (event && event.cancelable) {
+        event.preventDefault();
+      }
+      event?.stopPropagation();
+      deltaX = dx;
+      const width = getViewportWidth();
+      const cur = Math.max(0, Math.min(count - 1, getIndex()));
+      const atPrevEdge = cur === 0 && deltaX > 0;
+      const atNextEdge = cur === count - 1 && deltaX < 0;
+      const dampedDx = atPrevEdge || atNextEdge ? deltaX * 0.25 : deltaX;
+      const offsetPct = -cur * 100 + (dampedDx / width) * 100;
+      track.style.transform = `translate3d(${offsetPct}%, 0, 0)`;
+    }
+  };
+
+  const finishGesture = (cancelled = false) => {
+    const wasHorizontal = mode === 'horizontal';
+    mode = 'idle';
+    activeSource = null;
+
+    if (!wasHorizontal) {
       deltaX = 0;
-      mode = 'pending';
-    },
-    {passive: true}
-  );
-
-  viewport.addEventListener(
-    'touchmove',
-    (e) => {
-      if (mode === 'idle' || mode === 'vertical' || e.touches.length !== 1) return;
-      const dx = e.touches[0].clientX - startX;
-      const dy = e.touches[0].clientY - startY;
-      const absDx = Math.abs(dx);
-      const absDy = Math.abs(dy);
-
-      if (mode === 'pending') {
-        if (absDy > 10 && absDy >= absDx) {
-          mode = 'vertical';
-          return;
-        }
-        if (absDx > 10 && absDx > absDy * 1.1) {
-          mode = 'horizontal';
-          track.style.transition = 'none';
-        } else {
-          return;
-        }
-      }
-
-      if (mode === 'horizontal') {
-        e.preventDefault();
-        deltaX = dx;
-        const width = Math.max(viewport.offsetWidth, 1);
-        const offsetPct = -getIndex() * 100 + (deltaX / width) * 100;
-        track.style.transform = `translate3d(${offsetPct}%, 0, 0)`;
-      }
-    },
-    {passive: false}
-  );
-
-  const endSwipe = () => {
-    if (mode !== 'horizontal') {
-      mode = 'idle';
       return;
     }
-    mode = 'idle';
+
     track.style.transition = '';
-    const width = Math.max(viewport.offsetWidth, 1);
-    const threshold = Math.max(38, width * 0.16);
-    const cur = getIndex();
-    if (deltaX > threshold) {
-      onChangeIndex((cur + 1) % count);
-    } else if (deltaX < -threshold) {
-      onChangeIndex((cur - 1 + count) % count);
+    suppressClickUntil = Date.now() + 280;
+
+    if (cancelled) {
+      deltaX = 0;
+      onSync();
+      return;
+    }
+
+    const width = getViewportWidth();
+    const elapsed = Math.max(Date.now() - startTime, 1);
+    const velocity = Math.abs(deltaX) / elapsed;
+    const distanceThreshold =
+      width >= 100 ? Math.min(50, Math.max(32, width * 0.14)) : Math.max(24, width * 0.14);
+    const isFlick = velocity >= 0.35 && Math.abs(deltaX) >= 20;
+    const cur = Math.max(0, Math.min(count - 1, getIndex()));
+
+    if (deltaX < 0 && (Math.abs(deltaX) > distanceThreshold || isFlick)) {
+      if (cur < count - 1) {
+        onChangeIndex(cur + 1);
+      } else {
+        onSync();
+      }
+    } else if (deltaX > 0 && (Math.abs(deltaX) > distanceThreshold || isFlick)) {
+      if (cur > 0) {
+        onChangeIndex(cur - 1);
+      } else {
+        onSync();
+      }
     } else {
       onSync();
     }
     deltaX = 0;
   };
 
-  viewport.addEventListener('touchend', endSwipe, {passive: true});
-  viewport.addEventListener('touchcancel', () => {
-    if (mode === 'horizontal') {
-      track.style.transition = '';
-      onSync();
+  const onTouchStart = (e: TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button')) return;
+    startGesture(e.touches[0].clientX, e.touches[0].clientY, 'touch');
+  };
+
+  const onTouchMove = (e: TouchEvent) => {
+    if (activeSource !== 'touch' || e.touches.length !== 1) return;
+    moveGesture(e.touches[0].clientX, e.touches[0].clientY, e);
+  };
+
+  const onTouchEnd = () => {
+    if (activeSource !== 'touch') return;
+    finishGesture(false);
+  };
+
+  const onTouchCancel = () => {
+    if (activeSource !== 'touch') return;
+    finishGesture(true);
+  };
+
+  const onDocMouseMove = (e: MouseEvent) => {
+    if (activeSource !== 'mouse') return;
+    moveGesture(e.clientX, e.clientY, e);
+  };
+
+  const detachDocMouse = () => {
+    document.removeEventListener('mousemove', onDocMouseMove);
+    document.removeEventListener('mouseup', onDocMouseUp);
+  };
+
+  const onDocMouseUp = () => {
+    detachDocMouse();
+    if (activeSource !== 'mouse') return;
+    finishGesture(false);
+  };
+
+  const onMouseDown = (e: MouseEvent) => {
+    if (!enableMouseDrag || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button')) return;
+    startGesture(e.clientX, e.clientY, 'mouse');
+    document.addEventListener('mousemove', onDocMouseMove);
+    document.addEventListener('mouseup', onDocMouseUp);
+  };
+
+  const onClickCapture = (e: Event) => {
+    if (Date.now() < suppressClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
     }
-    mode = 'idle';
-    deltaX = 0;
-  });
+  };
+
+  viewport.addEventListener('touchstart', onTouchStart, {passive: true});
+  viewport.addEventListener('touchmove', onTouchMove, {passive: false});
+  viewport.addEventListener('touchend', onTouchEnd, {passive: true});
+  viewport.addEventListener('touchcancel', onTouchCancel, {passive: true});
+  viewport.addEventListener('click', onClickCapture, true);
+  if (enableMouseDrag) {
+    viewport.addEventListener('mousedown', onMouseDown);
+  }
+
+  return () => {
+    detachDocMouse();
+    viewport.removeEventListener('touchstart', onTouchStart);
+    viewport.removeEventListener('touchmove', onTouchMove);
+    viewport.removeEventListener('touchend', onTouchEnd);
+    viewport.removeEventListener('touchcancel', onTouchCancel);
+    viewport.removeEventListener('click', onClickCapture, true);
+    if (enableMouseDrag) {
+      viewport.removeEventListener('mousedown', onMouseDown);
+    }
+  };
 }
 
 export function attachHorizontalTabSwipe(
