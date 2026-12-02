@@ -654,7 +654,7 @@ function renderRequestsList(
           const reqLocation = previewPet?.city || previewPet?.governorate || '';
 
           return `
-            <div class="meow-card-enter bg-white/95 dark:bg-[#27201B] border-2 border-brand-peachBorder dark:border-warm-darkBorder rounded-3xl p-4 shadow-sm space-y-2.5 text-right">
+            <div class="request-item-card meow-card-enter bg-white/95 dark:bg-[#27201B] border-2 border-brand-peachBorder dark:border-warm-darkBorder rounded-3xl p-4 shadow-sm space-y-2.5 text-right">
               <div class="flex items-center justify-between gap-2.5">
                 <div class="flex items-center gap-2.5 min-w-0">
                   <img
@@ -973,8 +973,8 @@ function getPinnedPrivacySystemMessage(conv: Conversation): ChatMessage | undefi
 function renderPinnedPrivacyNoticeHtml(pinnedMsg: ChatMessage | undefined): string {
   if (!pinnedMsg) return '<div id="chat-pinned-privacy-notice" class="hidden"></div>';
   return `
-    <div id="chat-pinned-privacy-notice" class="shrink-0 px-3 pt-2 pb-1.5 bg-[#FAF4ED]/95 dark:bg-[#1A1512]/95 border-b border-brand-peachBorder/35 dark:border-warm-darkBorder/60 flex justify-center select-none z-15">
-      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/95 dark:bg-[#27201B]/95 border border-brand-peachBorder/70 dark:border-warm-darkBorder text-[11px] font-bold text-brand-orange text-center max-w-[96%] shadow-xs leading-snug font-baloo">
+    <div id="chat-pinned-privacy-notice" class="px-1 pt-0.5 pb-2 flex justify-center select-none">
+      <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-[#27201B]/95 border border-brand-peachBorder/70 dark:border-warm-darkBorder text-[11px] font-bold text-brand-orange text-center max-w-[96%] shadow-xs leading-snug font-baloo">
         <i class="fa-solid fa-shield-halved text-[10px] shrink-0"></i>
         <span>${escapeHtml(pinnedMsg.text)}</span>
       </span>
@@ -1341,20 +1341,14 @@ function renderStickersDrawerInnerHtml(): string {
       </div>
     </div>
 
-    <!-- 2. Coming Soon State -->
-    <div id="chat-stickers-scroll" class="flex-1 flex flex-col items-center justify-center px-6 py-5 text-center">
-      <div class="w-16 h-16 rounded-3xl bg-brand-orange/12 border-2 border-brand-peachBorder/80 dark:border-warm-darkBorder text-brand-orange flex items-center justify-center text-2xl mb-3 shadow-sm">
+    <!-- 2. Minimal Coming Soon State -->
+    <div id="chat-stickers-scroll" class="flex-1 flex flex-col items-center justify-center px-6 py-5 text-center gap-2.5">
+      <div class="w-14 h-14 rounded-3xl bg-brand-orange/12 border-2 border-brand-peachBorder/80 dark:border-warm-darkBorder text-brand-orange flex items-center justify-center text-2xl shadow-sm">
         <i class="fa-solid fa-face-smile-wink"></i>
       </div>
-      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-orange text-white text-xs font-black font-baloo shadow-soft mb-2">
+      <span class="inline-flex items-center px-3.5 py-1 rounded-full bg-brand-orange text-white text-xs font-black font-baloo shadow-soft">
         قريبًا
       </span>
-      <h4 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">
-        الملصقات قريبًا ✨
-      </h4>
-      <p class="text-xs font-semibold text-brand-subtleGray dark:text-[#D1C7BD] mt-1.5 mb-0 max-w-xs leading-relaxed font-baloo">
-        نعمل على تجهيز مكتبة ملصقات مياو المخصصة لتجربة استخدام مكتملة وسلسة قريبًا.
-      </p>
     </div>
   `;
 }
@@ -1771,12 +1765,12 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
 
       <!-- Messages Body (Bubble layout with calm pet line-art backdrop) -->
       <div class="relative flex-1 min-h-0 flex flex-col">
-        ${renderPinnedPrivacyNoticeHtml(pinnedPrivacyMsg)}
         <div 
           id="chat-messages-container" 
-          class="flex-1 overflow-y-auto px-3.5 pt-3 pb-6 space-y-2 overscroll-contain bg-[#FAF4ED] dark:bg-[#1A1512]"
+          class="flex-1 overflow-y-auto px-3.5 pt-2.5 pb-6 space-y-2 overscroll-contain bg-[#FAF4ED] dark:bg-[#1A1512]"
           style="${CHAT_PAW_BACKDROP_STYLE}"
         >
+          ${renderPinnedPrivacyNoticeHtml(pinnedPrivacyMsg)}
           <div id="chat-messages-list" class="space-y-2">
             ${renderChatMessagesListHtml(conv, pinnedPrivacyMsg?.id)}
           </div>

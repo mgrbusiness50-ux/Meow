@@ -530,6 +530,9 @@ class AppStateManager {
   private firestoreNotificationsUnsub: (() => void) | null = null;
   private workspaceRealtimeUnsub: (() => void) | null = null;
   private isWorkspaceHydrating: boolean = false;
+  private hasCompletedInitialWorkspaceLoad: boolean =
+    !isSupabaseConfigured() || this.isAppPreviewSession || this.isInternalReviewSession;
+  private workspaceLoadError: string | null = null;
   private activeWorkspaceHydratePromise: Promise<boolean> | null = null;
 
   // 3. SAVED PETS STATE (Heart Save Button)
@@ -1864,35 +1867,52 @@ class AppStateManager {
     const resolvedOwnerId = ownerId || 'user_me';
     const showPhone = Boolean(this.user.showPhoneInProfile);
     const privacyMode: PrivacySetting = showPhone ? 'public' : 'private';
+    const resolvedAvatar = this.user.avatar || DEFAULT_USER_AVATAR_FALLBACK;
 
     this.userPets = this.userPets.map((pet) => ({
       ...pet,
       ownerId: resolvedOwnerId,
       ownerName: this.user.name || pet.ownerName,
-      ownerAvatar: this.user.avatar || pet.ownerAvatar,
+      ownerAvatar: resolvedAvatar,
       ownerPhone: this.user.phone,
       ownerPrivacy: privacyMode,
       ownerShowPhone: showPhone,
     }));
+
+    const updateOwnedPet = (pet: Pet): Pet =>
+      pet.ownerId === resolvedOwnerId
+        ? {
+            ...pet,
+            ownerName: this.user.name || pet.ownerName,
+            ownerAvatar: resolvedAvatar,
+          }
+        : pet;
+
+    this.matingPets = this.matingPets.map(updateOwnedPet);
+    this.adoptionPets = this.adoptionPets.map(updateOwnedPet);
 
     if (this.userGroupAdoptionListing) {
       this.userGroupAdoptionListing = {
         ...this.userGroupAdoptionListing,
         ownerId: resolvedOwnerId,
         ownerName: this.user.name || this.userGroupAdoptionListing.ownerName,
-        ownerAvatar: this.user.avatar || this.userGroupAdoptionListing.ownerAvatar,
+        ownerAvatar: resolvedAvatar,
         ownerPhone: this.user.phone,
         ownerPrivacy: privacyMode,
         ownerShowPhone: showPhone,
       };
     }
 
-    if (this.selectedPetForDetail && this.userPets.some((p) => p.id === this.selectedPetForDetail?.id)) {
+    if (
+      this.selectedPetForDetail &&
+      (this.userPets.some((p) => p.id === this.selectedPetForDetail?.id) ||
+        this.selectedPetForDetail.ownerId === resolvedOwnerId)
+    ) {
       this.selectedPetForDetail = {
         ...this.selectedPetForDetail,
         ownerId: resolvedOwnerId,
         ownerName: this.user.name || this.selectedPetForDetail.ownerName,
-        ownerAvatar: this.user.avatar || this.selectedPetForDetail.ownerAvatar,
+        ownerAvatar: resolvedAvatar,
         ownerPhone: this.user.phone,
         ownerPrivacy: privacyMode,
         ownerShowPhone: showPhone,
@@ -1940,11 +1960,19 @@ class AppStateManager {
       return this.activeWorkspaceHydratePromise;
     }
     this.isWorkspaceHydrating = true;
+    this.workspaceLoadError = null;
+    this.notify();
     let run: Promise<boolean> | null = null;
     run = (async () => {
       try {
         const res = await hydrateSupabaseWorkspace(userId);
         if (!res.success || !res.data || this.supabaseAuthUserId !== userId) {
+          if (this.supabaseAuthUserId === userId) {
+            this.workspaceLoadError =
+              res.errorMessage || 'تعذر تحميل البيانات من الخادم حالياً.';
+            this.hasCompletedInitialWorkspaceLoad = true;
+            this.notify();
+          }
           return false;
         }
         const w = res.data;
@@ -2029,6 +2057,8 @@ class AppStateManager {
         this.blockedUsers = w.blockedUsers;
         this.reports = w.reports;
         this.customStickers = w.customStickers;
+        this.workspaceLoadError = null;
+        this.hasCompletedInitialWorkspaceLoad = true;
         this.syncOwnedPetsMetadataWithUser(userId);
         this.recalculateAllCompatibilities();
         this.reconcileNotificationsWithState(true);
@@ -2039,6 +2069,9 @@ class AppStateManager {
         return true;
       } catch (err) {
         console.warn('Workspace hydration skipped:', err);
+        this.workspaceLoadError = 'تعذر تحميل البيانات من الخادم حالياً.';
+        this.hasCompletedInitialWorkspaceLoad = true;
+        this.notify();
         return false;
       } finally {
         this.isWorkspaceHydrating = false;
@@ -2096,14 +2129,18 @@ class AppStateManager {
     const existingIdx = conv.messages.findIndex((m) => m.id === mapped.id);
     if (existingIdx !== -1) {
       const existing = conv.messages[existingIdx];
+      const isDeletedRow = Boolean(mapped.deletedAt);
       conv.messages[existingIdx] = {
         ...existing,
         ...mapped,
         status: this.getMonotonicMessageStatus(existing.status, mapped.status),
         localStatus: 'sent',
         localError: undefined,
-        fileUrl: mapped.fileUrl || existing.fileUrl,
-        replyTo: mapped.replyTo || existing.replyTo,
+        fileUrl: isDeletedRow ? undefined : mapped.fileUrl || existing.fileUrl,
+        storagePath: isDeletedRow ? undefined : mapped.storagePath,
+        fileName: isDeletedRow ? undefined : mapped.fileName,
+        stickerUrl: isDeletedRow ? undefined : mapped.stickerUrl,
+        replyTo: isDeletedRow ? undefined : mapped.replyTo || existing.replyTo,
       };
     } else {
       conv.messages.push(mapped);
@@ -2226,6 +2263,9 @@ class AppStateManager {
     }
     this.activeWorkspaceHydratePromise = null;
     this.isWorkspaceHydrating = false;
+    this.hasCompletedInitialWorkspaceLoad =
+      !isSupabaseConfigured() || this.isAppPreviewSession || this.isInternalReviewSession;
+    this.workspaceLoadError = null;
 
     this.supabaseSession = null;
     this.supabaseAuthUserId = null;
@@ -2380,6 +2420,8 @@ class AppStateManager {
     this.isSupabaseProfileLoading = false;
     this.supabaseAuthError = null;
     this.isUsingOfflineCacheState = true;
+    this.hasCompletedInitialWorkspaceLoad = true;
+    this.workspaceLoadError = null;
     this.offlineCacheSavedAt = snapshot.savedAt || null;
     this.recalculateAllCompatibilities();
     this.reconcileNotificationsWithState(true);
@@ -4436,6 +4478,27 @@ class AppStateManager {
 
   public getPrimaryUserMatingPet(): Pet | undefined {
     return this.userPets.find((p) => p.status === 'mating');
+  }
+
+  public getWorkspaceLoadState(): {
+    isLoading: boolean;
+    hasLoaded: boolean;
+    error: string | null;
+  } {
+    const waitingInitialSupabaseLoad =
+      this.canSyncToSupabase() && !this.hasCompletedInitialWorkspaceLoad;
+    return {
+      isLoading: Boolean(this.isWorkspaceHydrating || waitingInitialSupabaseLoad),
+      hasLoaded: this.hasCompletedInitialWorkspaceLoad,
+      error: this.workspaceLoadError,
+    };
+  }
+
+  public async retryWorkspaceHydration(): Promise<boolean> {
+    if (!this.canSyncToSupabase() || !this.supabaseAuthUserId) {
+      return false;
+    }
+    return this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
   }
 
   public getFilteringLoadingState(): { active: boolean; label: string } {
@@ -7442,11 +7505,95 @@ class AppStateManager {
       }
     }
 
+    this.syncOwnedPetsMetadataWithUser(this.user.id);
     this.persistOwnerProfileToLocalStorage();
     this.recalculateAllCompatibilities();
     this.persistOfflineSnapshotForCurrentUser();
     this.notify();
     return { success: true };
+  }
+
+  public getGoogleAccountAvatarUrl(): string {
+    return (
+      this.extractGoogleAvatarFromSessionUser(this.supabaseSession?.user ?? null) ||
+      (this.authenticatedGoogleAccount?.photoURL || '').trim() ||
+      ''
+    );
+  }
+
+  public hasCustomProfileAvatar(): boolean {
+    const current = (this.user.avatar || '').trim();
+    const googleAvatar = this.getGoogleAccountAvatarUrl();
+    if (!current || current === DEFAULT_USER_AVATAR_FALLBACK) return false;
+    return current !== googleAvatar;
+  }
+
+  public async updateUserProfileAvatar(
+    nextAvatarUrl: string
+  ): Promise<{ success: boolean; errorMessage?: string }> {
+    const trimmed = (nextAvatarUrl || '').trim();
+    const googleAvatar = this.getGoogleAccountAvatarUrl();
+
+    if (this.canSyncToSupabase()) {
+      if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت، تعذر حفظ الصورة الجديدة.')) {
+        return {
+          success: false,
+          errorMessage: 'لا يوجد اتصال بالإنترنت، تعذر حفظ الصورة الجديدة.',
+        };
+      }
+
+      const payloadProfile: UserProfile = {
+        ...this.getPersistableSupabaseUserProfile(),
+        avatar: trimmed,
+      };
+      const res = await saveSupabaseUserAccountBundle(payloadProfile, {
+        onboardingDone: this.onboardingStep === 'completed',
+        allowEmptyAvatar: trimmed === '',
+      });
+      if (!res.success || !res.bundle) {
+        const errMsg =
+          res.errorMessage || 'تعذر حفظ صورة الملف الشخصي، تم الإبقاء على صورتك الحالية.';
+        this.pushActionFeedback(errMsg, 'error');
+        this.notify();
+        return { success: false, errorMessage: errMsg };
+      }
+
+      this.supabaseAccountBundle = res.bundle;
+      const savedAvatar =
+        (res.bundle.rawProfile?.avatar_url || res.bundle.profile?.avatar || trimmed).trim();
+      this.rawSupabaseAvatarUrl = savedAvatar;
+      this.user = {
+        ...this.user,
+        avatar: savedAvatar || DEFAULT_USER_AVATAR_FALLBACK,
+      };
+    } else {
+      this.rawSupabaseAvatarUrl = trimmed;
+      this.user = {
+        ...this.user,
+        avatar: trimmed || googleAvatar || DEFAULT_USER_AVATAR_FALLBACK,
+      };
+    }
+
+    this.syncOwnedPetsMetadataWithUser(this.user.id);
+    this.persistOwnerProfileToLocalStorage();
+    this.persistOfflineSnapshotForCurrentUser();
+    this.pushActionFeedback('تم تحديث صورة الملف الشخصي بنجاح', 'success');
+    this.notify();
+    return { success: true };
+  }
+
+  public async restoreGoogleProfileAvatar(): Promise<{
+    success: boolean;
+    errorMessage?: string;
+  }> {
+    const googleAvatar = this.getGoogleAccountAvatarUrl();
+    if (!googleAvatar) {
+      const msg = 'لا توجد صورة مرتبطة بحساب Google لاستعادتها.';
+      this.pushActionFeedback(msg, 'error');
+      this.notify();
+      return { success: false, errorMessage: msg };
+    }
+    return this.updateUserProfileAvatar(googleAvatar);
   }
 
   // Communication & Requests
@@ -8455,6 +8602,14 @@ class AppStateManager {
       return { success: false, errorMessage: 'مش متاح مسح الرسالة دي.' };
     }
 
+    if (msg.localStatus === 'sending') {
+      const sendingErr = 'انتظر لحظة حتى يكتمل إرسال الرسالة ثم امسحها.';
+      this.pushActionFeedback(sendingErr, 'error');
+      this.notify();
+      return { success: false, errorMessage: sendingErr };
+    }
+
+    let confirmedDeletedAt = new Date().toISOString();
     if (this.canSyncToSupabase() && msg.localStatus !== 'failed') {
       if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
         return {
@@ -8462,7 +8617,8 @@ class AppStateManager {
           errorMessage: 'لا يوجد اتصال بالإنترنت',
         };
       }
-      const res = await softDeleteMessageInSupabase(msg.id, this.user.id);
+      const actorId = this.supabaseAuthUserId || this.user.id;
+      const res = await softDeleteMessageInSupabase(msg.id, actorId);
       if (!res.success) {
         this.pushActionFeedback(
           res.errorMessage || 'تعذر مسح الرسالة من السيرفر.',
@@ -8471,9 +8627,12 @@ class AppStateManager {
         this.notify();
         return res;
       }
+      if (res.deletedAt) {
+        confirmedDeletedAt = res.deletedAt;
+      }
     }
 
-    msg.deletedAt = new Date().toISOString();
+    msg.deletedAt = confirmedDeletedAt;
     msg.text = 'اتمسحت الرسالة دي';
     msg.type = 'text';
     msg.fileUrl = undefined;

@@ -1729,7 +1729,7 @@ export async function fetchSupabaseUserAccountBundle(
  */
 export async function saveSupabaseUserAccountBundle(
   userProfile: UserProfile,
-  extra?: { adviceDismissed?: boolean; onboardingDone?: boolean }
+  extra?: { adviceDismissed?: boolean; onboardingDone?: boolean; allowEmptyAvatar?: boolean }
 ): Promise<SupabaseAccountBundleResult> {
   const { client, errorMessage } = ensureConfiguredClient();
   if (!client) {
@@ -1748,11 +1748,17 @@ export async function saveSupabaseUserAccountBundle(
     }
 
     const oauthAvatar = extractGoogleAvatarUrl(sessionUser);
+    const trimmedAvatar = (userProfile.avatar || '').trim();
+    const resolvedAvatar = trimmedAvatar
+      ? trimmedAvatar
+      : extra?.allowEmptyAvatar
+        ? ''
+        : oauthAvatar;
     const normalizedUser: UserProfile = {
       ...userProfile,
       id: sessionUser.id,
       email: (userProfile.email || sessionUser.email || '').trim(),
-      avatar: (userProfile.avatar || '').trim() || oauthAvatar,
+      avatar: resolvedAvatar,
     };
 
     const { profile: profilePayload, privateDetails: privatePayload } =

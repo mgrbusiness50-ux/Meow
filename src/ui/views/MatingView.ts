@@ -11,9 +11,10 @@ export function renderMatingView(): string {
   const viewMode = getViewMode();
   const refPet = filters.recommendedMatchEnabled ? state.getRecommendedReferencePet() : undefined;
   const loadingState = state.getFilteringLoadingState();
+  const workspaceLoad = state.getWorkspaceLoadState();
 
   return `
-    <div id="mating-view-root" class="max-w-md mx-auto px-3.5 min-[360px]:px-4 pt-2 pb-24 flex-1 space-y-4">
+    <div id="mating-view-root" class="max-w-md mx-auto px-3.5 min-[360px]:px-4 pt-1 pb-24 flex-1 space-y-4">
 
       <!-- Dismissible Meow Advice Message (Small message with X button) -->
       ${
@@ -109,17 +110,58 @@ export function renderMatingView(): string {
       <!-- Cats Cards Grid (Original Stitch Layout: 2-column bg-brand-lightCream cards, h-44 photo, centered name/age & breed) -->
       ${
         pets.length === 0
-          ? `
-          <div class="bg-white/80 dark:bg-[#27201B]/80 border border-brand-peachBorder/70 dark:border-warm-darkBorder rounded-3xl p-8 text-center space-y-3">
-            <span class="text-4xl block">🐾</span>
-            <h3 class="text-base font-black text-brand-dark dark:text-white">لا توجد حيوانات صالحة للتزاوج بهذا النوع أو الجنس حالياً</h3>
-            <p class="text-xs text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto">
-              لم يتوفر حالياً حيوان من نفس النوع أو الجنس المطلوب للتزاوج الصحيح.
-            </p>
-          </div>
-          `
+          ? workspaceLoad.isLoading
+            ? `
+            <div id="mating-initial-loading-state" class="space-y-3" aria-busy="true">
+              <div class="bg-[#fff5ea] dark:bg-[#27201B] border border-brand-peachBorder/70 dark:border-warm-darkBorder rounded-2xl px-4 py-3 flex items-center justify-center gap-2.5 text-xs font-black text-brand-dark dark:text-white font-baloo shadow-sm">
+                <span class="w-4 h-4 rounded-full border-2 border-brand-orange border-t-transparent animate-spin shrink-0"></span>
+                <span>جاري تحميل الحيوانات المتاحة للتزاوج...</span>
+              </div>
+              <div class="grid grid-cols-2 gap-3 sm:gap-4">
+                ${[0, 1, 2, 3]
+                  .map(
+                    () => `
+                    <div class="bg-white/90 dark:bg-[#27201B] rounded-3xl border border-brand-peachBorder/60 dark:border-warm-darkBorder shadow-card overflow-hidden animate-pulse">
+                      <div class="w-full h-44 bg-brand-peachBorder/35 dark:bg-[#342A24]"></div>
+                      <div class="p-3 min-h-[76px] flex flex-col justify-center items-center gap-2">
+                        <div class="h-4 w-24 rounded-full bg-brand-peachBorder/50 dark:bg-[#3A3027]"></div>
+                        <div class="h-3 w-16 rounded-full bg-brand-peachBorder/35 dark:bg-[#342A24]"></div>
+                      </div>
+                    </div>
+                  `
+                  )
+                  .join('')}
+              </div>
+            </div>
+            `
+            : workspaceLoad.error
+              ? `
+              <div id="mating-load-error-state" class="bg-white/90 dark:bg-[#27201B] border border-rose-200 dark:border-warm-darkBorder rounded-3xl p-7 text-center space-y-3 shadow-card">
+                <span class="text-3xl block">⚠️</span>
+                <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">تعذر تحميل بيانات التزاوج</h3>
+                <p class="text-xs font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto leading-relaxed">
+                  ${escapeHtml(workspaceLoad.error)}
+                </p>
+                <button
+                  id="retry-mating-load-btn"
+                  type="button"
+                  class="h-10 px-5 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white text-xs sm:text-sm font-black shadow-soft transition cursor-pointer active:scale-95 font-baloo"
+                >
+                  إعادة المحاولة
+                </button>
+              </div>
+              `
+              : `
+              <div id="mating-empty-state" class="bg-white/80 dark:bg-[#27201B]/80 border border-brand-peachBorder/70 dark:border-warm-darkBorder rounded-3xl p-8 text-center space-y-3">
+                <span class="text-4xl block">🐾</span>
+                <h3 class="text-base font-black text-brand-dark dark:text-white">لا توجد حيوانات صالحة للتزاوج بهذا النوع أو الجنس حالياً</h3>
+                <p class="text-xs text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto">
+                  لم يتوفر حالياً حيوان من نفس النوع أو الجنس المطلوب للتزاوج الصحيح.
+                </p>
+              </div>
+              `
           : `
-          <div class="${viewMode === 'grid' ? 'grid grid-cols-2 gap-3 sm:gap-4' : 'flex flex-col gap-4'}" data-purpose="pet-listings-grid">
+          <div class="${viewMode === 'grid' ? 'grid grid-cols-2 gap-3 sm:gap-4 items-stretch' : 'flex flex-col gap-4'}" data-purpose="pet-listings-grid">
             ${pets
               .map((pet) => {
                 const isSaved = state.isPetSaved(pet.id);
@@ -129,12 +171,12 @@ export function renderMatingView(): string {
                 if (viewMode === 'grid') {
                   return `
                     <article
-                      class="pet-card meow-card-enter min-w-0 bg-brand-lightCream dark:bg-[#27201B] rounded-3xl border border-brand-peachBorder dark:border-warm-darkBorder shadow-card flex flex-col group transition-all duration-300 hover:shadow-soft cursor-pointer relative"
+                      class="pet-card meow-card-enter h-full min-w-0 bg-brand-lightCream dark:bg-[#27201B] rounded-3xl border border-brand-peachBorder dark:border-warm-darkBorder shadow-card flex flex-col group transition-all duration-300 hover:shadow-soft cursor-pointer relative"
                       data-pet-detail-id="${escapeAttr(pet.id)}"
                       data-pet-type="${escapeAttr(pet.species)}"
                     >
                       <!-- Photo with 'للزواج' Badge & Heart Save Button + 3-Dots Menu -->
-                      <div class="relative w-full h-44 rounded-t-3xl bg-brand-peachBorder/30 dark:bg-[#342A24]">
+                      <div class="relative w-full h-44 shrink-0 rounded-t-3xl bg-brand-peachBorder/30 dark:bg-[#342A24]">
                         <div class="relative w-full h-full overflow-hidden rounded-t-3xl">
                           <img
                             alt="${escapeAttr(pet.name)}"
@@ -172,9 +214,9 @@ export function renderMatingView(): string {
                         }
                       </div>
 
-                      <!-- Basic Info: Centered Name, Age & Breed matching original Stitch design -->
-                      <div class="p-3 text-center flex flex-col justify-center items-center">
-                        <h2 class="text-lg font-black text-brand-dark dark:text-white tracking-tight leading-tight font-baloo max-w-full truncate">
+                      <!-- Basic Info: Centered Name, Age & Breed matching unified card footer -->
+                      <div class="p-3 min-h-[76px] flex-1 text-center flex flex-col justify-center items-center min-w-0">
+                        <h2 class="text-base sm:text-lg font-black text-brand-dark dark:text-white tracking-tight leading-tight font-baloo max-w-full truncate">
                           ${escapeHtml(pet.name)}, ${escapeHtml(String(ageDisplay))}
                         </h2>
                         <p class="text-xs uppercase font-extrabold text-brand-subtleGray dark:text-[#A89F91] tracking-wider mt-0.5 max-w-full truncate">
@@ -271,6 +313,13 @@ export function renderMatingView(): string {
 }
 
 export function attachMatingEvents(): void {
+  const retryLoadBtn = document.getElementById('retry-mating-load-btn');
+  if (retryLoadBtn) {
+    retryLoadBtn.addEventListener('click', () => {
+      void state.retryWorkspaceHydration();
+    });
+  }
+
   const clearRecBtn = document.getElementById('clear-recommended-match-btn');
   if (clearRecBtn) {
     clearRecBtn.addEventListener('click', () => {

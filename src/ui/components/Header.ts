@@ -42,7 +42,7 @@ export function renderHeader(): string {
 
   return `
     <header class="sticky top-0 z-40 w-full bg-[#FFF9E9]/95 dark:bg-[#27201B]/95 backdrop-blur-md border-b border-brand-peachBorder/40 dark:border-warm-darkBorder shadow-sm transition-transform duration-300 ease-out will-change-transform" id="main-header">
-      <div class="max-w-md mx-auto px-3.5 min-[360px]:px-4 pt-[max(0.15rem,env(safe-area-inset-top))] pb-1.5 flex flex-col gap-1">
+      <div class="max-w-md mx-auto px-3.5 min-[360px]:px-4 pt-[max(0.15rem,env(safe-area-inset-top))] pb-1 flex flex-col gap-0.5">
         
         <!-- Row 1: Review/View Switcher + Notifications Bell & Meow Logo -->
         <div class="flex items-center justify-between w-full gap-2 min-w-0">
@@ -95,14 +95,14 @@ export function renderHeader(): string {
             }
           </div>
 
-          <!-- Opposite side (Left in RTL): Prominent Brand Logo (~1.75x) -->
-          <div class="cursor-pointer flex items-center justify-end transition-transform active:scale-95 shrink min-w-0" id="header-logo-container">
+          <!-- Opposite side (Left in RTL): Prominent Brand Logo trimmed of transparent vertical alpha gap -->
+          <div class="cursor-pointer flex items-center justify-end transition-transform active:scale-95 shrink min-w-0 -my-1" id="header-logo-container">
             <img
               id="header-logo-img"
               width="240"
               height="218"
               alt="Meow Brand Logo"
-              class="h-[70px] min-[360px]:h-[78px] sm:h-[86px] max-w-[158px] w-auto aspect-[240/218] object-contain drop-shadow-sm"
+              class="h-[70px] sm:h-[78px] max-w-[152px] w-auto aspect-[240/218] object-contain drop-shadow-sm"
               src="${MEOW_LOGO_URL}"
             />
           </div>
@@ -113,7 +113,7 @@ export function renderHeader(): string {
         ${
           isBrowseTab
             ? `
-            <div id="header-filter-row" class="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5" data-no-ptr="true">
+            <div id="header-filter-row" class="flex items-center gap-2 overflow-x-auto no-scrollbar pt-0.5 pb-0" data-no-ptr="true">
               <!-- Filter Button: ONLY filter icon in compact rounded box, no text -->
               <div class="relative shrink-0">
                 <button

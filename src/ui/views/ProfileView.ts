@@ -9,11 +9,18 @@ import {
   sanitizeImageSrc,
 } from '../../utils/sanitize.ts';
 import { attachSheetDragToDismiss, attachSwipeToCloseDrawer } from '../../utils/touchGestures.ts';
+import { processImageFileForUpload } from '../../utils/imageUpload.ts';
 
 let activeModalType: 'settings' | 'blocked' | 'contact' | 'notifications' | 'privacy' | 'terms' | null = null;
 let isSignOutConfirmOpen = false;
 let isSigningOut = false;
 let signOutErrorMessage = '';
+let isAvatarEditorOpen = false;
+let pendingAvatarPreviewDataUrl = '';
+let isSavingAvatar = false;
+let isProcessingAvatarFile = false;
+let avatarErrorMessage = '';
+let isDeleteAccountModalOpen = false;
 let previousBodyOverflow: string | null = null;
 
 export function setProfileDrawerScrollLock(locked: boolean): void {
@@ -36,23 +43,33 @@ export function renderProfileView(): string {
   const adoptionPets = state.getUserAdoptionPets();
 
   return `
-    <div class="w-full max-w-md mx-auto px-3.5 sm:px-4 pt-2 pb-6 flex-1 min-w-0">
+    <div class="w-full max-w-md mx-auto px-3.5 sm:px-4 pt-1 pb-6 flex-1 min-w-0">
       <div class="flex flex-col gap-4">
 
         <!-- 1. Profile Header Card -->
         <div class="bg-white/95 dark:bg-[#27201B] border-2 border-brand-peachBorder/70 dark:border-warm-darkBorder rounded-[34px] p-6 shadow-card relative overflow-hidden flex flex-col items-center text-center">
           
-          <!-- Fixed Account Avatar (from email/Google, no camera upload button) -->
+          <!-- Account Avatar with Independent Edit Trigger -->
           <div class="relative mb-3.5">
-            <div class="w-24 h-24 rounded-full p-1 bg-gradient-to-tr from-brand-orange to-brand-peachBorder shadow-soft overflow-hidden">
+            <button
+              id="open-avatar-editor-btn"
+              type="button"
+              aria-label="تغيير صورة الملف الشخصي"
+              title="تغيير صورة الملف الشخصي"
+              class="relative block w-24 h-24 rounded-full p-1 bg-gradient-to-tr from-brand-orange to-brand-peachBorder shadow-soft cursor-pointer group active:scale-95 transition-transform"
+            >
               <img
+                id="profile-user-avatar-img"
                 src="${escapeAttr(sanitizeImageSrc(user.avatar, SAFE_FALLBACK_AVATAR_SVG))}"
                 alt="${escapeAttr(user.name)}"
                 referrerpolicy="no-referrer"
                 onerror="this.onerror=null;this.src='${SAFE_FALLBACK_AVATAR_SVG}'"
                 class="w-full h-full rounded-full object-cover"
               />
-            </div>
+              <span class="absolute -bottom-0.5 -left-0.5 w-8 h-8 rounded-full bg-brand-orange text-white border-2 border-white dark:border-[#27201B] flex items-center justify-center shadow-md group-hover:bg-brand-orangeHover transition-colors">
+                <i class="fa-solid fa-camera text-xs"></i>
+              </span>
+            </button>
           </div>
 
           <!-- Name & Location -->
@@ -359,6 +376,8 @@ export function renderProfileSubModalsHtml(): string {
   const user = state.getUser();
   return `
     ${renderActiveDrawerModal(user)}
+    ${renderAvatarEditorModal(user)}
+    ${renderDeleteAccountConfirmModal(user)}
     ${renderDeletePetConfirmModal()}
     ${renderStatusChangeConfirmModal()}
     ${renderAdoptionActionConfirmModal()}
@@ -690,6 +709,27 @@ function renderProfileSideDrawer(
               </div>
             </div>
 
+            <!-- 6.5 إعدادات الحساب وحذف الحساب -->
+            <div class="pt-2 pb-1 border-t-2 border-brand-peachBorder/50 space-y-2">
+              <button
+                id="drawer-account-settings-btn"
+                data-drawer-action="settings"
+                type="button"
+                class="drawer-item-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-[22px] bg-white/95 border-2 border-brand-peachBorder/80 hover:border-brand-orange/70 hover:shadow-soft transition-all cursor-pointer group text-right shadow-sm active:scale-[0.98]"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="w-9 h-9 rounded-full bg-brand-orange/15 text-brand-orange flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform border border-brand-peachBorder/80">
+                    <span class="material-symbols-outlined text-lg">manage_accounts</span>
+                  </div>
+                  <div class="min-w-0">
+                    <span class="text-sm font-black font-baloo text-brand-dark block leading-tight">إعدادات الحساب</span>
+                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">بيانات الحساب وإدارة الحذف</span>
+                  </div>
+                </div>
+                <i class="fa-solid fa-chevron-left text-[11px] text-brand-subtleGray group-hover:text-brand-orange transition"></i>
+              </button>
+            </div>
+
             <!-- 7. تسجيل الخروج -->
             <div class="pt-2 pb-2 border-t-2 border-brand-peachBorder/50">
               <button
@@ -764,9 +804,28 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
               ? `
               <div class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 space-y-2 shadow-sm">
                 <p><strong>اسم المالك:</strong> ${escapeHtml(user.name)}</p>
+                ${user.email ? `<p><strong>البريد الإلكتروني:</strong> ${escapeHtml(user.email)}</p>` : ''}
                 <p><strong>رقم الهاتف:</strong> ${user.showPhoneInProfile ? escapeHtml(user.phone) : `${escapeHtml(user.phone)} (مخفي عن الآخرين)`}</p>
                 <p><strong>المحافظة / المدينة:</strong> ${escapeHtml(user.city)}</p>
                 <p><strong>إظهار رقم الهاتف في الملف الشخصي:</strong> ${user.showPhoneInProfile ? 'مفعل (ظاهر)' : 'مغلق افتراضياً (مخفي)'}</p>
+              </div>
+              <div class="p-4 rounded-[28px] bg-rose-50/80 border-2 border-rose-200 space-y-2.5 shadow-sm">
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <p class="text-sm font-black text-rose-800 m-0 font-baloo">منطقة الخطر — حذف الحساب</p>
+                    <p class="text-[11px] font-bold text-rose-700/85 m-0 mt-0.5 leading-relaxed">
+                      حذف نهائي للحساب بعد تأكيد البريد الإلكتروني عبر الخادم.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  id="open-delete-account-modal-btn"
+                  type="button"
+                  class="w-full h-11 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs sm:text-sm transition cursor-pointer active:scale-95 font-baloo flex items-center justify-center gap-2 shadow-sm"
+                >
+                  <i class="fa-solid fa-user-xmark"></i>
+                  <span>حذف الحساب نهائياً</span>
+                </button>
               </div>
               `
               : activeModalType === 'blocked'
@@ -892,6 +951,19 @@ export function attachProfileEvents(): void {
   if (profileMenuBtn) {
     profileMenuBtn.addEventListener('click', () => {
       state.setSettingsOpen(true);
+    });
+  }
+
+  // Open Profile Avatar Editor
+  const openAvatarBtn = document.getElementById('open-avatar-editor-btn');
+  if (openAvatarBtn) {
+    openAvatarBtn.addEventListener('click', () => {
+      isAvatarEditorOpen = true;
+      pendingAvatarPreviewDataUrl = '';
+      avatarErrorMessage = '';
+      isSavingAvatar = false;
+      isProcessingAvatarFile = false;
+      state.setCurrentTab('profile');
     });
   }
 
@@ -1291,6 +1363,160 @@ export function attachProfileSubModalEvents(): void {
     });
   });
 
+  // Open Delete Account flow from Settings modal
+  const openDeleteAccBtn = document.getElementById('open-delete-account-modal-btn');
+  if (openDeleteAccBtn) {
+    openDeleteAccBtn.addEventListener('click', () => {
+      activeModalType = null;
+      isDeleteAccountModalOpen = true;
+      state.setCurrentTab('profile');
+    });
+  }
+
+  // Delete Account Gate Modal Events
+  const closeDeleteAccBtn = document.getElementById('close-delete-account-modal-btn');
+  const cancelDeleteAccBtn = document.getElementById('cancel-delete-account-modal-btn');
+  const deleteAccBackdrop = document.getElementById('delete-account-confirm-backdrop');
+  const closeDeleteAccountModal = () => {
+    isDeleteAccountModalOpen = false;
+    state.setCurrentTab('profile');
+  };
+  if (closeDeleteAccBtn) closeDeleteAccBtn.addEventListener('click', closeDeleteAccountModal);
+  if (cancelDeleteAccBtn) cancelDeleteAccBtn.addEventListener('click', closeDeleteAccountModal);
+  if (deleteAccBackdrop) {
+    deleteAccBackdrop.addEventListener('click', (e) => {
+      if (e.target === deleteAccBackdrop) closeDeleteAccountModal();
+    });
+  }
+
+  // Avatar Editor Modal Events
+  const avatarBackdrop = document.getElementById('avatar-editor-backdrop');
+  const closeAvatarBtn = document.getElementById('close-avatar-editor-btn');
+  const pickAvatarBtn = document.getElementById('pick-profile-avatar-btn');
+  const avatarFileInput = document.getElementById('profile-avatar-file-input') as HTMLInputElement | null;
+  const saveAvatarBtn = document.getElementById('save-profile-avatar-btn');
+  const clearPendingAvatarBtn = document.getElementById('clear-pending-avatar-btn');
+  const restoreGoogleAvatarBtn = document.getElementById('restore-google-avatar-btn');
+  const removeCustomAvatarBtn = document.getElementById('remove-custom-avatar-btn');
+
+  const closeAvatarEditor = () => {
+    if (isSavingAvatar || isProcessingAvatarFile) return;
+    isAvatarEditorOpen = false;
+    pendingAvatarPreviewDataUrl = '';
+    avatarErrorMessage = '';
+    state.setCurrentTab('profile');
+  };
+
+  if (closeAvatarBtn) closeAvatarBtn.addEventListener('click', closeAvatarEditor);
+  if (avatarBackdrop) {
+    avatarBackdrop.addEventListener('click', (e) => {
+      if (e.target === avatarBackdrop) closeAvatarEditor();
+    });
+  }
+
+  if (pickAvatarBtn && avatarFileInput) {
+    pickAvatarBtn.addEventListener('click', () => {
+      if (isSavingAvatar || isProcessingAvatarFile) return;
+      avatarFileInput.value = '';
+      avatarFileInput.click();
+    });
+  }
+
+  if (avatarFileInput) {
+    avatarFileInput.addEventListener('change', async () => {
+      const file = avatarFileInput.files?.[0];
+      if (!file) return;
+      isProcessingAvatarFile = true;
+      avatarErrorMessage = '';
+      state.setCurrentTab('profile');
+
+      const result = await processImageFileForUpload(file, {
+        maxDimension: 512,
+        quality: 0.82,
+      });
+      isProcessingAvatarFile = false;
+      if (result.success) {
+        pendingAvatarPreviewDataUrl = result.dataUrl;
+        avatarErrorMessage = '';
+      } else {
+        avatarErrorMessage = result.errorMessage;
+      }
+      state.setCurrentTab('profile');
+    });
+  }
+
+  if (clearPendingAvatarBtn) {
+    clearPendingAvatarBtn.addEventListener('click', () => {
+      if (isSavingAvatar) return;
+      pendingAvatarPreviewDataUrl = '';
+      avatarErrorMessage = '';
+      state.setCurrentTab('profile');
+    });
+  }
+
+  if (saveAvatarBtn) {
+    saveAvatarBtn.addEventListener('click', async () => {
+      if (isSavingAvatar || !pendingAvatarPreviewDataUrl) return;
+      isSavingAvatar = true;
+      avatarErrorMessage = '';
+      state.setCurrentTab('profile');
+
+      const res = await state.updateUserProfileAvatar(pendingAvatarPreviewDataUrl);
+      isSavingAvatar = false;
+      if (res.success) {
+        isAvatarEditorOpen = false;
+        pendingAvatarPreviewDataUrl = '';
+        avatarErrorMessage = '';
+      } else {
+        avatarErrorMessage =
+          res.errorMessage || 'تعذر حفظ صورة الملف الشخصي، تم الإبقاء على صورتك الحالية.';
+      }
+      state.setCurrentTab('profile');
+    });
+  }
+
+  if (restoreGoogleAvatarBtn) {
+    restoreGoogleAvatarBtn.addEventListener('click', async () => {
+      if (isSavingAvatar) return;
+      isSavingAvatar = true;
+      avatarErrorMessage = '';
+      state.setCurrentTab('profile');
+
+      const res = await state.restoreGoogleProfileAvatar();
+      isSavingAvatar = false;
+      if (res.success) {
+        isAvatarEditorOpen = false;
+        pendingAvatarPreviewDataUrl = '';
+        avatarErrorMessage = '';
+      } else {
+        avatarErrorMessage =
+          res.errorMessage || 'تعذر استعادة صورة Google، تم الإبقاء على صورتك الحالية.';
+      }
+      state.setCurrentTab('profile');
+    });
+  }
+
+  if (removeCustomAvatarBtn) {
+    removeCustomAvatarBtn.addEventListener('click', async () => {
+      if (isSavingAvatar) return;
+      isSavingAvatar = true;
+      avatarErrorMessage = '';
+      state.setCurrentTab('profile');
+
+      const res = await state.updateUserProfileAvatar('');
+      isSavingAvatar = false;
+      if (res.success) {
+        isAvatarEditorOpen = false;
+        pendingAvatarPreviewDataUrl = '';
+        avatarErrorMessage = '';
+      } else {
+        avatarErrorMessage =
+          res.errorMessage || 'تعذر إزالة الصورة، تم الإبقاء على صورتك الحالية.';
+      }
+      state.setCurrentTab('profile');
+    });
+  }
+
   const confirmSignOutBtn = document.getElementById('confirm-sign-out-btn') as HTMLButtonElement | null;
   const cancelSignOutBtn = document.getElementById('cancel-sign-out-btn') as HTMLButtonElement | null;
   const signOutBackdrop = document.getElementById('sign-out-confirm-backdrop');
@@ -1336,6 +1562,189 @@ export function attachProfileSubModalEvents(): void {
 export function attachProfileOverlayEvents(): void {
   attachProfileDrawerEvents();
   attachProfileSubModalEvents();
+}
+
+function renderAvatarEditorModal(user: ReturnType<typeof state.getUser>): string {
+  if (!isAvatarEditorOpen) return '';
+  const googleAvatar = state.getGoogleAccountAvatarUrl();
+  const hasCustom = state.hasCustomProfileAvatar();
+  const previewSrc = pendingAvatarPreviewDataUrl || user.avatar;
+  const showGoogleRestore = Boolean(googleAvatar) && (user.avatar !== googleAvatar || Boolean(pendingAvatarPreviewDataUrl));
+
+  return `
+    <div id="avatar-editor-backdrop" class="fixed inset-0 z-[95] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in" dir="rtl">
+      <div class="bg-[#FFF9E9] dark:bg-[#27201B] w-full max-w-sm rounded-t-[32px] rounded-b-none sm:rounded-[32px] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border-2 border-b-0 sm:border-b-2 border-brand-peachBorder dark:border-warm-darkBorder shadow-2xl space-y-4 text-right animate-slide-up font-baloo text-[#2d221b] dark:text-white">
+        <div class="flex items-center justify-between pb-3 border-b border-brand-peachBorder/60 dark:border-warm-darkBorder">
+          <div>
+            <h3 class="text-lg font-black m-0">صورة الملف الشخصي</h3>
+            <p class="text-[11px] font-bold text-brand-subtleGray m-0 mt-0.5">
+              مستقلة تماماً عن صورة حساب Google
+            </p>
+          </div>
+          <button
+            id="close-avatar-editor-btn"
+            type="button"
+            aria-label="إغلاق"
+            class="w-9 h-9 rounded-full bg-white dark:bg-[#342A24] border border-brand-peachBorder text-brand-dark dark:text-white flex items-center justify-center cursor-pointer"
+          >
+            <i class="fa-solid fa-xmark text-sm"></i>
+          </button>
+        </div>
+
+        <div class="flex flex-col items-center gap-3 py-1">
+          <div class="w-28 h-28 rounded-full p-1 bg-gradient-to-tr from-brand-orange to-brand-peachBorder shadow-soft overflow-hidden">
+            <img
+              id="avatar-editor-preview-img"
+              src="${escapeAttr(sanitizeImageSrc(previewSrc, SAFE_FALLBACK_AVATAR_SVG))}"
+              alt="${escapeAttr(user.name)}"
+              referrerpolicy="no-referrer"
+              onerror="this.onerror=null;this.src='${SAFE_FALLBACK_AVATAR_SVG}'"
+              class="w-full h-full rounded-full object-cover"
+            />
+          </div>
+          ${
+            pendingAvatarPreviewDataUrl
+              ? `<span class="px-3 py-0.5 rounded-full bg-brand-orange/15 text-brand-orange text-[11px] font-black">معاينة الصورة الجديدة قبل الحفظ</span>`
+              : isProcessingAvatarFile
+                ? `<span class="px-3 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-black">جاري تجهيز وضغط الصورة...</span>`
+                : ''
+          }
+        </div>
+
+        ${
+          avatarErrorMessage
+            ? `<div id="profile-avatar-error" role="alert" class="rounded-2xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700 leading-relaxed">${escapeHtml(avatarErrorMessage)}</div>`
+            : ''
+        }
+
+        <input
+          id="profile-avatar-file-input"
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          class="hidden"
+        />
+
+        <div class="space-y-2">
+          <button
+            id="pick-profile-avatar-btn"
+            type="button"
+            ${isSavingAvatar || isProcessingAvatarFile ? 'disabled' : ''}
+            class="w-full h-11 rounded-2xl bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder hover:border-brand-orange text-brand-dark dark:text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition active:scale-95"
+          >
+            <i class="fa-solid fa-images text-brand-orange"></i>
+            <span>${pendingAvatarPreviewDataUrl ? 'اختيار صورة أخرى من المعرض' : 'اختيار صورة من المعرض'}</span>
+          </button>
+
+          ${
+            pendingAvatarPreviewDataUrl
+              ? `
+                <div class="grid grid-cols-2 gap-2">
+                  <button
+                    id="save-profile-avatar-btn"
+                    type="button"
+                    ${isSavingAvatar ? 'disabled' : ''}
+                    class="h-11 rounded-2xl bg-brand-orange hover:bg-brand-orangeHover text-white font-black text-xs sm:text-sm shadow-soft transition cursor-pointer active:scale-95"
+                  >
+                    ${isSavingAvatar ? 'جاري الحفظ...' : 'حفظ الصورة'}
+                  </button>
+                  <button
+                    id="clear-pending-avatar-btn"
+                    type="button"
+                    ${isSavingAvatar ? 'disabled' : ''}
+                    class="h-11 rounded-2xl bg-white border-2 border-brand-peachBorder text-brand-dark font-black text-xs sm:text-sm transition cursor-pointer active:scale-95"
+                  >
+                    إلغاء المعاينة
+                  </button>
+                </div>
+              `
+              : ''
+          }
+
+          ${
+            showGoogleRestore
+              ? `
+                <button
+                  id="restore-google-avatar-btn"
+                  type="button"
+                  ${isSavingAvatar || isProcessingAvatarFile ? 'disabled' : ''}
+                  class="w-full h-11 rounded-2xl bg-amber-50/90 border border-brand-peachBorder text-brand-dark hover:border-brand-orange font-black text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition active:scale-95"
+                >
+                  <i class="fa-brands fa-google text-brand-orange"></i>
+                  <span>استعادة صورة حساب Google</span>
+                </button>
+              `
+              : !googleAvatar && hasCustom && !pendingAvatarPreviewDataUrl
+                ? `
+                  <button
+                    id="remove-custom-avatar-btn"
+                    type="button"
+                    ${isSavingAvatar || isProcessingAvatarFile ? 'disabled' : ''}
+                    class="w-full h-10 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 font-black text-xs flex items-center justify-center gap-2 cursor-pointer transition active:scale-95"
+                  >
+                    <i class="fa-solid fa-trash-can"></i>
+                    <span>إزالة الصورة الشخصية</span>
+                  </button>
+                `
+                : ''
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDeleteAccountConfirmModal(user: ReturnType<typeof state.getUser>): string {
+  if (!isDeleteAccountModalOpen) return '';
+
+  return `
+    <div id="delete-account-confirm-backdrop" class="fixed inset-0 z-[95] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in" dir="rtl">
+      <div class="bg-[#FFF9E9] dark:bg-[#27201B] w-full max-w-sm rounded-t-[32px] rounded-b-none sm:rounded-[32px] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border-2 border-b-0 sm:border-b-2 border-rose-300 shadow-2xl space-y-4 text-right animate-slide-up font-baloo text-[#2d221b] dark:text-white">
+        <div class="flex items-center justify-between gap-3 pb-3 border-b border-rose-200/70">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-11 h-11 rounded-2xl bg-rose-500/15 text-rose-600 flex items-center justify-center text-lg shrink-0 border border-rose-200">
+              <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <div class="min-w-0">
+              <h3 class="text-base sm:text-lg font-black text-rose-800 dark:text-rose-300 m-0">حذف الحساب نهائياً</h3>
+              <p class="text-[11px] font-bold text-brand-subtleGray m-0 truncate">${escapeHtml(user.email || user.name)}</p>
+            </div>
+          </div>
+          <button
+            id="close-delete-account-modal-btn"
+            type="button"
+            aria-label="إغلاق"
+            class="w-9 h-9 rounded-full bg-white border border-brand-peachBorder text-brand-dark flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <i class="fa-solid fa-xmark text-sm"></i>
+          </button>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-white border border-rose-200 space-y-2 text-xs font-bold leading-relaxed">
+          <p class="text-rose-800 font-black m-0">
+            تنبيه مهم: هذا الإجراء نهائي ولا يمكن التراجع عنه.
+          </p>
+          <p class="text-brand-subtleGray m-0">
+            عند إتمام حذف الحساب سيتم حذف بياناتك الشخصية وإعلانات حيواناتك وطلبات التواصل، وإخفاء هويتك في المحادثات السابقة لحفظ سجل الطرف الآخر.
+          </p>
+        </div>
+
+        <div id="delete-account-backend-notice" class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs font-bold text-amber-900 leading-relaxed">
+          <p class="font-black m-0">يتطلب تفعيل خدمة الخادم والتحقق عبر البريد (OTP)</p>
+          <p class="m-0 text-[11px]">
+            لضمان أمان الحذف النهائي دون الثغرات المحلية، يتطلب الحذف تفعيل Edge Function مخصصة وإجراءات SQL لإخفاء البيانات والتحقق بكود البريد الإلكتروني على الخادم.
+          </p>
+        </div>
+
+        <button
+          id="cancel-delete-account-modal-btn"
+          type="button"
+          class="w-full h-11 rounded-2xl bg-white hover:bg-brand-cream border-2 border-brand-peachBorder text-brand-dark font-black text-sm transition cursor-pointer active:scale-95 font-baloo"
+        >
+          رجوع
+        </button>
+      </div>
+    </div>
+  `;
 }
 
 function renderSignOutConfirmModal(user: ReturnType<typeof state.getUser>): string {

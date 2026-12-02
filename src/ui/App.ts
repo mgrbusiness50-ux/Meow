@@ -130,7 +130,11 @@ export class MeowApp {
     if (typeof document !== 'undefined') {
       document.addEventListener('click', (e) => {
         const target = e.target as HTMLElement | null;
-        if (target && !target.closest('.meow-more-menu-container')) {
+        if (
+          target &&
+          !target.closest('.meow-more-menu-container') &&
+          !target.closest('.meow-more-dropdown')
+        ) {
           closeAllThreeDotsDropdowns();
         }
       });
@@ -636,6 +640,7 @@ export class MeowApp {
           this.lastMainTabHtml = '';
         }
       } else if (tabChanged || insideChatRoomChanged || tabHtml !== this.lastMainTabHtml) {
+        closeAllThreeDotsDropdowns();
         const prevWindowScrollY =
           !tabChanged && !insideChatRoomChanged && typeof window !== 'undefined'
             ? Math.max(0, window.scrollY || window.pageYOffset || 0)

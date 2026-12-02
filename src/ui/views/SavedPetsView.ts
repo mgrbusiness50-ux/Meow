@@ -192,7 +192,7 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
   }
 
   return `
-    <div class="grid grid-cols-2 gap-3 sm:gap-4 min-w-0">
+    <div class="grid grid-cols-2 gap-3 sm:gap-4 items-stretch min-w-0">
       ${pets
         .map((pet) => {
           const isGroup = pet.status === 'adoption' && pet.adoptionType === 'group';
@@ -206,10 +206,10 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
           if (isGroup) {
             return `
               <div
-                class="bg-white dark:bg-[#1F1A16] rounded-3xl border-2 border-brand-peachBorder dark:border-[#3A3027] shadow-card hover:shadow-soft transition-all duration-300 relative group flex flex-col cursor-pointer saved-pet-card meow-card-enter min-w-0"
+                class="h-full bg-white dark:bg-[#1F1A16] rounded-3xl border-2 border-brand-peachBorder dark:border-[#3A3027] shadow-card hover:shadow-soft transition-all duration-300 relative group flex flex-col cursor-pointer saved-pet-card meow-card-enter min-w-0"
                 data-pet-detail-id="${escapeAttr(pet.id)}"
               >
-                <div class="relative w-full aspect-[4/4.2] rounded-t-3xl bg-brand-peachBorder/30 dark:bg-[#241E1A]">
+                <div class="relative w-full h-44 shrink-0 rounded-t-3xl bg-brand-peachBorder/30 dark:bg-[#241E1A]">
                   <div class="absolute inset-0 overflow-hidden rounded-t-3xl">
                     <img
                       src="${escapeAttr(memberThumbs[0] || safePetPhoto)}"
@@ -254,18 +254,16 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
                   </div>
                 </div>
 
-                <div class="p-3 text-right flex flex-col justify-between flex-1 min-w-0">
-                  <div>
-                    <h4 class="text-sm sm:text-base font-black text-brand-dark dark:text-white truncate font-baloo leading-tight">
-                      ${escapeHtml(pet.name)}
-                    </h4>
-                    <p class="text-[11px] font-bold text-brand-orange truncate mt-0.5">
-                      ${escapeHtml(members.length > 0 ? members.map((m) => m.name).join(' • ') : pet.breed)}
-                    </p>
-                    <p class="text-[10px] font-semibold text-brand-subtleGray truncate mt-0.5">
-                      📍 ${escapeHtml(pet.area)}، ${escapeHtml(pet.city)}
-                    </p>
-                  </div>
+                <div class="p-3 min-h-[76px] text-center flex flex-col justify-center items-center flex-1 min-w-0">
+                  <h4 class="text-base sm:text-lg font-black text-brand-dark dark:text-white max-w-full truncate font-baloo leading-tight">
+                    ${escapeHtml(pet.name)}
+                  </h4>
+                  <p class="text-[11px] font-bold text-brand-orange max-w-full truncate mt-0.5">
+                    ${escapeHtml(members.length > 0 ? members.map((m) => m.name).join(' • ') : pet.breed)}
+                  </p>
+                  <p class="text-[10px] font-semibold text-brand-subtleGray max-w-full truncate mt-0.5">
+                    📍 ${escapeHtml(pet.area)}، ${escapeHtml(pet.city)}
+                  </p>
                 </div>
               </div>
             `;
@@ -273,11 +271,11 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
 
           return `
             <div
-              class="bg-white dark:bg-[#1F1A16] rounded-3xl border-2 border-brand-peachBorder dark:border-[#3A3027] shadow-card hover:shadow-soft transition-all duration-300 relative group flex flex-col cursor-pointer saved-pet-card meow-card-enter min-w-0"
+              class="h-full bg-white dark:bg-[#1F1A16] rounded-3xl border-2 border-brand-peachBorder dark:border-[#3A3027] shadow-card hover:shadow-soft transition-all duration-300 relative group flex flex-col cursor-pointer saved-pet-card meow-card-enter min-w-0"
               data-pet-detail-id="${escapeAttr(pet.id)}"
             >
               <!-- Pet Photo & Save Heart Button -->
-              <div class="relative w-full aspect-[4/4.2] rounded-t-3xl bg-brand-peachBorder/30 dark:bg-[#241E1A]">
+              <div class="relative w-full h-44 shrink-0 rounded-t-3xl bg-brand-peachBorder/30 dark:bg-[#241E1A]">
                 <div class="absolute inset-0 overflow-hidden rounded-t-3xl">
                   <img
                     src="${escapeAttr(safePetPhoto)}"
@@ -307,18 +305,16 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
               </div>
 
               <!-- Pet Info Block -->
-              <div class="p-3 text-right flex flex-col justify-between flex-1 min-w-0">
-                <div>
-                  <h4 class="text-base sm:text-lg font-black text-brand-dark dark:text-white truncate font-baloo leading-tight">
-                    ${escapeHtml(pet.name)}, ${pet.ageYears}
-                  </h4>
-                  <p class="text-xs font-bold text-brand-subtleGray dark:text-[#A89F91] truncate mt-0.5">
-                    ${escapeHtml(pet.breed)}
-                  </p>
-                  <p class="text-[11px] font-semibold text-brand-orange truncate mt-0.5">
-                    ${escapeHtml(pet.area)}، ${escapeHtml(pet.city)}
-                  </p>
-                </div>
+              <div class="p-3 min-h-[76px] text-center flex flex-col justify-center items-center flex-1 min-w-0">
+                <h4 class="text-base sm:text-lg font-black text-brand-dark dark:text-white max-w-full truncate font-baloo leading-tight">
+                  ${escapeHtml(pet.name)}, ${pet.ageYears}
+                </h4>
+                <p class="text-xs font-bold text-brand-subtleGray dark:text-[#A89F91] max-w-full truncate mt-0.5">
+                  ${escapeHtml(pet.breed)}
+                </p>
+                <p class="text-[11px] font-semibold text-brand-orange max-w-full truncate mt-0.5">
+                  ${escapeHtml(pet.area)}، ${escapeHtml(pet.city)}
+                </p>
               </div>
             </div>
           `;

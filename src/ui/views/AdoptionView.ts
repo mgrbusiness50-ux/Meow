@@ -10,9 +10,10 @@ export function renderAdoptionView(): string {
   const matchSummary = state.getAdoptionMatchSummary();
   const viewMode = getViewMode();
   const loadingState = state.getFilteringLoadingState();
+  const workspaceLoad = state.getWorkspaceLoadState();
 
   return `
-    <div id="adoption-view-root" class="w-full max-w-md mx-auto px-3.5 min-[360px]:px-4 pt-2 pb-24 flex-1 space-y-4">
+    <div id="adoption-view-root" class="w-full max-w-md mx-auto px-3.5 min-[360px]:px-4 pt-1 pb-24 flex-1 space-y-4">
       
       <!-- Dismissible Meow Advice Message (Small message with X button) -->
       ${
@@ -140,19 +141,60 @@ export function renderAdoptionView(): string {
       <!-- Adoption Grid (Original Stitch Layout: 2-column bg-brand-lightCream cards, h-44 photo, centered name/age & breed) -->
       ${
         pets.length === 0
-          ? `
-          <div class="bg-white/90 dark:bg-[#27201B] border border-brand-peachBorder dark:border-warm-darkBorder rounded-3xl p-8 text-center shadow-card space-y-3">
-            <div class="w-16 h-16 rounded-full bg-brand-orange/15 text-brand-orange flex items-center justify-center mx-auto text-2xl">
-              <i class="fa-solid fa-shield-cat"></i>
+          ? workspaceLoad.isLoading
+            ? `
+            <div id="adoption-initial-loading-state" class="space-y-3" aria-busy="true">
+              <div class="bg-[#fff5ea] dark:bg-[#27201B] border border-brand-peachBorder/70 dark:border-warm-darkBorder rounded-2xl px-4 py-3 flex items-center justify-center gap-2.5 text-xs font-black text-brand-dark dark:text-white font-baloo shadow-sm">
+                <span class="w-4 h-4 rounded-full border-2 border-brand-orange border-t-transparent animate-spin shrink-0"></span>
+                <span>جاري تحميل حالات التبني...</span>
+              </div>
+              <div class="grid grid-cols-2 gap-3 sm:gap-4">
+                ${[0, 1, 2, 3]
+                  .map(
+                    () => `
+                    <div class="bg-white/90 dark:bg-[#27201B] rounded-3xl border border-brand-peachBorder/60 dark:border-warm-darkBorder shadow-card overflow-hidden animate-pulse">
+                      <div class="w-full h-44 bg-brand-peachBorder/35 dark:bg-[#342A24]"></div>
+                      <div class="p-3 min-h-[76px] flex flex-col justify-center items-center gap-2">
+                        <div class="h-4 w-24 rounded-full bg-brand-peachBorder/50 dark:bg-[#3A3027]"></div>
+                        <div class="h-3 w-16 rounded-full bg-brand-peachBorder/35 dark:bg-[#342A24]"></div>
+                      </div>
+                    </div>
+                  `
+                  )
+                  .join('')}
+              </div>
             </div>
-            <h4 class="text-base font-black text-brand-dark dark:text-white">لا توجد حالات تبني مطابقة</h4>
-            <p class="text-xs font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto">
-              جرب تغيير نوع التبني (فردي / مجموعة) أو تصفح كل الحالات المتاحة.
-            </p>
-          </div>
-          `
+            `
+            : workspaceLoad.error
+              ? `
+              <div id="adoption-load-error-state" class="bg-white/90 dark:bg-[#27201B] border border-rose-200 dark:border-warm-darkBorder rounded-3xl p-7 text-center shadow-card space-y-3">
+                <span class="text-3xl block">⚠️</span>
+                <h4 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">تعذر تحميل حالات التبني</h4>
+                <p class="text-xs font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto leading-relaxed">
+                  ${escapeHtml(workspaceLoad.error)}
+                </p>
+                <button
+                  id="retry-adoption-load-btn"
+                  type="button"
+                  class="h-10 px-5 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white text-xs sm:text-sm font-black shadow-soft transition cursor-pointer active:scale-95 font-baloo"
+                >
+                  إعادة المحاولة
+                </button>
+              </div>
+              `
+              : `
+              <div id="adoption-empty-state" class="bg-white/90 dark:bg-[#27201B] border border-brand-peachBorder dark:border-warm-darkBorder rounded-3xl p-8 text-center shadow-card space-y-3">
+                <div class="w-16 h-16 rounded-full bg-brand-orange/15 text-brand-orange flex items-center justify-center mx-auto text-2xl">
+                  <i class="fa-solid fa-shield-cat"></i>
+                </div>
+                <h4 class="text-base font-black text-brand-dark dark:text-white">لا توجد حالات تبني مطابقة</h4>
+                <p class="text-xs font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto">
+                  جرب تغيير نوع التبني (فردي / مجموعة) أو تصفح كل الحالات المتاحة.
+                </p>
+              </div>
+              `
           : `
-          <div class="${viewMode === 'grid' ? 'grid grid-cols-2 gap-3 sm:gap-4' : 'flex flex-col gap-4'}" data-purpose="pet-listings-grid">
+          <div class="${viewMode === 'grid' ? 'grid grid-cols-2 gap-3 sm:gap-4 items-stretch' : 'flex flex-col gap-4'}" data-purpose="pet-listings-grid">
             ${pets
               .map((pet) => {
                 const isGroup = pet.adoptionType === 'group';
@@ -201,12 +243,12 @@ export function renderAdoptionView(): string {
 
                     return `
                       <article
-                        class="pet-card meow-card-enter min-w-0 bg-brand-lightCream dark:bg-[#27201B] rounded-3xl border border-brand-peachBorder dark:border-warm-darkBorder shadow-card flex flex-col group transition-all duration-300 hover:shadow-soft cursor-pointer relative"
+                        class="pet-card meow-card-enter h-full min-w-0 bg-brand-lightCream dark:bg-[#27201B] rounded-3xl border border-brand-peachBorder dark:border-warm-darkBorder shadow-card flex flex-col group transition-all duration-300 hover:shadow-soft cursor-pointer relative"
                         data-pet-detail-id="${escapeAttr(pet.id)}"
                         data-pet-type="${escapeAttr(pet.species || 'cat')}"
                       >
                         <!-- Group Adoption Primary Image & Thumbnails Strip -->
-                        <div class="relative w-full h-44 rounded-t-3xl bg-brand-peachBorder/30 dark:bg-[#342A24]">
+                        <div class="relative w-full h-44 shrink-0 rounded-t-3xl bg-brand-peachBorder/30 dark:bg-[#342A24]">
                           <div class="absolute inset-0 overflow-hidden rounded-t-3xl">
                             <img
                               src="${escapeAttr(primaryPhoto)}"
@@ -268,12 +310,12 @@ export function renderAdoptionView(): string {
                           </div>
                         </div>
 
-                        <!-- Group Card Info Summary (Distinct Members + Single Shared Location) -->
-                        <div class="p-3 text-center flex flex-col justify-center items-center gap-0.5">
+                        <!-- Group Card Info Summary (Uniform height matching individual & mating cards) -->
+                        <div class="p-3 min-h-[76px] flex-1 text-center flex flex-col justify-center items-center gap-0.5 min-w-0">
                           <h2 class="text-base sm:text-lg font-black text-brand-dark dark:text-white tracking-tight leading-tight font-baloo max-w-full truncate">
                             ${escapeHtml(pet.name)}
                           </h2>
-                          <p class="text-[11px] font-extrabold text-brand-subtleGray dark:text-[#D1C7BD] mt-0.5 line-clamp-2 leading-snug">
+                          <p class="text-[11px] font-extrabold text-brand-subtleGray dark:text-[#D1C7BD] mt-0.5 max-w-full truncate">
                             ${escapeHtml(memberSummaryText)}
                           </p>
                           ${
@@ -293,12 +335,12 @@ export function renderAdoptionView(): string {
 
                   return `
                     <article
-                      class="pet-card meow-card-enter min-w-0 bg-brand-lightCream dark:bg-[#27201B] rounded-3xl border border-brand-peachBorder dark:border-warm-darkBorder shadow-card flex flex-col group transition-all duration-300 hover:shadow-soft cursor-pointer relative"
+                      class="pet-card meow-card-enter h-full min-w-0 bg-brand-lightCream dark:bg-[#27201B] rounded-3xl border border-brand-peachBorder dark:border-warm-darkBorder shadow-card flex flex-col group transition-all duration-300 hover:shadow-soft cursor-pointer relative"
                       data-pet-detail-id="${escapeAttr(pet.id)}"
                       data-pet-type="${escapeAttr(pet.species || 'cat')}"
                     >
                       <!-- Pet Image Container with Heart Save Button + 3-Dots Menu & Status Badge -->
-                      <div class="relative w-full h-44 rounded-t-3xl bg-brand-peachBorder/30 dark:bg-[#342A24]">
+                      <div class="relative w-full h-44 shrink-0 rounded-t-3xl bg-brand-peachBorder/30 dark:bg-[#342A24]">
                         <div class="absolute inset-0 overflow-hidden rounded-t-3xl">
                           <img
                             src="${escapeAttr(safePetPhoto)}"
@@ -327,9 +369,9 @@ export function renderAdoptionView(): string {
                         </div>
                       </div>
 
-                      <!-- Pet Info Content matching original Stitch design -->
-                      <div class="p-3 text-center flex flex-col justify-center items-center">
-                        <h2 class="text-lg font-black text-brand-dark dark:text-white tracking-tight leading-tight font-baloo max-w-full truncate">
+                      <!-- Pet Info Content matching unified card footer -->
+                      <div class="p-3 min-h-[76px] flex-1 text-center flex flex-col justify-center items-center min-w-0">
+                        <h2 class="text-base sm:text-lg font-black text-brand-dark dark:text-white tracking-tight leading-tight font-baloo max-w-full truncate">
                           ${escapeHtml(pet.name)}, ${escapeHtml(String(ageDisplay))}
                         </h2>
                         <p class="text-xs uppercase font-extrabold text-brand-subtleGray dark:text-[#A89F91] tracking-wider mt-0.5 max-w-full truncate">
@@ -618,6 +660,14 @@ export function attachAdoptionEvents(): void {
       state.applyAdoptionFiltersWithLoading({ adoptionType: type }, 'جاري تحديث حالات التبني...');
     });
   });
+
+  // Retry initial workspace load on error
+  const retryAdoptionBtn = document.getElementById('retry-adoption-load-btn');
+  if (retryAdoptionBtn) {
+    retryAdoptionBtn.addEventListener('click', () => {
+      void state.retryWorkspaceHydration();
+    });
+  }
 
   // Search Input (preserves input focus & cursor across re-render)
   const searchInput = document.getElementById('adoption-search-input') as HTMLInputElement;

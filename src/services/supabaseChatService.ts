@@ -29,13 +29,27 @@ function generateUuid(): string {
 
 function getDbErrorMessage(err: unknown, fallback: string): string {
   const code = (err as { code?: string; status?: number } | null)?.code;
-  const message = (err as { message?: string } | null)?.message || '';
-  if (code === '42501' || message.toLowerCase().includes('row-level security')) {
+  const message = ((err as { message?: string } | null)?.message || '').toLowerCase();
+  if (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    message.includes('deleted_at') && (message.includes('column') || message.includes('schema cache'))
+  ) {
+    return 'ميزة مسح الرسائل تحتاج تحديث قاعدة البيانات (migration 003) لتفعيل حقل المسح.';
+  }
+  if (message.includes('messages are immutable')) {
+    return 'قاعدة البيانات تمنع تعديل الرسائل؛ يلزم تطبيق تحديث migration 003 لتفعيل مسح الرسائل.';
+  }
+  if (
+    code === '42501' ||
+    message.includes('row-level security') ||
+    message.includes('insufficient')
+  ) {
     return 'معندكش صلاحية لتنفيذ العملية دي دلوقتي.';
   }
   if (
-    message.toLowerCase().includes('failed to fetch') ||
-    message.toLowerCase().includes('network')
+    message.includes('failed to fetch') ||
+    message.includes('network')
   ) {
     return 'مفيش اتصال بالإنترنت، جرب تاني كمان شوية.';
   }
@@ -296,7 +310,7 @@ export async function sendExtendedChatMessageInSupabase(params: {
 export async function softDeleteMessageInSupabase(
   messageId: string,
   senderId: string
-): Promise<{ success: boolean; errorMessage?: string }> {
+): Promise<{ success: boolean; deletedAt?: string; errorMessage?: string }> {
   const client = getSupabaseClient();
   if (!client || !isValidUuid(messageId) || !isValidUuid(senderId)) {
     return { success: false, errorMessage: 'بيانات الرسالة مش صالحة للمسح.' };
@@ -304,11 +318,13 @@ export async function softDeleteMessageInSupabase(
 
   try {
     const deletedAt = new Date().toISOString();
-    const { error } = await client
+    const { data, error } = await client
       .from('messages')
       .update({ deleted_at: deletedAt })
       .eq('id', messageId)
-      .eq('sender_id', senderId);
+      .eq('sender_id', senderId)
+      .select('id, deleted_at')
+      .maybeSingle();
 
     if (error) {
       return {
@@ -319,7 +335,16 @@ export async function softDeleteMessageInSupabase(
         ),
       };
     }
-    return { success: true };
+
+    const confirmedRow = data as { id?: string; deleted_at?: string | null } | null;
+    if (!confirmedRow?.id || !confirmedRow?.deleted_at) {
+      return {
+        success: false,
+        errorMessage: 'لم يتم تأكيد مسح الرسالة من السيرفر، تأكد من صلاحية الرسالة وحاول مرة أخرى.',
+      };
+    }
+
+    return { success: true, deletedAt: confirmedRow.deleted_at };
   } catch (err) {
     return {
       success: false,

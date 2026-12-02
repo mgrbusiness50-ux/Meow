@@ -123,7 +123,124 @@ export function renderThreeDotsMenu(opts: ThreeDotsMenuOptions): string {
   `;
 }
 
+const FLOATING_MENU_PORTAL_ID = 'meow-floating-menu-portal';
+
+interface OpenMenuState {
+  dropdown: HTMLElement;
+  btn: HTMLButtonElement;
+  placeholderParent: HTMLElement;
+  nextSibling: ChildNode | null;
+  dropdownAlign: 'left' | 'right';
+}
+
+let activeOpenMenu: OpenMenuState | null = null;
+let floatingGlobalListenersBound = false;
+
+function getOrCreateFloatingMenuPortal(): HTMLElement | null {
+  if (typeof document === 'undefined' || !document.body) return null;
+  let portal = document.getElementById(FLOATING_MENU_PORTAL_ID);
+  if (!portal) {
+    portal = document.createElement('div');
+    portal.id = FLOATING_MENU_PORTAL_ID;
+    portal.className = 'fixed inset-0 pointer-events-none z-[120]';
+    document.body.appendChild(portal);
+  }
+  return portal;
+}
+
+function positionFloatingDropdown(
+  btn: HTMLButtonElement,
+  dropdown: HTMLElement,
+  dropdownAlign: 'left' | 'right'
+): void {
+  if (typeof window === 'undefined') return;
+  const vw = window.innerWidth || document.documentElement?.clientWidth || 390;
+  const vh = window.innerHeight || document.documentElement?.clientHeight || 760;
+  const btnRect = btn.getBoundingClientRect();
+  const ddRect = dropdown.getBoundingClientRect();
+  const menuWidth = Math.max(ddRect.width || 0, 192);
+  const menuHeight = Math.max(ddRect.height || 0, 150);
+
+  let left =
+    dropdownAlign === 'right'
+      ? btnRect.right - menuWidth
+      : btnRect.left;
+  left = Math.max(12, Math.min(left, vw - menuWidth - 12));
+
+  const spaceBelow = vh - btnRect.bottom - 12;
+  const spaceAbove = btnRect.top - 12;
+  let top = btnRect.bottom + 6;
+  if (spaceBelow < menuHeight && spaceAbove > spaceBelow) {
+    top = Math.max(12, btnRect.top - menuHeight - 6);
+  } else {
+    top = Math.min(Math.max(12, top), Math.max(12, vh - menuHeight - 12));
+  }
+
+  dropdown.style.position = 'fixed';
+  dropdown.style.top = `${Math.round(top)}px`;
+  dropdown.style.left = `${Math.round(left)}px`;
+  dropdown.style.right = 'auto';
+  dropdown.style.bottom = 'auto';
+  dropdown.style.marginTop = '0px';
+  dropdown.style.zIndex = '121';
+}
+
+function ensureFloatingMenuGlobalListeners(): void {
+  if (floatingGlobalListenersBound || typeof window === 'undefined') return;
+  floatingGlobalListenersBound = true;
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (activeOpenMenu) {
+        closeAllThreeDotsDropdowns();
+      }
+    },
+    { capture: true, passive: true }
+  );
+  window.addEventListener('resize', () => {
+    if (activeOpenMenu) {
+      closeAllThreeDotsDropdowns();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activeOpenMenu) {
+      closeAllThreeDotsDropdowns();
+    }
+  });
+}
+
 export function closeAllThreeDotsDropdowns(): void {
+  if (activeOpenMenu) {
+    const { dropdown, placeholderParent, nextSibling } = activeOpenMenu;
+    dropdown.classList.add('hidden');
+    dropdown.classList.remove('pointer-events-auto');
+    dropdown.style.position = '';
+    dropdown.style.top = '';
+    dropdown.style.left = '';
+    dropdown.style.right = '';
+    dropdown.style.bottom = '';
+    dropdown.style.marginTop = '';
+    dropdown.style.zIndex = '';
+    if (placeholderParent.isConnected) {
+      if (nextSibling && nextSibling.parentNode === placeholderParent) {
+        placeholderParent.insertBefore(dropdown, nextSibling);
+      } else {
+        placeholderParent.appendChild(dropdown);
+      }
+    } else if (dropdown.parentElement?.id === FLOATING_MENU_PORTAL_ID) {
+      dropdown.remove();
+    }
+    activeOpenMenu = null;
+  }
+
+  const portal =
+    typeof document !== 'undefined'
+      ? document.getElementById(FLOATING_MENU_PORTAL_ID)
+      : null;
+  if (portal) {
+    portal.innerHTML = '';
+  }
+
   const dropdowns = document.querySelectorAll<HTMLElement>('.meow-more-dropdown');
   dropdowns.forEach((dd) => dd.classList.add('hidden'));
   const elevatedCards = document.querySelectorAll<HTMLElement>('.meow-menu-elevated-card');
@@ -131,6 +248,8 @@ export function closeAllThreeDotsDropdowns(): void {
 }
 
 export function attachThreeDotsMenuEvents(scope: ParentNode = document): void {
+  ensureFloatingMenuGlobalListeners();
+
   const moreBtns = scope.querySelectorAll<HTMLButtonElement>('.meow-more-btn');
   moreBtns.forEach((btn) => {
     if (btn.dataset.threeDotsBound === '1') return;
@@ -139,15 +258,45 @@ export function attachThreeDotsMenuEvents(scope: ParentNode = document): void {
       e.preventDefault();
       e.stopPropagation();
 
-      const container = btn.closest('.meow-more-menu-container');
-      const dropdown = container?.querySelector<HTMLElement>('.meow-more-dropdown');
-      if (!dropdown) return;
+      const container = btn.closest<HTMLElement>('.meow-more-menu-container');
+      const dropdown =
+        activeOpenMenu?.btn === btn
+          ? activeOpenMenu.dropdown
+          : container?.querySelector<HTMLElement>('.meow-more-dropdown');
+      if (!dropdown || !container) return;
 
       const wasHidden = dropdown.classList.contains('hidden');
       closeAllThreeDotsDropdowns();
       if (wasHidden) {
-        dropdown.classList.remove('hidden');
-        const hostCard = btn.closest<HTMLElement>('.pet-card, .saved-pet-card');
+        const dropdownAlign: 'left' | 'right' = dropdown.classList.contains('right-0')
+          ? 'right'
+          : 'left';
+        const nextSibling = dropdown.nextSibling;
+        const portal = getOrCreateFloatingMenuPortal();
+        if (portal) {
+          portal.appendChild(dropdown);
+          activeOpenMenu = {
+            dropdown,
+            btn,
+            placeholderParent: container,
+            nextSibling,
+            dropdownAlign,
+          };
+          dropdown.classList.remove('hidden');
+          dropdown.classList.add(
+            'pointer-events-auto',
+            'bg-white',
+            'dark:bg-[#27201B]',
+            'dark:border-warm-darkBorder'
+          );
+          positionFloatingDropdown(btn, dropdown, dropdownAlign);
+        } else {
+          dropdown.classList.remove('hidden');
+        }
+
+        const hostCard = btn.closest<HTMLElement>(
+          '.pet-card, .saved-pet-card, .conversation-item-card, .request-item-card'
+        );
         if (hostCard) {
           hostCard.classList.add('meow-menu-elevated-card', 'z-40');
         }
