@@ -1059,22 +1059,12 @@ export function renderPetDetailModal(pet: Pet | null): string {
                 ${
                   isMating
                     ? `
-                      <svg
-                        viewBox="0 0 84 56"
-                        class="w-11 h-7 shrink-0 text-white"
-                        fill="none"
+                      <img
+                        src="/assets/waffaq-two-tails-icon.png"
+                        alt=""
                         aria-hidden="true"
-                      >
-                        <path d="M42 16c-2.6-4.4-9.4-3.8-10.8 1.2-1.4 4.8 4 10.6 10.8 15.8 6.8-5.2 12.2-11 10.8-15.8-1.4-5-8.2-5.6-10.8-1.2Z" fill="#FFE082" fill-opacity="0.28"/>
-                        <path d="M13 24l1.2-8.2 5.2 4c1-.3 2.2-.3 3.2 0l5.2-4 1.2 8.2a9 9 0 0 1 1 11.4c1.2 2.4 1.6 5.2 1.2 8-.6 4.4-4.2 7.6-10.2 7.6s-9.6-3.2-10.2-7.6c-.4-2.8 0-5.6 1.2-8A9 9 0 0 1 13 24Z" fill="currentColor"/>
-                        <path d="M14.2 31.4c4.5 1.4 9.1 1.4 13.6 0" stroke="#E67E22" stroke-width="1.9" stroke-linecap="round"/>
-                        <path d="M55 24l1.2-8.2 5.2 4c1-.3 2.2-.3 3.2 0l5.2-4 1.2 8.2a9 9 0 0 1 1 11.4c1.2 2.4 1.6 5.2 1.2 8-.6 4.4-4.2 7.6-10.2 7.6s-9.6-3.2-10.2-7.6c-.4-2.8 0-5.6 1.2-8A9 9 0 0 1 55 24Z" fill="currentColor"/>
-                        <path d="M56.2 31.4c4.5 1.4 9.1 1.4 13.6 0" stroke="#E67E22" stroke-width="1.9" stroke-linecap="round"/>
-                        <path d="M27 44.5c5.8 0 11.5-4 15-8.5" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>
-                        <path d="M57 44.5c-5.8 0-11.5-4-15-8.5" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>
-                        <path d="M42 36c-7.5-4.5-13.5-10.5-13.5-17.2 0-5.2 4-8.8 8.3-8.8 2.6 0 4.3 1.4 5.2 3.8.9-2.4 2.6-3.8 5.2-3.8 4.3 0 8.3 3.6 8.3 8.8 0 6.7-6 12.7-13.5 17.2Z" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
-                        <path d="M42 18.2c-1.8-3-6.4-2.6-7.4.8-1 3.3 2.7 7.2 7.4 10.8 4.7-3.6 8.4-7.5 7.4-10.8-1-3.4-5.6-3.8-7.4-.8Z" fill="#FFE082"/>
-                      </svg>
+                        class="w-9 h-9 object-contain shrink-0 pointer-events-none select-none"
+                      />
                       <span>وفّق ديلين في الحلال</span>
                     `
                     : selectedMember && !pet.mustAdoptTogether

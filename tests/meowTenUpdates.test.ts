@@ -47,6 +47,45 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     document.body.innerHTML = '';
   });
 
+  it('Item 1: Mating CTA button uses the new monochrome two-tails icon asset while preserving text and action', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const [{ state }, { renderPetDetailModal, attachPetDetailModalEvents }] = await Promise.all([
+      import('../src/state.ts'),
+      import('../src/ui/modals/PetDetailModal.ts'),
+    ]);
+
+    const matingPet = makePet({
+      id: 'pet-item1-mating',
+      ownerId: 'other-owner-item1',
+      status: 'mating',
+    });
+    (state as any).userPets = [
+      makePet({ id: 'my-mating-pet', ownerId: state.getUser().id, status: 'mating' }),
+    ];
+    state.setSelectedPetForDetail(matingPet);
+
+    const host = document.createElement('div');
+    host.id = 'modal-slot';
+    host.innerHTML = renderPetDetailModal(matingPet);
+    document.body.appendChild(host);
+    attachPetDetailModalEvents(matingPet);
+
+    const btn = document.getElementById('modal-open-confirmation-btn');
+    const iconImg = btn?.querySelector('img');
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent).toContain('وفّق ديلين في الحلال');
+    expect(btn?.querySelector('svg')).toBeNull();
+    expect(iconImg?.getAttribute('src')).toBe('/assets/waffaq-two-tails-icon.png');
+    expect(iconImg?.className).toContain('w-9');
+    expect(iconImg?.className).toContain('h-9');
+
+    btn?.click();
+    expect(document.getElementById('confirmation-dialog-backdrop')).not.toBeNull();
+  });
+
   it('Item 2: Stickers drawer is minimal and removes long coming-soon placeholder copy while preserving قريبًا badge', async () => {
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => false,
