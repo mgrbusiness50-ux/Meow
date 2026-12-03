@@ -70,52 +70,22 @@ export function renderContactView(): string {
         <form id="contact-form" class="w-full space-y-3.5 text-right">
           <div id="contact-error-msg" class="hidden bg-red-50 border border-red-200 text-red-700 px-3.5 py-2.5 rounded-2xl text-xs font-bold"></div>
 
-          <!-- Read-only Account Identity -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div class="space-y-1">
-              <label for="contact-sender-name" class="block text-[11px] font-black text-brand-subtleGray pr-1">
-                الاسم
-              </label>
-              <input
-                type="text"
-                id="contact-sender-name"
-                value="${escapeAttr(displayName)}"
-                readonly
-                aria-readonly="true"
-                class="w-full h-10 px-3.5 rounded-2xl bg-brand-cream/70 border border-brand-peachBorder text-brand-dark/85 text-xs font-bold cursor-default focus:outline-none font-baloo"
-              />
-            </div>
-            <div class="space-y-1">
-              <label for="contact-sender-email" class="block text-[11px] font-black text-brand-subtleGray pr-1">
-                البريد الإلكتروني
-              </label>
-              <input
-                type="email"
-                id="contact-sender-email"
-                value="${escapeAttr(displayEmail)}"
-                readonly
-                aria-readonly="true"
-                dir="ltr"
-                class="w-full h-10 px-3.5 rounded-2xl bg-brand-cream/70 border border-brand-peachBorder text-brand-dark/85 text-xs font-bold cursor-default focus:outline-none text-right font-baloo"
-              />
-            </div>
-          </div>
+          <!-- Read-only Account Name + Hidden Auto-Filled Email & Category -->
+          <input type="hidden" id="contact-sender-email" value="${escapeAttr(displayEmail)}" />
+          <input type="hidden" id="contact-category" value="general" />
 
-          <!-- Category Selector (التصنيف) -->
           <div class="space-y-1">
-            <label for="contact-category" class="block text-xs sm:text-sm font-black text-brand-dark pr-1">
-              تصنيف الرسالة
+            <label for="contact-sender-name" class="block text-[11px] font-black text-brand-subtleGray pr-1">
+              الاسم
             </label>
-            <select
-              id="contact-category"
-              class="w-full h-12 px-4 rounded-2xl bg-white border-2 border-brand-peachBorder text-brand-dark text-sm font-bold focus:outline-none focus:border-brand-orange focus:ring-2 focus:ring-brand-orange/20 transition-all font-baloo shadow-sm"
-            >
-              <option value="general">استفسار عام</option>
-              <option value="technical">مشكلة تقنية أو عطل</option>
-              <option value="account">مشكلة في الحساب</option>
-              <option value="report">بلاغ أو مخالفة</option>
-              <option value="suggestion">اقتراح لتطوير التطبيق</option>
-            </select>
+            <input
+              type="text"
+              id="contact-sender-name"
+              value="${escapeAttr(displayName)}"
+              readonly
+              aria-readonly="true"
+              class="w-full h-11 px-3.5 rounded-2xl bg-brand-cream/70 border border-brand-peachBorder text-brand-dark/85 text-xs sm:text-sm font-bold cursor-default focus:outline-none font-baloo"
+            />
           </div>
           
           <!-- Subject Field (الموضوع) -->
@@ -311,11 +281,14 @@ export function attachContactEvents(): void {
       e.preventDefault();
       const subjectInput = document.getElementById('contact-subject') as HTMLInputElement | null;
       const messageInput = document.getElementById('contact-message') as HTMLTextAreaElement | null;
-      const categorySelect = document.getElementById('contact-category') as HTMLSelectElement | null;
+      const categoryInput = document.getElementById('contact-category') as
+        | HTMLInputElement
+        | HTMLSelectElement
+        | null;
 
       const subject = subjectInput?.value.trim() || '';
       const message = messageInput?.value.trim() || '';
-      const category = (categorySelect?.value || 'general') as SupportMessageCategory;
+      const category = (categoryInput?.value || 'general') as SupportMessageCategory;
 
       if (errorBox) {
         errorBox.classList.add('hidden');

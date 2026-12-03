@@ -16,7 +16,31 @@ export interface StorageUploadResult {
   path?: string;
   publicUrl?: string;
   signedUrl?: string;
+  bucketUnavailable?: boolean;
   errorMessage?: string;
+}
+
+function isStorageBucketOrPolicyUnavailable(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const errObj = error as { message?: unknown; error?: unknown; statusCode?: unknown; status?: unknown };
+  const msg = `${String(errObj.message || '')} ${String(errObj.error || '')}`.toLowerCase();
+  const status = String(errObj.statusCode ?? errObj.status ?? '');
+
+  if (
+    msg.includes('failed to fetch') ||
+    msg.includes('network') ||
+    msg.includes('offline') ||
+    msg.includes('timeout')
+  ) {
+    return false;
+  }
+
+  return (
+    (msg.includes('bucket') && (msg.includes('not found') || msg.includes('does not exist'))) ||
+    status === '404' ||
+    msg.includes('row-level security') ||
+    msg.includes('violates row-level security')
+  );
 }
 
 const MIME_TO_EXT: Record<string, string> = {
@@ -105,16 +129,16 @@ export async function uploadBlobToPublicBucket(params: {
       });
 
     if (error) {
-      const msg = String(error.message || '').toLowerCase();
-      if (msg.includes('bucket') && msg.includes('not found')) {
+      if (isStorageBucketOrPolicyUnavailable(error)) {
         return {
           success: false,
-          errorMessage: `مخزن الملفات (${params.bucket}) غير مفعّل بعد على Supabase.`,
+          bucketUnavailable: true,
+          errorMessage: `مخزن الملفات (${params.bucket}) لسه متفعلش على Supabase.`,
         };
       }
       return {
         success: false,
-        errorMessage: 'تعذر رفع الصورة إلى السيرفر، حاول مرة أخرى.',
+        errorMessage: 'ماقدرناش نرفع الصورة على السيرفر، جرب تاني.',
       };
     }
 
@@ -122,7 +146,7 @@ export async function uploadBlobToPublicBucket(params: {
     if (!pubData?.publicUrl) {
       return {
         success: false,
-        errorMessage: 'تم رفع الصورة ولكن تعذر الحصول على رابط العرض.',
+        errorMessage: 'الصورة اترفعت بس ماقدرناش نجيب رابط العرض.',
       };
     }
 
@@ -134,7 +158,7 @@ export async function uploadBlobToPublicBucket(params: {
   } catch {
     return {
       success: false,
-      errorMessage: 'حدث خطأ أثناء رفع الصورة إلى السيرفر.',
+      errorMessage: 'حصلت مشكلة وقت رفع الصورة على السيرفر.',
     };
   }
 }
@@ -144,7 +168,7 @@ export async function uploadImageOrPassThrough(params: {
   userId: string;
   source: string;
   subFolder?: string;
-}): Promise<{ url: string; uploaded: boolean; errorMessage?: string }> {
+}): Promise<{ url: string; uploaded: boolean; usedInlineFallback?: boolean; errorMessage?: string }> {
   const trimmed = (params.source || '').trim();
   if (!trimmed || !isDataUrl(trimmed)) {
     return { url: trimmed, uploaded: false };
@@ -164,6 +188,9 @@ export async function uploadImageOrPassThrough(params: {
   });
 
   if (!res.success || !res.publicUrl) {
+    if (res.bucketUnavailable) {
+      return { url: trimmed, uploaded: true, usedInlineFallback: true };
+    }
     return { url: trimmed, uploaded: false, errorMessage: res.errorMessage };
   }
 

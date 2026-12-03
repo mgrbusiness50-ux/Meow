@@ -53,6 +53,7 @@ const NON_EMPTY_INTERACTIVE_SELECTOR = [
   'select',
   'option',
   'label',
+  'form',
   '[role="button"]',
   '[role="link"]',
   '[role="menuitem"]',
@@ -68,18 +69,52 @@ const NON_EMPTY_INTERACTIVE_SELECTOR = [
   'ul',
   'ol',
   'menu',
+  'img',
+  'picture',
   'video',
   'audio',
-  'img[data-chat-image-preview]',
-  '[data-msg-id]',
+  'svg',
+  'path',
+  'canvas',
+  'i',
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'span',
+  'strong',
+  'em',
+  'b',
+  'small',
+  'li',
+  'td',
+  'th',
+  'dt',
+  'dd',
+  'blockquote',
+  'code',
+  'pre',
+  'figcaption',
+  '#pet-gallery-viewport',
+  '.member-gallery-viewport',
   '.meow-bubble-out',
   '.meow-bubble-in',
   '.meow-bubble-grouped-out',
   '.meow-bubble-grouped-in',
+  '#chat-pinned-privacy-notice > span',
+  '#chat-unread-divider > span',
+  '[data-msg-id] > span',
+  '.chat-msg-actions',
   '.pet-card',
   '.saved-pet-card',
   '.conversation-item-card',
   '.request-item-card',
+  '.shadow-card',
+  '[class*="bg-white"]',
+  '[data-purpose="empty-messages-state"]',
   '.meow-more-menu-container',
   '.meow-more-dropdown',
   '.drawer-item-btn',
@@ -87,13 +122,38 @@ const NON_EMPTY_INTERACTIVE_SELECTOR = [
   '.ss-option',
   '.ss-trigger',
   '.search-bar',
-  '#chat-messages-list > div',
   '#chat-stickers-drawer',
   '#recording-ui-bar',
   '.onboarding-step-dot',
   '.trait-chip-btn',
   '.modal-trait-chip-btn',
+  '.cursor-pointer',
+  '[data-pet-id]',
+  '[data-open-pet-id]',
+  '[data-open-member-detail-id]',
+  '[data-meow-no-paw]',
 ].join(', ');
+
+function hasDirectVisibleText(el: Element): boolean {
+  for (let i = 0; i < el.childNodes.length; i += 1) {
+    const node = el.childNodes[i];
+    if (node.nodeType === 3 && Boolean(node.textContent?.trim())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPointerInteractiveElement(el: Element): boolean {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return false;
+  }
+  try {
+    return window.getComputedStyle(el).cursor === 'pointer';
+  } catch {
+    return false;
+  }
+}
 
 function playLogoMeow(): void {
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -105,7 +165,7 @@ function playLogoMeow(): void {
     logoSound.src = MEOW_LOGO_SOUND_URL;
     logoSound.preload = 'auto';
   }
-  logoSound.volume = 0.24;
+  logoSound.volume = 0.08;
 
   logoSound.currentTime = 0;
   void logoSound.play().catch(() => {});
@@ -134,9 +194,13 @@ export function setupGlobalInteractions(): void {
       typeof event.clientX === 'number' &&
       typeof event.clientY === 'number' &&
       (event.clientX !== 0 || event.clientY !== 0);
-    if (!hasPointerCoords) return;
+    if (!hasPointerCoords || !target) return;
 
-    if (target?.closest(NON_EMPTY_INTERACTIVE_SELECTOR)) {
+    if (
+      target.closest(NON_EMPTY_INTERACTIVE_SELECTOR) ||
+      hasDirectVisibleText(target) ||
+      isPointerInteractiveElement(target)
+    ) {
       return;
     }
 

@@ -612,7 +612,7 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     const bgStyle = document
       .getElementById('chat-messages-container')
       ?.getAttribute('style') || '';
-    expect(bgStyle).toContain('/assets/aistudio/f8aec97ce8f046ef5a23c6cd6e28ec37_89bbb7ad.jpg');
+    expect(bgStyle).toContain('/assets/chat-wallpaper.jpg');
     expect(bgStyle).toContain('#FAF4ED');
 
     // 10. Stickers drawer keeps button visible and shows Coming Soon ("قريبًا")

@@ -194,9 +194,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     const messagesList = wrapper.querySelector('#chat-messages-list');
 
     expect(scrollContainer).not.toBeNull();
-    expect(scrollContainer?.getAttribute('style')).toContain(
-      '/assets/aistudio/f8aec97ce8f046ef5a23c6cd6e28ec37_89bbb7ad.jpg'
-    );
+    expect(scrollContainer?.getAttribute('style')).toContain('/assets/chat-wallpaper.jpg');
     expect(notice).not.toBeNull();
     expect(messagesList).not.toBeNull();
     expect(scrollContainer?.contains(notice!)).toBe(true);
@@ -709,5 +707,61 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
 
     expect(document.getElementById('open-delete-account-modal-btn')).toBeNull();
     expect(document.getElementById('delete-account-confirm-backdrop')).toBeNull();
+  });
+
+  it('Storage fallback: uploadPetPhotosToStorage preserves compressed inline image when pet-photos bucket is missing, and uses publicUrl when bucket exists', async () => {
+    const uploadMock = vi.fn();
+    const getPublicUrlMock = vi.fn(() => ({
+      data: { publicUrl: 'https://cdn.example.com/storage/v1/object/public/pet-photos/u1/p1.jpg' },
+    }));
+
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => true,
+      getSupabaseClient: () => ({
+        storage: {
+          from: () => ({
+            upload: uploadMock,
+            getPublicUrl: getPublicUrlMock,
+          }),
+        },
+      }),
+    }));
+
+    const { uploadPetPhotosToStorage, uploadImageOrPassThrough, AVATARS_BUCKET } = await import(
+      '../src/services/supabaseStorageService.ts'
+    );
+
+    const sampleDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/';
+    const uid = '11111111-1111-4111-8111-111111111111';
+    const petId = '22222222-2222-4222-8222-222222222222';
+
+    // Case 1: Bucket not found on Supabase yet -> graceful fallback, zero blocker error
+    uploadMock.mockResolvedValueOnce({
+      error: { message: 'Bucket not found', statusCode: '404' },
+    });
+    const missingBucketRes = await uploadPetPhotosToStorage([sampleDataUrl], uid, petId);
+    expect(missingBucketRes.errorMessage).toBeUndefined();
+    expect(missingBucketRes.urls).toEqual([sampleDataUrl]);
+
+    // Case 2: Storage RLS policy missing on avatars -> graceful fallback
+    uploadMock.mockResolvedValueOnce({
+      error: { message: 'new row violates row-level security policy', statusCode: '403' },
+    });
+    const rlsFallbackRes = await uploadImageOrPassThrough({
+      bucket: AVATARS_BUCKET,
+      userId: uid,
+      source: sampleDataUrl,
+    });
+    expect(rlsFallbackRes.uploaded).toBe(true);
+    expect(rlsFallbackRes.errorMessage).toBeUndefined();
+    expect(rlsFallbackRes.url).toBe(sampleDataUrl);
+
+    // Case 3: Bucket provisioned -> returns Storage publicUrl
+    uploadMock.mockResolvedValueOnce({ error: null });
+    const uploadedRes = await uploadPetPhotosToStorage([sampleDataUrl], uid, petId);
+    expect(uploadedRes.errorMessage).toBeUndefined();
+    expect(uploadedRes.urls).toEqual([
+      'https://cdn.example.com/storage/v1/object/public/pet-photos/u1/p1.jpg',
+    ]);
   });
 });

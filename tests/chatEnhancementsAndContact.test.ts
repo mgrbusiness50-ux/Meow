@@ -445,13 +445,14 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
 
     const nameInput = document.getElementById('contact-sender-name') as HTMLInputElement | null;
     const emailInput = document.getElementById('contact-sender-email') as HTMLInputElement | null;
-    const categorySelect = document.getElementById('contact-category') as HTMLSelectElement | null;
+    const categoryInput = document.getElementById('contact-category') as HTMLInputElement | null;
     const attachInput = document.getElementById('contact-attachment-input') as HTMLInputElement | null;
     expect(nameInput?.readOnly).toBe(true);
     expect(nameInput?.value).toBe('ندى');
-    expect(emailInput?.readOnly).toBe(true);
+    expect(emailInput?.type).toBe('hidden');
     expect(emailInput?.value).toBe('nada@example.com');
-    expect(categorySelect).not.toBeNull();
+    expect(categoryInput?.type).toBe('hidden');
+    expect(categoryInput?.value).toBe('general');
     expect(attachInput).not.toBeNull();
 
     // Anti-spam duplicate & cooldown check on authenticated session
@@ -532,45 +533,93 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     petCard.className = 'pet-card';
     petCard.textContent = 'كارت أليف';
 
+    const petPhoto = document.createElement('img');
+    petPhoto.src = '/assets/meow-logo.png';
+
+    const galleryViewport = document.createElement('div');
+    galleryViewport.id = 'pet-gallery-viewport';
+    const gallerySlide = document.createElement('div');
+    galleryViewport.appendChild(gallerySlide);
+
+    const textParagraph = document.createElement('p');
+    textParagraph.textContent = 'كلام مكتوب داخل الصفحة';
+
+    const directTextDiv = document.createElement('div');
+    directTextDiv.textContent = 'نص مباشر';
+
+    const chatContainer = document.createElement('div');
+    chatContainer.id = 'chat-messages-container';
+    const chatList = document.createElement('div');
+    chatList.id = 'chat-messages-list';
+    const chatMsgRow = document.createElement('div');
+    chatMsgRow.setAttribute('data-msg-id', 'm1');
     const chatBubble = document.createElement('div');
     chatBubble.className = 'meow-bubble-out';
     chatBubble.textContent = 'رسالة';
+    chatMsgRow.appendChild(chatBubble);
+    chatList.appendChild(chatMsgRow);
+    chatContainer.appendChild(chatList);
 
     const moreDropdown = document.createElement('div');
     moreDropdown.className = 'meow-more-dropdown';
     moreDropdown.textContent = 'قائمة';
 
-    host.append(emptyBackdrop, otherBtn, textInput, petCard, chatBubble, moreDropdown);
+    host.append(
+      emptyBackdrop,
+      otherBtn,
+      textInput,
+      petCard,
+      petPhoto,
+      galleryViewport,
+      textParagraph,
+      directTextDiv,
+      chatContainer,
+      moreDropdown
+    );
     document.body.appendChild(host);
 
     attachHeaderEvents();
     setupGlobalInteractions();
 
-    // Interactive and content elements must NOT trigger audio or paw trail
-    [otherBtn, textInput, petCard, chatBubble, moreDropdown].forEach((el) => {
+    // Interactive, text, photo, gallery, and chat bubble elements must NOT trigger audio or paw trail
+    [
+      otherBtn,
+      textInput,
+      petCard,
+      petPhoto,
+      gallerySlide,
+      textParagraph,
+      directTextDiv,
+      chatBubble,
+      moreDropdown,
+    ].forEach((el) => {
       el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 80, clientY: 90 }));
     });
     expect(playSpy).not.toHaveBeenCalled();
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
 
-    // Logo click triggers soft audio AND header navigation, with ZERO paw prints
+    // Logo click triggers very soft audio AND header navigation, with ZERO paw prints
     const logoContainer = document.getElementById('header-logo-container');
     expect(logoContainer?.hasAttribute('data-meow-logo')).toBe(true);
     logoContainer?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 60, clientY: 40 }));
 
     expect(playSpy).toHaveBeenCalledTimes(1);
-    expect(createdAudios[0]?.volume).toBeLessThanOrEqual(0.3);
+    expect(createdAudios[0]?.volume).toBeLessThanOrEqual(0.1);
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
     expect(state.getCurrentTab()).toBe('mating');
 
-    // Empty-space click spawns paw trail without playing audio, and cleans up after 620ms
+    // Empty-space click in page AND empty space inside chat (next to bubble) spawn paw trails cleanly
     emptyBackdrop.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 120, clientY: 220 }));
     expect(playSpy).toHaveBeenCalledTimes(1);
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(1);
 
     vi.advanceTimersByTime(200);
-    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 160, clientY: 260 }));
+    chatMsgRow.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 140, clientY: 240 }));
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(2);
+
+    vi.advanceTimersByTime(200);
+    chatContainer.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 160, clientY: 260 }));
+    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(3);
 
     vi.advanceTimersByTime(650);
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);

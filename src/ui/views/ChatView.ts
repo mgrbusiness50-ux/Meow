@@ -69,9 +69,8 @@ let contextMenuState: {
 let activeContextMenuKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 const knownConvMsgCountMap = new Map<string, number>();
 
-export const CHAT_WALLPAPER_IMAGE_URL =
-  '/assets/aistudio/f8aec97ce8f046ef5a23c6cd6e28ec37_89bbb7ad.jpg';
-const CHAT_PAW_BACKDROP_STYLE = `background-color: #FAF4ED; background-image: linear-gradient(rgba(250, 244, 237, 0.32), rgba(250, 244, 237, 0.32)), url('${CHAT_WALLPAPER_IMAGE_URL}'); background-size: cover; background-position: center; background-repeat: no-repeat;`;
+export const CHAT_WALLPAPER_IMAGE_URL = '/assets/chat-wallpaper.jpg';
+const CHAT_PAW_BACKDROP_STYLE = `background-color: #FAF4ED; background-image: url('${CHAT_WALLPAPER_IMAGE_URL}'); background-size: cover; background-position: center; background-repeat: no-repeat;`;
 
 // Audio recording state
 let mediaRecorder: MediaRecorder | null = null;
