@@ -20,7 +20,6 @@ let pendingAvatarPreviewDataUrl = '';
 let isSavingAvatar = false;
 let isProcessingAvatarFile = false;
 let avatarErrorMessage = '';
-let isDeleteAccountModalOpen = false;
 let previousBodyOverflow: string | null = null;
 
 export function setProfileDrawerScrollLock(locked: boolean): void {
@@ -377,7 +376,6 @@ export function renderProfileSubModalsHtml(): string {
   return `
     ${renderActiveDrawerModal(user)}
     ${renderAvatarEditorModal(user)}
-    ${renderDeleteAccountConfirmModal(user)}
     ${renderDeletePetConfirmModal()}
     ${renderStatusChangeConfirmModal()}
     ${renderAdoptionActionConfirmModal()}
@@ -723,7 +721,7 @@ function renderProfileSideDrawer(
                   </div>
                   <div class="min-w-0">
                     <span class="text-sm font-black font-baloo text-brand-dark block leading-tight">إعدادات الحساب</span>
-                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">بيانات الحساب وإدارة الحذف</span>
+                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">بيانات الحساب المسجلة</span>
                   </div>
                 </div>
                 <i class="fa-solid fa-chevron-left text-[11px] text-brand-subtleGray group-hover:text-brand-orange transition"></i>
@@ -808,24 +806,6 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
                 <p><strong>رقم الهاتف:</strong> ${user.showPhoneInProfile ? escapeHtml(user.phone) : `${escapeHtml(user.phone)} (مخفي عن الآخرين)`}</p>
                 <p><strong>المحافظة / المدينة:</strong> ${escapeHtml(user.city)}</p>
                 <p><strong>إظهار رقم الهاتف في الملف الشخصي:</strong> ${user.showPhoneInProfile ? 'مفعل (ظاهر)' : 'مغلق افتراضياً (مخفي)'}</p>
-              </div>
-              <div class="p-4 rounded-[28px] bg-rose-50/80 border-2 border-rose-200 space-y-2.5 shadow-sm">
-                <div class="flex items-center justify-between gap-2">
-                  <div>
-                    <p class="text-sm font-black text-rose-800 m-0 font-baloo">منطقة الخطر — حذف الحساب</p>
-                    <p class="text-[11px] font-bold text-rose-700/85 m-0 mt-0.5 leading-relaxed">
-                      حذف نهائي للحساب بعد تأكيد البريد الإلكتروني عبر الخادم.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  id="open-delete-account-modal-btn"
-                  type="button"
-                  class="w-full h-11 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs sm:text-sm transition cursor-pointer active:scale-95 font-baloo flex items-center justify-center gap-2 shadow-sm"
-                >
-                  <i class="fa-solid fa-user-xmark"></i>
-                  <span>حذف الحساب نهائياً</span>
-                </button>
               </div>
               `
               : activeModalType === 'blocked'
@@ -1363,32 +1343,6 @@ export function attachProfileSubModalEvents(): void {
     });
   });
 
-  // Open Delete Account flow from Settings modal
-  const openDeleteAccBtn = document.getElementById('open-delete-account-modal-btn');
-  if (openDeleteAccBtn) {
-    openDeleteAccBtn.addEventListener('click', () => {
-      activeModalType = null;
-      isDeleteAccountModalOpen = true;
-      state.setCurrentTab('profile');
-    });
-  }
-
-  // Delete Account Gate Modal Events
-  const closeDeleteAccBtn = document.getElementById('close-delete-account-modal-btn');
-  const cancelDeleteAccBtn = document.getElementById('cancel-delete-account-modal-btn');
-  const deleteAccBackdrop = document.getElementById('delete-account-confirm-backdrop');
-  const closeDeleteAccountModal = () => {
-    isDeleteAccountModalOpen = false;
-    state.setCurrentTab('profile');
-  };
-  if (closeDeleteAccBtn) closeDeleteAccBtn.addEventListener('click', closeDeleteAccountModal);
-  if (cancelDeleteAccBtn) cancelDeleteAccBtn.addEventListener('click', closeDeleteAccountModal);
-  if (deleteAccBackdrop) {
-    deleteAccBackdrop.addEventListener('click', (e) => {
-      if (e.target === deleteAccBackdrop) closeDeleteAccountModal();
-    });
-  }
-
   // Avatar Editor Modal Events
   const avatarBackdrop = document.getElementById('avatar-editor-backdrop');
   const closeAvatarBtn = document.getElementById('close-avatar-editor-btn');
@@ -1688,60 +1642,6 @@ function renderAvatarEditorModal(user: ReturnType<typeof state.getUser>): string
                 : ''
           }
         </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderDeleteAccountConfirmModal(user: ReturnType<typeof state.getUser>): string {
-  if (!isDeleteAccountModalOpen) return '';
-
-  return `
-    <div id="delete-account-confirm-backdrop" class="fixed inset-0 z-[95] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in" dir="rtl">
-      <div class="bg-[#FFF9E9] dark:bg-[#27201B] w-full max-w-sm rounded-t-[32px] rounded-b-none sm:rounded-[32px] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border-2 border-b-0 sm:border-b-2 border-rose-300 shadow-2xl space-y-4 text-right animate-slide-up font-baloo text-[#2d221b] dark:text-white">
-        <div class="flex items-center justify-between gap-3 pb-3 border-b border-rose-200/70">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-11 h-11 rounded-2xl bg-rose-500/15 text-rose-600 flex items-center justify-center text-lg shrink-0 border border-rose-200">
-              <i class="fa-solid fa-triangle-exclamation"></i>
-            </div>
-            <div class="min-w-0">
-              <h3 class="text-base sm:text-lg font-black text-rose-800 dark:text-rose-300 m-0">حذف الحساب نهائياً</h3>
-              <p class="text-[11px] font-bold text-brand-subtleGray m-0 truncate">${escapeHtml(user.email || user.name)}</p>
-            </div>
-          </div>
-          <button
-            id="close-delete-account-modal-btn"
-            type="button"
-            aria-label="إغلاق"
-            class="w-9 h-9 rounded-full bg-white border border-brand-peachBorder text-brand-dark flex items-center justify-center cursor-pointer shrink-0"
-          >
-            <i class="fa-solid fa-xmark text-sm"></i>
-          </button>
-        </div>
-
-        <div class="p-3.5 rounded-2xl bg-white border border-rose-200 space-y-2 text-xs font-bold leading-relaxed">
-          <p class="text-rose-800 font-black m-0">
-            تنبيه مهم: هذا الإجراء نهائي ولا يمكن التراجع عنه.
-          </p>
-          <p class="text-brand-subtleGray m-0">
-            عند إتمام حذف الحساب سيتم حذف بياناتك الشخصية وإعلانات حيواناتك وطلبات التواصل، وإخفاء هويتك في المحادثات السابقة لحفظ سجل الطرف الآخر.
-          </p>
-        </div>
-
-        <div id="delete-account-backend-notice" class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs font-bold text-amber-900 leading-relaxed">
-          <p class="font-black m-0">يتطلب تفعيل خدمة الخادم والتحقق عبر البريد (OTP)</p>
-          <p class="m-0 text-[11px]">
-            لضمان أمان الحذف النهائي دون الثغرات المحلية، يتطلب الحذف تفعيل Edge Function مخصصة وإجراءات SQL لإخفاء البيانات والتحقق بكود البريد الإلكتروني على الخادم.
-          </p>
-        </div>
-
-        <button
-          id="cancel-delete-account-modal-btn"
-          type="button"
-          class="w-full h-11 rounded-2xl bg-white hover:bg-brand-cream border-2 border-brand-peachBorder text-brand-dark font-black text-sm transition cursor-pointer active:scale-95 font-baloo"
-        >
-          رجوع
-        </button>
       </div>
     </div>
   `;

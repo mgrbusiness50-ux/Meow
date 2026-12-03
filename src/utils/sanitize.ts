@@ -87,6 +87,22 @@ export function sanitizeAudioSrc(rawUrl: unknown): string {
   return '';
 }
 
+export function sanitizeVideoSrc(rawUrl: unknown): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const proto = parsed.protocol.toLowerCase();
+    if (proto === 'https:' || proto === 'http:' || proto === 'blob:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 export function sanitizeTelUrl(phone: unknown): string {
   if (typeof phone !== 'string') return '#';
   const cleaned = phone.trim().replace(/[^\d+]/g, '');
@@ -98,7 +114,7 @@ export function sanitizeTelUrl(phone: unknown): string {
   return `tel:${normalized}`;
 }
 
-export type UploadFileKind = 'image' | 'audio' | 'document';
+export type UploadFileKind = 'image' | 'audio' | 'video' | 'document';
 
 const UPLOAD_RULES: Record<
   UploadFileKind,
@@ -126,6 +142,12 @@ const UPLOAD_RULES: Record<
     mimeExact: [],
     labelAr: 'المقطع الصوتي (بحد أقصى 10 ميجابايت)',
   },
+  video: {
+    maxBytes: 25 * 1024 * 1024,
+    mimePrefixes: [],
+    mimeExact: ['video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp'],
+    labelAr: 'الفيديو (MP4 / WEBM / MOV بحد أقصى 25 ميجابايت)',
+  },
   document: {
     maxBytes: 10 * 1024 * 1024,
     mimePrefixes: [],
@@ -135,13 +157,17 @@ const UPLOAD_RULES: Record<
       'image/png',
       'image/webp',
       'application/pdf',
+      'application/msword',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'text/plain',
     ],
-    labelAr: 'المرفق (صورة أو PDF أو نص بحد أقصى 10 ميجابايت)',
+    labelAr: 'المرفق (PDF / Word / نص بحد أقصى 10 ميجابايت)',
   },
 };
 
 const SAFE_IMAGE_EXTENSIONS_RE = /\.(?:jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i;
+const SAFE_VIDEO_EXTENSIONS_RE = /\.(?:mp4|webm|mov|m4v|3gp)$/i;
+const SAFE_DOCUMENT_EXTENSIONS_RE = /\.(?:pdf|doc|docx|txt)$/i;
 
 export function validateUploadedFile(
   file: Pick<File, 'type' | 'size' | 'name'> | null | undefined,
@@ -162,13 +188,20 @@ export function validateUploadedFile(
     };
   }
   const mime = (file.type || '').toLowerCase().trim();
+  const fileName = (file.name || '').trim();
   const isUnknownMobileMime = mime === '' || mime === 'application/octet-stream';
   const imageExtensionAllowed =
-    kind === 'image' && isUnknownMobileMime && SAFE_IMAGE_EXTENSIONS_RE.test((file.name || '').trim());
+    kind === 'image' && isUnknownMobileMime && SAFE_IMAGE_EXTENSIONS_RE.test(fileName);
+  const videoExtensionAllowed =
+    kind === 'video' && isUnknownMobileMime && SAFE_VIDEO_EXTENSIONS_RE.test(fileName);
+  const docExtensionAllowed =
+    kind === 'document' && isUnknownMobileMime && SAFE_DOCUMENT_EXTENSIONS_RE.test(fileName);
   const mimeAllowed =
     (mime && rules.mimeExact.includes(mime)) ||
     (mime && rules.mimePrefixes.some((p) => mime.startsWith(p))) ||
-    imageExtensionAllowed;
+    imageExtensionAllowed ||
+    videoExtensionAllowed ||
+    docExtensionAllowed;
 
   if (!mimeAllowed) {
     return {

@@ -15,6 +15,7 @@ import {
   sanitizeImageSrc,
   sanitizeTelUrl,
   sanitizeUrl,
+  sanitizeVideoSrc,
   validateUploadedFile,
 } from '../../utils/sanitize.ts';
 import {
@@ -32,7 +33,7 @@ let lastRenderedChatRoomId: string | null = null;
 let previewChatImageUrl: string | null = null;
 let previewChatImageMsgId: string | null = null;
 let pendingChatAttachment: {
-  type: 'image' | 'file';
+  type: 'image' | 'video' | 'file';
   fileUrl: string;
   fileName: string;
   fileSize: string;
@@ -45,6 +46,12 @@ let isStickerSearchOpen = false;
 let stickerSearchQuery = '';
 let activeStickerTab: 'all' | 'recent' | 'favorites' | 'custom' = 'all';
 let activeReplyTarget: ChatMessageReply | null = null;
+let editingMessageState: {
+  msgId: string;
+  text: string;
+  isSaving?: boolean;
+  errorMessage?: string;
+} | null = null;
 let inRoomSearchOpen = false;
 let inRoomSearchQuery = '';
 let firstUnreadMsgId: string | null = null;
@@ -52,6 +59,7 @@ let userIsNearBottom = true;
 let justSentMessageFlag = false;
 let contextMenuState: {
   msgId: string;
+  canEdit: boolean;
   canCopy: boolean;
   canDelete: boolean;
   confirmDelete: boolean;
@@ -65,7 +73,7 @@ const knownConvMsgCountMap = new Map<string, number>();
 const ASYMMETRIC_PAW_SVG = encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
     <!-- وجه قطة بخطوط رفيعة -->
-    <g transform="translate(26,22) rotate(-12)" fill="none" stroke="#B46934" stroke-opacity="0.085" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(26,22) rotate(-12)" fill="none" stroke="#B46934" stroke-opacity="0.06" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
       <path d="M6 12 L8 4 L13 9 H19 L24 4 L26 12 C28 15 27 21 16 23 C5 21 4 15 6 12 Z"/>
       <circle cx="12" cy="14" r="0.9"/><circle cx="20" cy="14" r="0.9"/>
       <path d="M14.5 17 L16 18.2 L17.5 17"/>
@@ -73,7 +81,7 @@ const ASYMMETRIC_PAW_SVG = encodeURIComponent(
     </g>
 
     <!-- وجه كلب لطيف بخطوط رفيعة -->
-    <g transform="translate(184,22) rotate(14)" fill="none" stroke="#E67E22" stroke-opacity="0.085" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(184,22) rotate(14)" fill="none" stroke="#E67E22" stroke-opacity="0.055" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
       <path d="M9 10 C6 10 4 14 5 18 C6 20 8 19 8.5 17"/>
       <path d="M23 10 C26 10 28 14 27 18 C26 20 24 19 23.5 17"/>
       <path d="M9 10 C11 7 21 7 23 10 L23 18 C23 22 19 24 16 24 C13 24 9 22 9 18 Z"/>
@@ -82,38 +90,38 @@ const ASYMMETRIC_PAW_SVG = encodeURIComponent(
     </g>
 
     <!-- كرة خيط صوف لعبة للقطط -->
-    <g transform="translate(260,82) rotate(10)" fill="none" stroke="#B46934" stroke-opacity="0.085" stroke-width="1.3" stroke-linecap="round">
+    <g transform="translate(260,82) rotate(10)" fill="none" stroke="#B46934" stroke-opacity="0.06" stroke-width="1.25" stroke-linecap="round">
       <circle cx="13" cy="13" r="10"/>
       <path d="M5 10 C10 8 16 9 21 14 M4 16 C10 15 16 17 20 20 M9 22 C13 18 17 13 20 7 M22 20 C26 22 28 21 30 18"/>
     </g>
 
     <!-- عظمة طعام ومستلزمات -->
-    <g transform="translate(108,84) rotate(-18)" fill="none" stroke="#E67E22" stroke-opacity="0.08" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(108,84) rotate(-18)" fill="none" stroke="#E67E22" stroke-opacity="0.055" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
       <path d="M7 6 A3 3 0 1 1 7 11 L21 11 A3 3 0 1 1 21 6 A3 3 0 1 1 21 11 L21 11 A3 3 0 1 1 21 16 L7 16 A3 3 0 1 1 7 11 A3 3 0 1 1 7 6 Z"/>
     </g>
 
     <!-- طبق طعام حيوانات أليفة -->
-    <g transform="translate(142,172) rotate(-7)" fill="none" stroke="#B46934" stroke-opacity="0.085" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(142,172) rotate(-7)" fill="none" stroke="#B46934" stroke-opacity="0.06" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
       <ellipse cx="16" cy="10" rx="9" ry="2.4"/>
       <path d="M7 10 L4 20 C3.7 21.2 4.5 22 6 22 H26 C27.5 22 28.3 21.2 28 20 L25 10"/>
       <path d="M12 16.5 H20"/>
     </g>
 
     <!-- أثر قدم رقيق -->
-    <g transform="translate(46,162) rotate(-22)" fill="none" stroke="#E67E22" stroke-opacity="0.08" stroke-width="1.3">
+    <g transform="translate(46,162) rotate(-22)" fill="none" stroke="#E67E22" stroke-opacity="0.055" stroke-width="1.25">
       <circle cx="6" cy="8" r="1.8"/><circle cx="11" cy="5.5" r="1.8"/><circle cx="16" cy="6.5" r="1.8"/><circle cx="19.5" cy="10" r="1.6"/>
       <path d="M13 11.5 C10 11.5 7.8 13.5 7.8 16 C7.8 18.2 9.8 19.6 12.8 19.6 C15.8 19.6 17.8 18.2 17.8 16 C17.8 13.5 16 11.5 13 11.5 Z"/>
     </g>
 
     <!-- فأرة لعبة للقطط -->
-    <g transform="translate(226,222) rotate(-20)" fill="none" stroke="#B46934" stroke-opacity="0.085" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(226,222) rotate(-20)" fill="none" stroke="#B46934" stroke-opacity="0.06" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
       <ellipse cx="13" cy="14" rx="8.5" ry="5"/>
       <circle cx="8.5" cy="8.5" r="2.3"/><circle cx="12.5" cy="8.2" r="2.1"/>
       <path d="M21.5 14 C25 14 27 11 29.5 12"/>
     </g>
 
     <!-- جرس طوق -->
-    <g transform="translate(88,252) rotate(14)" fill="none" stroke="#E67E22" stroke-opacity="0.085" stroke-width="1.3" stroke-linecap="round">
+    <g transform="translate(88,252) rotate(14)" fill="none" stroke="#E67E22" stroke-opacity="0.055" stroke-width="1.25" stroke-linecap="round">
       <circle cx="12" cy="13" r="7.5"/>
       <circle cx="12" cy="4" r="2"/>
       <path d="M7.5 13.5 H16.5"/>
@@ -121,7 +129,7 @@ const ASYMMETRIC_PAW_SVG = encodeURIComponent(
     </g>
 
     <!-- سمكة لعبة صغيرة -->
-    <g transform="translate(254,154) rotate(22)" fill="none" stroke="#E67E22" stroke-opacity="0.08" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(254,154) rotate(22)" fill="none" stroke="#E67E22" stroke-opacity="0.055" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
       <path d="M4 12 C8 7 15 7 19 12 C15 17 8 17 4 12 Z"/>
       <path d="M19 12 L24 8.5 V15.5 Z"/>
       <circle cx="9" cy="11.5" r="0.8"/>
@@ -853,9 +861,31 @@ function formatMessageTextWithLinks(text: string, isUser: boolean): string {
   return result;
 }
 
+function canEditChatMessage(msg: ChatMessage | undefined): boolean {
+  return Boolean(
+    msg &&
+      msg.isFromUser &&
+      msg.senderId !== 'system' &&
+      !msg.deletedAt &&
+      (!msg.type || msg.type === 'text') &&
+      msg.localStatus !== 'sending'
+  );
+}
+
+function revokePreviewBlobUrl(url?: string | null): void {
+  if (url && url.startsWith('blob:') && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore object URL revoke failures
+    }
+  }
+}
+
 function getMessagePreviewSnippet(msg: ChatMessage): string {
   if (msg.deletedAt) return 'اتمسحت الرسالة دي';
   if (msg.type === 'image') return msg.text ? `📷 ${msg.text}` : '📷 صورة';
+  if (msg.type === 'video') return msg.text ? `🎬 ${msg.text}` : '🎬 فيديو';
   if (msg.type === 'audio') return '🎤 رسالة صوتية';
   if (msg.type === 'sticker') return `🎭 ${msg.stickerTitle || 'ملصق'}`;
   if (msg.type === 'file') return `📎 ${msg.fileName || 'ملف مرفق'}`;
@@ -959,6 +989,60 @@ function renderReplyPreviewBarHtml(): string {
   `;
 }
 
+function renderEditMessageBarHtml(): string {
+  if (!editingMessageState) {
+    return `<div id="chat-edit-bar" class="hidden"></div>`;
+  }
+  const { text, isSaving, errorMessage } = editingMessageState;
+  return `
+    <div id="chat-edit-bar" class="pointer-events-auto bg-[#FFF9E9]/98 dark:bg-[#27201B]/98 backdrop-blur-md border-2 border-brand-orange/80 dark:border-warm-darkBorder border-r-4 border-r-brand-orange rounded-2xl px-3.5 py-2.5 shadow-sm animate-fade-in space-y-2" dir="rtl">
+      <div class="flex items-center justify-between gap-2">
+        <span class="inline-flex items-center gap-1.5 text-[11px] font-black text-brand-orange font-baloo">
+          <i class="fa-solid fa-pen text-[10px]"></i>
+          <span>تعديل الرسالة</span>
+        </span>
+        <button
+          id="chat-cancel-edit-btn"
+          type="button"
+          aria-label="إلغاء تعديل الرسالة"
+          ${isSaving ? 'disabled' : ''}
+          class="w-7 h-7 rounded-full bg-black/5 dark:bg-white/10 text-brand-dark dark:text-white hover:text-red-500 flex items-center justify-center text-xs cursor-pointer shrink-0"
+        >
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      ${
+        errorMessage
+          ? `<p id="chat-edit-error-msg" class="text-[11px] font-bold text-red-600 m-0">${escapeHtml(errorMessage)}</p>`
+          : '<p id="chat-edit-error-msg" class="hidden"></p>'
+      }
+      <div class="flex items-center gap-2">
+        <input
+          id="chat-edit-input"
+          type="text"
+          value="${escapeAttr(text)}"
+          placeholder="اكتب النص المعدّل..."
+          maxlength="4000"
+          ${isSaving ? 'disabled' : ''}
+          class="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-sm font-bold text-brand-dark dark:text-white placeholder-brand-subtleGray focus:outline-none focus:border-brand-orange font-baloo"
+          autocomplete="off"
+        />
+        <button
+          id="chat-confirm-edit-btn"
+          type="button"
+          ${isSaving ? 'disabled' : ''}
+          class="h-10 px-4 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white text-xs font-black shadow-soft flex items-center justify-center gap-1.5 transition active:scale-95 ${
+            isSaving ? 'opacity-75 cursor-wait' : 'cursor-pointer'
+          } shrink-0 font-baloo"
+        >
+          <span>${isSaving ? 'جاري الحفظ...' : 'حفظ'}</span>
+          <i class="fa-solid ${isSaving ? 'fa-spinner fa-spin' : 'fa-check'} text-[11px]"></i>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 function getPinnedPrivacySystemMessage(conv: Conversation): ChatMessage | undefined {
   return conv.messages.find(
     (m) =>
@@ -1029,9 +1113,11 @@ function renderChatMessagesListHtml(
 
       const isUser = msg.isFromUser;
       const isDeleted = Boolean(msg.deletedAt);
+      const canEdit = canEditChatMessage(msg);
       const prevMsg = idx > 0 ? conv.messages[idx - 1] : undefined;
       const isGrouped = isSameSenderGrouped(prevMsg, msg);
       const safeImgUrl = msg.fileUrl ? sanitizeImageSrc(msg.fileUrl, SAFE_FALLBACK_PET_SVG) : '';
+      const safeVideoUrl = msg.fileUrl ? sanitizeVideoSrc(msg.fileUrl) : '';
       const safeDownloadUrl = msg.fileUrl ? sanitizeUrl(msg.fileUrl, '') : '';
       const safeAudioUrl = sanitizeAudioSrc(msg.audioBlobUrl || msg.fileUrl || '');
       const safeStickerUrl = msg.stickerUrl ? sanitizeImageSrc(msg.stickerUrl, SAFE_FALLBACK_PET_SVG) : '';
@@ -1138,6 +1224,24 @@ function renderChatMessagesListHtml(
                   }
 
                   ${
+                    msg.type === 'video' && safeVideoUrl
+                      ? `
+                        <div class="rounded-xl overflow-hidden mb-1.5 border ${isUser ? 'border-white/25' : 'border-brand-peachBorder/40'} bg-black">
+                          <video
+                            controls
+                            playsinline
+                            preload="metadata"
+                            data-chat-video-msg-id="${escapeAttr(msg.id)}"
+                            src="${escapeAttr(safeVideoUrl)}"
+                            class="chat-msg-video-player w-full max-h-64 bg-black rounded-xl"
+                          ></video>
+                        </div>
+                        ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed select-text">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
+                      `
+                      : ''
+                  }
+
+                  ${
                     msg.type === 'file'
                       ? `
                         <div class="flex items-center gap-2.5 p-2 rounded-xl ${isUser ? 'bg-black/15 border border-white/20' : 'bg-black/5 dark:bg-white/5 border border-brand-peachBorder/40'} mb-1">
@@ -1220,6 +1324,11 @@ function renderChatMessagesListHtml(
 
             <!-- Timestamp & Status Ticks -->
             <div class="flex items-center justify-end gap-1.5 mt-1 -mb-0.5 text-[11px] ${isUser ? 'text-white/85' : 'text-brand-subtleGray dark:text-[#A89F91]'} font-bold select-none">
+              ${
+                msg.editedAt && !isDeleted
+                  ? '<span class="chat-msg-edited-badge text-[10px] opacity-85">تم التعديل •</span>'
+                  : ''
+              }
               <span>${escapeHtml(msg.timestamp)}</span>
               ${statusIndicatorHtml}
             </div>
@@ -1249,6 +1358,21 @@ function renderChatMessagesListHtml(
                           aria-label="نسخ النص"
                         >
                           <i class="fa-regular fa-copy text-[11px]"></i>
+                        </button>
+                      `
+                      : ''
+                  }
+                  ${
+                    canEdit
+                      ? `
+                        <button
+                          type="button"
+                          data-edit-msg-id="${escapeAttr(msg.id)}"
+                          class="chat-msg-edit-btn w-7 h-7 rounded-full bg-white/85 dark:bg-[#27201B]/85 border border-brand-peachBorder/60 dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD] hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90"
+                          title="تعديل"
+                          aria-label="تعديل الرسالة"
+                        >
+                          <i class="fa-solid fa-pen text-[11px]"></i>
                         </button>
                       `
                       : ''
@@ -1378,17 +1502,27 @@ function renderMediaPreviewModalHtml(): string {
                 <img src="${escapeAttr(sanitizeImageSrc(pendingChatAttachment.fileUrl, SAFE_FALLBACK_PET_SVG))}" alt="${escapeAttr(pendingChatAttachment.fileName)}" class="max-w-full max-h-[46dvh] object-contain" />
               </div>
             `
-            : `
-              <div class="flex items-center gap-3 p-3.5 rounded-2xl bg-white dark:bg-[#1E1713] border border-brand-peachBorder dark:border-warm-darkBorder">
-                <div class="w-11 h-11 rounded-xl bg-brand-orange/15 text-brand-orange flex items-center justify-center shrink-0">
-                  <i class="fa-solid fa-file-lines text-xl"></i>
+            : pendingChatAttachment.type === 'video'
+              ? `
+                <div class="rounded-2xl overflow-hidden bg-black border border-brand-peachBorder/60 dark:border-warm-darkBorder flex items-center justify-center max-h-[46dvh]">
+                  <video controls playsinline class="max-w-full max-h-[46dvh] bg-black" src="${escapeAttr(sanitizeVideoSrc(pendingChatAttachment.fileUrl))}"></video>
                 </div>
-                <div class="min-w-0 flex-1 text-right">
-                  <p class="text-sm font-black text-brand-dark dark:text-white truncate m-0 font-baloo">${escapeHtml(pendingChatAttachment.fileName)}</p>
-                  <span class="text-xs font-bold text-brand-subtleGray dark:text-[#A89F91]">${escapeHtml(pendingChatAttachment.fileSize)}</span>
+                <div class="flex items-center justify-between gap-2 px-1 text-xs font-bold text-brand-subtleGray">
+                  <span class="truncate font-baloo text-brand-dark dark:text-white">${escapeHtml(pendingChatAttachment.fileName)}</span>
+                  <span class="shrink-0">${escapeHtml(pendingChatAttachment.fileSize)}</span>
                 </div>
-              </div>
-            `
+              `
+              : `
+                <div class="flex items-center gap-3 p-3.5 rounded-2xl bg-white dark:bg-[#1E1713] border border-brand-peachBorder dark:border-warm-darkBorder">
+                  <div class="w-11 h-11 rounded-xl bg-brand-orange/15 text-brand-orange flex items-center justify-center shrink-0">
+                    <i class="fa-solid fa-file-lines text-xl"></i>
+                  </div>
+                  <div class="min-w-0 flex-1 text-right">
+                    <p class="text-sm font-black text-brand-dark dark:text-white truncate m-0 font-baloo">${escapeHtml(pendingChatAttachment.fileName)}</p>
+                    <span class="text-xs font-bold text-brand-subtleGray dark:text-[#A89F91]">${escapeHtml(pendingChatAttachment.fileSize)}</span>
+                  </div>
+                </div>
+              `
         }
 
         <div
@@ -1478,8 +1612,10 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
     isGroupDetailsExpanded = false;
     previewChatImageUrl = null;
     previewChatImageMsgId = null;
+    revokePreviewBlobUrl(pendingChatAttachment?.fileUrl);
     pendingChatAttachment = null;
     activeReplyTarget = null;
+    editingMessageState = null;
     inRoomSearchOpen = false;
     inRoomSearchQuery = '';
     firstUnreadMsgId = null;
@@ -1793,7 +1929,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
         type="file" 
         id="chat-file-picker" 
         class="hidden" 
-        accept="image/*,application/pdf,.doc,.docx"
+        accept="image/*,video/mp4,video/webm,video/quicktime,application/pdf,.doc,.docx,.txt"
       />
 
       <!-- Hidden File Input for Custom Sticker Creation (kept dormant while Coming Soon) -->
@@ -1807,7 +1943,9 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
 
       <!-- Detached Floating Bubble Composer & Floating Audio/Sticker Drawers -->
       <footer class="shrink-0 px-3 pt-1.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] z-40 pointer-events-none flex flex-col gap-2 bg-transparent">
-        
+        <div id="chat-edit-bar-slot">
+          ${renderEditMessageBarHtml()}
+        </div>
         <div id="chat-reply-preview-slot">
           ${renderReplyPreviewBarHtml()}
         </div>
@@ -2260,6 +2398,85 @@ function updateReplyPreviewBarInPlace(): void {
   }
 }
 
+function updateEditMessageBarInPlace(conv?: Conversation | null): void {
+  const slot = document.getElementById('chat-edit-bar-slot');
+  if (!slot) return;
+  slot.innerHTML = renderEditMessageBarHtml();
+  if (!editingMessageState) return;
+
+  const activeConv = conv || state.getActiveConversation();
+  const editInput = document.getElementById('chat-edit-input') as HTMLInputElement | null;
+  const confirmBtn = document.getElementById('chat-confirm-edit-btn') as HTMLButtonElement | null;
+  const cancelBtn = document.getElementById('chat-cancel-edit-btn') as HTMLButtonElement | null;
+
+  const cancelEdit = () => {
+    if (editingMessageState?.isSaving) return;
+    editingMessageState = null;
+    updateEditMessageBarInPlace(activeConv);
+  };
+
+  const submitEdit = async () => {
+    if (!editingMessageState || editingMessageState.isSaving || !activeConv) return;
+    const nextText = (editInput?.value ?? editingMessageState.text).trim();
+    if (!nextText) {
+      editingMessageState = {
+        ...editingMessageState,
+        text: editInput?.value ?? editingMessageState.text,
+        errorMessage: 'لا يمكن حفظ رسالة فارغة.',
+      };
+      updateEditMessageBarInPlace(activeConv);
+      document.getElementById('chat-edit-input')?.focus();
+      return;
+    }
+
+    editingMessageState = {
+      ...editingMessageState,
+      text: nextText,
+      isSaving: true,
+      errorMessage: undefined,
+    };
+    updateEditMessageBarInPlace(activeConv);
+
+    const res = await state.editMessage(activeConv.id, editingMessageState.msgId, nextText);
+    if (!res.success) {
+      if (editingMessageState) {
+        editingMessageState = {
+          ...editingMessageState,
+          isSaving: false,
+          errorMessage: res.errorMessage || 'تعذر تعديل الرسالة، حاول مرة أخرى.',
+        };
+        updateEditMessageBarInPlace(activeConv);
+        document.getElementById('chat-edit-input')?.focus();
+      }
+      return;
+    }
+
+    editingMessageState = null;
+    updateEditMessageBarInPlace(activeConv);
+    showMobileToast('تم تعديل الرسالة', 'success', 1500);
+  };
+
+  cancelBtn?.addEventListener('click', cancelEdit);
+  confirmBtn?.addEventListener('click', () => {
+    void submitEdit();
+  });
+  editInput?.addEventListener('input', () => {
+    if (editingMessageState) {
+      editingMessageState.text = editInput.value;
+      editingMessageState.errorMessage = undefined;
+    }
+  });
+  editInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void submitEdit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelEdit();
+    }
+  });
+}
+
 function updateMediaPreviewSlotInPlace(): void {
   const slot = document.getElementById('chat-media-preview-slot');
   if (!slot) return;
@@ -2399,6 +2616,23 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   });
 
+  // Video signed URL fallback on broken/expired source
+  scope.querySelectorAll<HTMLVideoElement>('.chat-msg-video-player').forEach((videoEl) => {
+    videoEl.addEventListener('error', () => {
+      if (videoEl.dataset.refreshedUrl === '1') return;
+      videoEl.dataset.refreshedUrl = '1';
+      const msgId = videoEl.getAttribute('data-chat-video-msg-id');
+      if (msgId) {
+        void state.ensureMessageMediaUrl(conv.id, msgId).then((signed) => {
+          const safe = signed ? sanitizeVideoSrc(signed) : '';
+          if (safe) {
+            videoEl.src = safe;
+          }
+        });
+      }
+    });
+  });
+
   // Retry failed message
   scope.querySelectorAll<HTMLButtonElement>('.chat-retry-msg-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -2439,6 +2673,33 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   });
 
+  // Edit button on own text message
+  scope.querySelectorAll<HTMLButtonElement>('.chat-msg-edit-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const msgId = btn.getAttribute('data-edit-msg-id');
+      const targetMsg = conv.messages.find((m) => m.id === msgId);
+      if (!canEditChatMessage(targetMsg) || !targetMsg) return;
+      editingMessageState = {
+        msgId: targetMsg.id,
+        text: targetMsg.text || '',
+      };
+      activeReplyTarget = null;
+      updateReplyPreviewBarInPlace();
+      updateEditMessageBarInPlace(conv);
+      const editInput = document.getElementById('chat-edit-input') as HTMLInputElement | null;
+      if (editInput) {
+        editInput.focus();
+        const len = editInput.value.length;
+        try {
+          editInput.setSelectionRange(len, len);
+        } catch {
+          // Ignore selection range errors
+        }
+      }
+    });
+  });
+
   // Soft-delete own message
   scope.querySelectorAll<HTMLButtonElement>('.chat-msg-delete-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -2465,7 +2726,7 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   });
 
-  // Long-press on message opens WhatsApp-style Copy / Delete context menu
+  // Long-press on message opens WhatsApp-style Copy / Edit / Delete context menu
   scope.querySelectorAll<HTMLElement>('#chat-messages-list > [data-msg-id]').forEach((row) => {
     const triggerMenuForRow = (anchorX?: number, anchorY?: number) => {
       const msgId = row.getAttribute('data-msg-id');
@@ -2473,14 +2734,16 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
       const targetMsg = conv.messages.find((m) => m.id === msgId);
       if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
       const canCopy = Boolean(targetMsg.text?.trim());
+      const canEdit = canEditChatMessage(targetMsg);
       const canDelete = Boolean(targetMsg.isFromUser);
-      if (!canCopy && !canDelete) return;
+      if (!canCopy && !canEdit && !canDelete) return;
 
       const rect = row.getBoundingClientRect();
       const x = anchorX ?? (targetMsg.isFromUser ? rect.right - 90 : rect.left + 90);
       const y = anchorY ?? rect.top + Math.min(rect.height / 2, 36);
       openMessageContextMenu(conv, {
         msgId: targetMsg.id,
+        canEdit,
         canCopy,
         canDelete,
         x,
@@ -2503,9 +2766,10 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
 
 function renderMessageContextMenuHtml(): string {
   if (!contextMenuState) return '';
-  const { canCopy, canDelete, confirmDelete, x, y } = contextMenuState;
+  const { canEdit, canCopy, canDelete, confirmDelete, x, y } = contextMenuState;
   const menuW = 176;
-  const menuH = confirmDelete ? 96 : canCopy && canDelete ? 96 : 52;
+  const actionCount = (canEdit ? 1 : 0) + (canCopy ? 1 : 0) + (canDelete ? 1 : 0);
+  const menuH = confirmDelete ? 96 : Math.max(52, actionCount * 44 + 12);
   const vw = typeof window !== 'undefined' ? window.innerWidth || 420 : 420;
   const vh = typeof window !== 'undefined' ? window.innerHeight || 760 : 760;
   const clampedLeft = Math.max(12, Math.min(x - menuW / 2, vw - menuW - 12));
@@ -2544,6 +2808,20 @@ function renderMessageContextMenuHtml(): string {
             </div>
           `
           : `
+            ${
+              canEdit
+                ? `
+                  <button
+                    type="button"
+                    data-context-action="edit"
+                    class="w-full h-10 px-3 rounded-xl hover:bg-brand-orange/10 text-brand-dark dark:text-white text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
+                  >
+                    <span>تعديل</span>
+                    <i class="fa-solid fa-pen text-brand-orange text-sm"></i>
+                  </button>
+                `
+                : ''
+            }
             ${
               canCopy
                 ? `
@@ -2591,7 +2869,7 @@ function dismissMessageContextMenu(): void {
 
 function openMessageContextMenu(
   conv: Conversation,
-  opts: { msgId: string; canCopy: boolean; canDelete: boolean; x: number; y: number }
+  opts: { msgId: string; canEdit: boolean; canCopy: boolean; canDelete: boolean; x: number; y: number }
 ): void {
   contextMenuState = {
     ...opts,
@@ -2632,7 +2910,27 @@ function updateMessageContextMenuInPlace(conv: Conversation): void {
       if (!currentState) return;
       const targetMsg = conv.messages.find((m) => m.id === currentState.msgId);
 
-      if (action === 'copy') {
+      if (action === 'edit') {
+        dismissMessageContextMenu();
+        if (!canEditChatMessage(targetMsg) || !targetMsg) return;
+        editingMessageState = {
+          msgId: targetMsg.id,
+          text: targetMsg.text || '',
+        };
+        activeReplyTarget = null;
+        updateReplyPreviewBarInPlace();
+        updateEditMessageBarInPlace(conv);
+        const editInput = document.getElementById('chat-edit-input') as HTMLInputElement | null;
+        if (editInput) {
+          editInput.focus();
+          const len = editInput.value.length;
+          try {
+            editInput.setSelectionRange(len, len);
+          } catch {
+            // Ignore selection range errors
+          }
+        }
+      } else if (action === 'copy') {
         const text = targetMsg?.text?.trim() || '';
         if (text) copyTextToClipboard(text);
         dismissMessageContextMenu();
@@ -2666,6 +2964,7 @@ function attachMediaPreviewModalEvents(): void {
 
   const dismissPendingMedia = () => {
     if (pendingChatAttachment?.isSending) return;
+    revokePreviewBlobUrl(pendingChatAttachment?.fileUrl);
     pendingChatAttachment = null;
     if (filePicker) filePicker.value = '';
     updateMediaPreviewSlotInPlace();
@@ -2716,6 +3015,43 @@ function attachMediaPreviewModalEvents(): void {
           return;
         }
 
+        pendingChatAttachment = null;
+        activeReplyTarget = null;
+        justSentMessageFlag = true;
+        updateReplyPreviewBarInPlace();
+        updateMediaPreviewSlotInPlace();
+        setTimeout(() => scrollChatToBottom(), 60);
+        return;
+      }
+
+      if (
+        (pendingChatAttachment.type === 'video' || pendingChatAttachment.type === 'file') &&
+        pendingChatAttachment.pendingFile
+      ) {
+        const attachmentUrlToRevoke = pendingChatAttachment.fileUrl;
+        pendingChatAttachment.isSending = true;
+        pendingChatAttachment.errorMessage = undefined;
+        updateMediaPreviewSlotInPlace();
+
+        const res = await state.sendChatFileAttachmentAsync({
+          conversationId: conv.id,
+          file: pendingChatAttachment.pendingFile,
+          kind: pendingChatAttachment.type,
+          caption,
+          replyTo: activeReplyTarget ?? undefined,
+        });
+
+        if (!res.success) {
+          if (pendingChatAttachment) {
+            pendingChatAttachment.isSending = false;
+            pendingChatAttachment.errorMessage =
+              res.errorMessage || 'تعذر رفع وإرسال المرفق، جرب تاني.';
+          }
+          updateMediaPreviewSlotInPlace();
+          return;
+        }
+
+        revokePreviewBlobUrl(attachmentUrlToRevoke);
         pendingChatAttachment = null;
         activeReplyTarget = null;
         justSentMessageFlag = true;
@@ -2919,6 +3255,14 @@ export function patchActiveChatRoomInPlace(): boolean {
     pinnedSlot.outerHTML = renderPinnedPrivacyNoticeHtml(pinnedPrivacyMsg);
   }
 
+  if (editingMessageState) {
+    const editedTarget = conv.messages.find((m) => m.id === editingMessageState?.msgId);
+    if (!canEditChatMessage(editedTarget)) {
+      editingMessageState = null;
+      updateEditMessageBarInPlace(conv);
+    }
+  }
+
   // Patch ONLY the messages list container (preserving #chat-message-input focus/value & drawers)
   listEl.innerHTML = renderChatMessagesListHtml(conv, pinnedPrivacyMsg?.id);
   attachChatMessagesEvents(listEl, conv);
@@ -3021,8 +3365,10 @@ export function attachChatEvents(): void {
       isGroupDetailsExpanded = false;
       previewChatImageUrl = null;
       previewChatImageMsgId = null;
+      revokePreviewBlobUrl(pendingChatAttachment?.fileUrl);
       pendingChatAttachment = null;
       activeReplyTarget = null;
+      editingMessageState = null;
       inRoomSearchOpen = false;
       inRoomSearchQuery = '';
       firstUnreadMsgId = null;
@@ -3081,13 +3427,13 @@ export function attachChatEvents(): void {
     });
   });
 
-  // Reply bar cancel
+  // Edit & Reply bar bindings + Lightbox & Media Preview Modal bindings
+  updateEditMessageBarInPlace(currentActiveConv);
   document.getElementById('chat-cancel-reply-btn')?.addEventListener('click', () => {
     activeReplyTarget = null;
     updateReplyPreviewBarInPlace();
   });
 
-  // Lightbox & Media Preview Modal bindings
   attachImageLightboxEvents();
   attachMediaPreviewModalEvents();
   updateMessageContextMenuInPlace(currentActiveConv);
@@ -3199,10 +3545,37 @@ export function attachChatEvents(): void {
       if (!file) return;
 
       const isImage = file.type.startsWith('image/');
-      const check = validateUploadedFile(file, isImage ? 'image' : 'document');
+      const isVideo =
+        !isImage &&
+        (file.type.startsWith('video/') || /\.(?:mp4|webm|mov|m4v|3gp)$/i.test(file.name));
+      const validationKind = isImage ? 'image' : isVideo ? 'video' : 'document';
+      const check = validateUploadedFile(file, validationKind);
       if (!check.valid) {
         showMobileToast(check.errorMessage || 'الملف المحدد غير مدعوم أو يتجاوز الحد المسموح.', 'danger');
         filePicker.value = '';
+        return;
+      }
+
+      const fileSizeLabel =
+        file.size >= 1024 * 1024
+          ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+
+      if (!isImage) {
+        const objectUrl =
+          typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+            ? URL.createObjectURL(file)
+            : '';
+        revokePreviewBlobUrl(pendingChatAttachment?.fileUrl);
+        pendingChatAttachment = {
+          type: isVideo ? 'video' : 'file',
+          fileUrl: objectUrl,
+          fileName: file.name,
+          fileSize: fileSizeLabel,
+          pendingFile: file,
+        };
+        filePicker.value = '';
+        updateMediaPreviewSlotInPlace();
         return;
       }
 
@@ -3214,29 +3587,20 @@ export function attachChatEvents(): void {
           filePicker.value = '';
           return;
         }
-        if (isImage) {
-          const safeUrl = sanitizeImageSrc(result, '');
-          if (!safeUrl) {
-            showMobileToast('تعذر قراءة الصورة المحددة.', 'danger');
-            filePicker.value = '';
-            return;
-          }
-          pendingChatAttachment = {
-            type: 'image',
-            fileUrl: safeUrl,
-            fileName: file.name,
-            fileSize: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-            pendingFile: file,
-          };
-        } else {
-          pendingChatAttachment = {
-            type: 'file',
-            fileUrl: result,
-            fileName: file.name,
-            fileSize: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
-            pendingFile: file,
-          };
+        const safeUrl = sanitizeImageSrc(result, '');
+        if (!safeUrl) {
+          showMobileToast('تعذر قراءة الصورة المحددة.', 'danger');
+          filePicker.value = '';
+          return;
         }
+        revokePreviewBlobUrl(pendingChatAttachment?.fileUrl);
+        pendingChatAttachment = {
+          type: 'image',
+          fileUrl: safeUrl,
+          fileName: file.name,
+          fileSize: fileSizeLabel,
+          pendingFile: file,
+        };
         filePicker.value = '';
         updateMediaPreviewSlotInPlace();
       };
@@ -3407,46 +3771,39 @@ export function attachChatEvents(): void {
     sendRecBtn.addEventListener('click', () => {
       if (mediaRecorder && mediaRecorder.state !== 'inactive') {
         mediaRecorder.onstop = () => {
+          const conv = state.getActiveConversation();
           const cleanMime = activeRecorderMimeType.split(';')[0] || 'audio/webm';
           const audioBlob = new Blob(audioChunks, { type: cleanMime });
           const duration = Math.max(1, recordingSeconds);
-          const fallbackObjectUrl = URL.createObjectURL(audioBlob);
+          const localPreviewUrl =
+            typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+              ? URL.createObjectURL(audioBlob)
+              : '';
 
           mediaRecorder?.stream.getTracks().forEach((t) => t.stop());
 
-          const reader = new FileReader();
-          reader.onload = (ev) => {
-            const rawAudioUrl = typeof ev.target?.result === 'string' ? ev.target.result : '';
-            const safeAudioDataUrl = sanitizeAudioSrc(rawAudioUrl) || fallbackObjectUrl;
-            justSentMessageFlag = true;
-            state.sendMessage(
-              {
-                type: 'audio',
-                audioDuration: duration,
-                audioBlobUrl: safeAudioDataUrl,
-                fileUrl: safeAudioDataUrl.startsWith('data:') ? safeAudioDataUrl : undefined,
-              },
-              activeReplyTarget ?? undefined
-            );
-            activeReplyTarget = null;
-            updateReplyPreviewBarInPlace();
-            setTimeout(() => scrollChatToBottom(), 80);
-          };
-          reader.onerror = () => {
-            justSentMessageFlag = true;
-            state.sendMessage(
-              {
-                type: 'audio',
-                audioDuration: duration,
-                audioBlobUrl: fallbackObjectUrl,
-              },
-              activeReplyTarget ?? undefined
-            );
-            activeReplyTarget = null;
-            updateReplyPreviewBarInPlace();
-            setTimeout(() => scrollChatToBottom(), 80);
-          };
-          reader.readAsDataURL(audioBlob);
+          if (!conv) return;
+          const replyTo = activeReplyTarget ?? undefined;
+          activeReplyTarget = null;
+          updateReplyPreviewBarInPlace();
+
+          void state
+            .sendChatAudioAttachmentAsync({
+              conversationId: conv.id,
+              audioBlob,
+              mimeType: cleanMime,
+              duration,
+              localPreviewUrl,
+              replyTo,
+            })
+            .then((res) => {
+              if (res.success) {
+                justSentMessageFlag = true;
+                setTimeout(() => scrollChatToBottom(), 80);
+              } else if (res.errorMessage) {
+                showMobileToast(res.errorMessage, 'danger');
+              }
+            });
         };
         mediaRecorder.stop();
       } else if (import.meta.env.DEV) {

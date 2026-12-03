@@ -96,7 +96,7 @@ export function renderHeader(): string {
           </div>
 
           <!-- Opposite side (Left in RTL): Prominent Brand Logo trimmed of transparent vertical alpha gap -->
-          <div class="cursor-pointer flex items-center justify-end transition-transform active:scale-95 shrink min-w-0 -my-1" id="header-logo-container">
+          <div class="cursor-pointer flex items-center justify-end transition-transform active:scale-95 shrink min-w-0 -my-1" id="header-logo-container" data-meow-logo="true">
             <img
               id="header-logo-img"
               width="240"

@@ -905,7 +905,7 @@ function renderWelcomeStep(): string {
       <!-- Top Official Logo -->
       <header class="w-full pt-0.5 sm:pt-2 pb-1 sm:pb-2 flex flex-col items-center text-center">
         <div class="relative w-28 h-28 sm:w-44 sm:h-44 flex items-center justify-center">
-          <img id="welcome-logo-img" alt="Meow Logo" class="w-28 sm:w-44 h-auto mx-auto object-contain drop-shadow-sm transition-transform duration-500" src="${WELCOME_LOGO_URL}">
+          <img id="welcome-logo-img" alt="Meow Logo" class="w-28 sm:w-44 h-auto mx-auto object-contain drop-shadow-sm transition-transform duration-500" data-meow-logo="true" src="${WELCOME_LOGO_URL}">
         </div>
       </header>
 
@@ -969,7 +969,7 @@ function renderAuthMethodStep(): string {
       <div class="flex-1 flex flex-col items-center justify-between py-1 sm:py-2 animate-fade-in">
         <header class="w-full pt-1 sm:pt-2 flex flex-col items-center text-center space-y-2 sm:space-y-3">
           <div class="relative w-24 h-24 sm:w-36 sm:h-36 flex items-center justify-center">
-            <img alt="Meow Logo" class="w-24 sm:w-36 h-auto mx-auto object-contain drop-shadow-sm" src="${WELCOME_LOGO_URL}">
+            <img alt="Meow Logo" class="w-24 sm:w-36 h-auto mx-auto object-contain drop-shadow-sm" data-meow-logo="true" src="${WELCOME_LOGO_URL}">
           </div>
           <div class="space-y-1 sm:space-y-1.5">
             <h1 class="text-xl sm:text-2xl font-extrabold text-[#3E2723] font-baloo">إعادة تعيين كلمة المرور</h1>
@@ -1059,7 +1059,7 @@ function renderAuthMethodStep(): string {
       <div class="flex-1 flex flex-col items-center justify-between py-1 sm:py-2 animate-fade-in">
         <header class="w-full pt-1 sm:pt-2 flex flex-col items-center text-center space-y-2 sm:space-y-3">
           <div class="relative w-24 h-24 sm:w-36 sm:h-36 flex items-center justify-center">
-            <img alt="Meow Logo" class="w-24 sm:w-36 h-auto mx-auto object-contain drop-shadow-sm" src="${WELCOME_LOGO_URL}">
+            <img alt="Meow Logo" class="w-24 sm:w-36 h-auto mx-auto object-contain drop-shadow-sm" data-meow-logo="true" src="${WELCOME_LOGO_URL}">
           </div>
           <div class="space-y-1 sm:space-y-1.5">
             <h1 class="text-xl sm:text-2xl font-extrabold text-[#3E2723] font-baloo">أدخل رمز التحقق</h1>
@@ -1161,7 +1161,7 @@ function renderAuthMethodStep(): string {
       <div class="flex-1 flex flex-col items-center justify-between py-1 sm:py-2 animate-fade-in">
         <header class="w-full pt-1 sm:pt-2 flex flex-col items-center text-center space-y-2 sm:space-y-3">
           <div class="relative w-24 h-24 sm:w-36 sm:h-36 flex items-center justify-center">
-            <img alt="Meow Logo" class="w-24 sm:w-36 h-auto mx-auto object-contain drop-shadow-sm" src="${WELCOME_LOGO_URL}">
+            <img alt="Meow Logo" class="w-24 sm:w-36 h-auto mx-auto object-contain drop-shadow-sm" data-meow-logo="true" src="${WELCOME_LOGO_URL}">
           </div>
           <div class="space-y-1 sm:space-y-1.5">
             <h1 class="text-xl sm:text-2xl font-extrabold text-[#3E2723] font-baloo">استعادة كلمة المرور</h1>
@@ -1229,7 +1229,7 @@ function renderAuthMethodStep(): string {
       <!-- Header Section -->
       <header class="w-full pt-0.5 sm:pt-2 flex flex-col items-center text-center space-y-1.5 sm:space-y-2.5">
         <div class="relative w-24 h-24 sm:w-36 sm:h-36 flex items-center justify-center">
-          <img alt="Meow Logo" class="w-24 sm:w-36 h-auto mx-auto object-contain drop-shadow-sm" src="${WELCOME_LOGO_URL}">
+          <img alt="Meow Logo" class="w-24 sm:w-36 h-auto mx-auto object-contain drop-shadow-sm" data-meow-logo="true" src="${WELCOME_LOGO_URL}">
         </div>
 
         <div class="space-y-0.5 sm:space-y-1">
@@ -1614,7 +1614,7 @@ function renderOwnerDetailsFormContent(
             : ''
         }
         <div class="relative w-24 h-24 sm:w-40 sm:h-40 flex items-center justify-center">
-          <img alt="Meow Logo" class="w-24 sm:w-40 h-auto mx-auto object-contain drop-shadow-sm select-none" src="${WELCOME_LOGO_URL}">
+          <img alt="Meow Logo" class="w-24 sm:w-40 h-auto mx-auto object-contain drop-shadow-sm select-none" data-meow-logo="true" src="${WELCOME_LOGO_URL}">
         </div>
         <h1 class="text-xl sm:text-3xl font-extrabold text-[#1a1612] tracking-normal font-baloo">${headingText}</h1>
       </header>
@@ -1831,7 +1831,7 @@ function renderHasPetStep(): string {
       <!-- Header Logo -->
       <header class="w-full pt-0.5 sm:pt-2 flex flex-col items-center text-center">
         <div class="relative w-28 h-28 sm:w-40 sm:h-40 flex items-center justify-center">
-          <img alt="Meow Logo" class="w-28 sm:w-40 h-auto mx-auto object-contain drop-shadow-sm select-none" src="${WELCOME_LOGO_URL}">
+          <img alt="Meow Logo" class="w-28 sm:w-40 h-auto mx-auto object-contain drop-shadow-sm select-none" data-meow-logo="true" src="${WELCOME_LOGO_URL}">
         </div>
       </header>
 
@@ -1931,7 +1931,7 @@ function renderPetDetailsStep(): string {
       <!-- Header Section -->
       <header class="w-full pt-0.5 sm:pt-2 flex flex-col items-center text-center space-y-1.5 sm:space-y-3">
         <div class="relative w-24 h-24 sm:w-40 sm:h-40 flex items-center justify-center">
-          <img alt="Meow Logo" class="w-24 sm:w-40 h-auto mx-auto object-contain drop-shadow-sm select-none" src="${WELCOME_LOGO_URL}">
+          <img alt="Meow Logo" class="w-24 sm:w-40 h-auto mx-auto object-contain drop-shadow-sm select-none" data-meow-logo="true" src="${WELCOME_LOGO_URL}">
         </div>
         <h1 class="text-xl sm:text-3xl font-extrabold text-[#1a1612] tracking-normal font-baloo">تسجيل بيانات المياو</h1>
       </header>

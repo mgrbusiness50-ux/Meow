@@ -1,0 +1,545 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Conversation } from '../src/types.ts';
+import type { DbMessageRow } from '../src/services/supabaseMappers.ts';
+
+function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
+  return {
+    id: 'conv-chat-enh-1',
+    requestId: 'req-chat-enh-1',
+    otherUserId: 'user-other-2',
+    otherUserName: 'سارة محمود',
+    otherUserAvatar: 'https://example.com/sara.jpg',
+    petId: 'pet-enh-1',
+    petName: 'بندق',
+    petPhoto: 'https://example.com/bondok.jpg',
+    petType: 'adoption',
+    lastMessage: 'أهلاً بك',
+    lastMessageTime: '10:00 ص',
+    unreadCount: 0,
+    messages: [
+      {
+        id: 'msg-own-text-1',
+        conversationId: 'conv-chat-enh-1',
+        senderId: 'me',
+        senderName: 'أنت',
+        text: 'أهلاً بك',
+        type: 'text',
+        timestamp: '10:00 ص',
+        createdAtMs: 1_700_000_000_000,
+        isFromUser: true,
+        status: 'sent',
+        localStatus: 'sent',
+      },
+      {
+        id: 'msg-other-text-2',
+        conversationId: 'conv-chat-enh-1',
+        senderId: 'user-other-2',
+        senderName: 'سارة محمود',
+        text: 'منور يا فندم',
+        type: 'text',
+        timestamp: '10:01 ص',
+        createdAtMs: 1_700_000_060_000,
+        isFromUser: false,
+        status: 'read',
+        localStatus: 'sent',
+      },
+      {
+        id: 'msg-own-image-3',
+        conversationId: 'conv-chat-enh-1',
+        senderId: 'me',
+        senderName: 'أنت',
+        type: 'image',
+        fileUrl: 'https://example.com/cat.jpg',
+        text: 'صورة بندق',
+        timestamp: '10:02 ص',
+        createdAtMs: 1_700_000_120_000,
+        isFromUser: true,
+        status: 'sent',
+        localStatus: 'sent',
+      },
+      {
+        id: 'msg-system-4',
+        conversationId: 'conv-chat-enh-1',
+        senderId: 'system',
+        senderName: 'Meow',
+        text: 'بدأت المحادثة',
+        type: 'text',
+        timestamp: '09:59 ص',
+        createdAtMs: 1_699_999_940_000,
+        isFromUser: false,
+        status: 'read',
+        localStatus: 'sent',
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    localStorage.clear();
+    sessionStorage.clear();
+    document.body.innerHTML = '';
+    delete document.documentElement.dataset.meowInteractionsReady;
+    Object.defineProperty(window.navigator, 'onLine', {
+      configurable: true,
+      get: () => true,
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.doUnmock('../src/services/supabaseClient.ts');
+    vi.doUnmock('../src/services/supabaseChatService.ts');
+    vi.doUnmock('../src/services/supabaseDataService.ts');
+    document.body.innerHTML = '';
+    delete document.documentElement.dataset.meowInteractionsReady;
+  });
+
+  it('1. Edits own text message with original timestamp preserved, updates lastMessage, renders badge, and blocks invalid targets', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const [{ state }, { renderChatView, attachChatEvents }] = await Promise.all([
+      import('../src/state.ts'),
+      import('../src/ui/views/ChatView.ts'),
+    ]);
+
+    const conv = makeConversation();
+    (state as any).conversations = [conv];
+    state.setActiveConversationId(conv.id, { silent: true });
+
+    const editOwnRes = await state.editMessage(conv.id, 'msg-own-text-1', 'أهلاً بك بعد التعديل');
+    expect(editOwnRes.success).toBe(true);
+
+    const editedMsg = conv.messages.find((m) => m.id === 'msg-own-text-1');
+    expect(editedMsg?.text).toBe('أهلاً بك بعد التعديل');
+    expect(editedMsg?.editedAt).toBeTruthy();
+    expect(editedMsg?.timestamp).toBe('10:00 ص');
+    expect(editedMsg?.createdAtMs).toBe(1_700_000_000_000);
+
+    // Block editing others', media, and system messages
+    const otherRes = await state.editMessage(conv.id, 'msg-other-text-2', 'تغيير غير مسموح');
+    expect(otherRes.success).toBe(false);
+    const imgRes = await state.editMessage(conv.id, 'msg-own-image-3', 'تغيير صورة');
+    expect(imgRes.success).toBe(false);
+    const sysRes = await state.editMessage(conv.id, 'msg-system-4', 'تغيير نظام');
+    expect(sysRes.success).toBe(false);
+    const emptyRes = await state.editMessage(conv.id, 'msg-own-text-1', '   ');
+    expect(emptyRes.success).toBe(false);
+
+    // Editing latest text message updates conv.lastMessage
+    const tailTextMsgId = 'msg-own-tail-5';
+    conv.messages.push({
+      id: tailTextMsgId,
+      conversationId: conv.id,
+      senderId: 'me',
+      senderName: 'أنت',
+      text: 'آخر رسالة',
+      type: 'text',
+      timestamp: '10:05 ص',
+      createdAtMs: 1_700_000_300_000,
+      isFromUser: true,
+      status: 'sent',
+      localStatus: 'sent',
+    });
+    const tailEditRes = await state.editMessage(conv.id, tailTextMsgId, 'آخر رسالة معدلة');
+    expect(tailEditRes.success).toBe(true);
+    expect(conv.lastMessage).toBe('آخر رسالة معدلة');
+
+    // UI shows edit badge & inline #chat-edit-bar when edit button is clicked
+    const host = document.createElement('div');
+    host.innerHTML = renderChatView();
+    document.body.appendChild(host);
+    attachChatEvents();
+
+    expect(host.querySelector('.chat-msg-edited-badge')?.textContent).toContain('تم التعديل');
+    const editBtn = host.querySelector<HTMLButtonElement>(`[data-edit-msg-id="${tailTextMsgId}"]`);
+    expect(editBtn).not.toBeNull();
+    // Other user's message has no edit button
+    expect(host.querySelector('[data-edit-msg-id="msg-other-text-2"]')).toBeNull();
+
+    editBtn?.click();
+    const editBar = document.getElementById('chat-edit-bar');
+    const editInput = document.getElementById('chat-edit-input') as HTMLInputElement | null;
+    expect(editBar).not.toBeNull();
+    expect(editBar?.classList.contains('hidden')).toBe(false);
+    expect(editInput?.value).toBe('آخر رسالة معدلة');
+
+    if (editInput) editInput.value = 'تم حفظ التعديل من الواجهة';
+    document.getElementById('chat-confirm-edit-btn')?.click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(conv.messages.find((m) => m.id === tailTextMsgId)?.text).toBe('تم حفظ التعديل من الواجهة');
+  });
+
+  it('2. Soft-deletes own message, updates lastMessage, clears media fields, and blocks deleting others or deleted rows', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const { state } = await import('../src/state.ts');
+    const conv = makeConversation();
+    (state as any).conversations = [conv];
+
+    const otherDel = await state.softDeleteMessage(conv.id, 'msg-other-text-2');
+    expect(otherDel.success).toBe(false);
+
+    // Delete latest message
+    conv.messages.push({
+      id: 'msg-own-last-del',
+      conversationId: conv.id,
+      senderId: 'me',
+      senderName: 'أنت',
+      type: 'video',
+      fileUrl: 'https://example.com/clip.mp4',
+      storagePath: 'conv/me/clip.mp4',
+      fileName: 'clip.mp4',
+      timestamp: '10:06 ص',
+      createdAtMs: 1_700_000_360_000,
+      isFromUser: true,
+      status: 'sent',
+      localStatus: 'sent',
+    });
+
+    const delRes = await state.softDeleteMessage(conv.id, 'msg-own-last-del');
+    expect(delRes.success).toBe(true);
+    const deletedMsg = conv.messages.find((m) => m.id === 'msg-own-last-del');
+    expect(deletedMsg?.deletedAt).toBeTruthy();
+    expect(deletedMsg?.text).toBe('اتمسحت الرسالة دي');
+    expect(deletedMsg?.fileUrl).toBeUndefined();
+    expect(deletedMsg?.storagePath).toBeUndefined();
+    expect(conv.lastMessage).toBe('تم مسح الرسالة');
+
+    const secondDel = await state.softDeleteMessage(conv.id, 'msg-own-last-del');
+    expect(secondDel.success).toBe(false);
+  });
+
+  it('3. Handles realtime UPDATE without duplicating messages and maps edited_at + video previews accurately', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const [{ state }, { mapDbMessageToModel, formatDbMessagePreview }] = await Promise.all([
+      import('../src/state.ts'),
+      import('../src/services/supabaseMappers.ts'),
+    ]);
+
+    const row: DbMessageRow = {
+      id: 'rt-msg-1',
+      conversation_id: 'conv-rt-1',
+      sender_id: 'user-other-9',
+      type: 'text',
+      text: 'رسالة معدلة عبر الوقت الفعلي',
+      edited_at: '2026-12-03T12:05:00.000Z',
+      deleted_at: null,
+      status: 'delivered',
+      is_system: false,
+      created_at: '2026-12-03T12:00:00.000Z',
+    };
+
+    const mapped = mapDbMessageToModel(row, 'user-me-1');
+    expect(mapped.editedAt).toBe('2026-12-03T12:05:00.000Z');
+    expect(mapped.isFromUser).toBe(false);
+
+    expect(
+      formatDbMessagePreview({
+        ...row,
+        type: 'video',
+        text: null,
+        edited_at: null,
+      })
+    ).toBe('🎬 فيديو');
+
+    const conv = makeConversation({
+      id: 'conv-rt-1',
+      messages: [
+        {
+          id: 'rt-msg-1',
+          conversationId: 'conv-rt-1',
+          senderId: 'user-other-9',
+          senderName: 'سارة محمود',
+          text: 'الرسالة قبل التعديل',
+          type: 'text',
+          timestamp: '12:00 م',
+          createdAtMs: Date.parse('2026-12-03T12:00:00.000Z'),
+          isFromUser: false,
+          status: 'sent',
+          localStatus: 'sent',
+        },
+      ],
+    });
+    (state as any).conversations = [conv];
+    (state as any).supabaseAuthUserId = 'user-me-1';
+
+    await (state as any).handleRealtimeMessageEvent('user-me-1', 'UPDATE', row);
+    expect(conv.messages).toHaveLength(1);
+    expect(conv.messages[0].text).toBe('رسالة معدلة عبر الوقت الفعلي');
+    expect(conv.messages[0].editedAt).toBe('2026-12-03T12:05:00.000Z');
+    expect(conv.messages[0].status).toBe('delivered');
+  });
+
+  it('4. Validates video & Word documents and sends video & direct audio Blob attachments cleanly', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const [{ validateUploadedFile }, { state }] = await Promise.all([
+      import('../src/utils/sanitize.ts'),
+      import('../src/state.ts'),
+    ]);
+
+    const mp4File = new File([new Uint8Array(1024)], 'playful-cat.mp4', { type: 'video/mp4' });
+    expect(validateUploadedFile(mp4File, 'video').valid).toBe(true);
+
+    const webmFile = new File([new Uint8Array(1024)], 'dog.webm', { type: 'video/webm' });
+    expect(validateUploadedFile(webmFile, 'video').valid).toBe(true);
+
+    const hugeVideo = new File([new Uint8Array(10)], 'huge.mp4', { type: 'video/mp4' });
+    Object.defineProperty(hugeVideo, 'size', { value: 26 * 1024 * 1024 });
+    expect(validateUploadedFile(hugeVideo, 'video').valid).toBe(false);
+
+    const docxFile = new File([new Uint8Array(512)], 'vet-report.docx', { type: '' });
+    expect(validateUploadedFile(docxFile, 'document').valid).toBe(true);
+
+    const badExe = new File([new Uint8Array(128)], 'script.exe', {
+      type: 'application/x-msdownload',
+    });
+    expect(validateUploadedFile(badExe, 'document').valid).toBe(false);
+
+    const conv = makeConversation();
+    (state as any).conversations = [conv];
+    (state as any).currentTab = 'chat';
+    (state as any).activeConversationId = conv.id;
+
+    const videoSend = await state.sendChatFileAttachmentAsync({
+      conversationId: conv.id,
+      file: mp4File,
+      kind: 'video',
+      caption: 'لقطة لطيفة',
+    });
+    expect(videoSend.success).toBe(true);
+    const lastVideo = conv.messages[conv.messages.length - 1];
+    expect(lastVideo.type).toBe('video');
+    expect(lastVideo.fileName).toBe('playful-cat.mp4');
+    expect(conv.lastMessage).toContain('فيديو');
+
+    const audioBlob = new Blob([new Uint8Array(256)], { type: 'audio/webm' });
+    const audioSend = await state.sendChatAudioAttachmentAsync({
+      conversationId: conv.id,
+      audioBlob,
+      mimeType: 'audio/webm',
+      duration: 5,
+      localPreviewUrl: 'blob:meow-audio-1',
+    });
+    expect(audioSend.success).toBe(true);
+    const lastAudio = conv.messages[conv.messages.length - 1];
+    expect(lastAudio.type).toBe('audio');
+    expect(lastAudio.audioDuration).toBe(5);
+    expect(lastAudio.audioBlobUrl).toBe('blob:meow-audio-1');
+  });
+
+  it('5. Updates realtime auth token, renders ContactView read-only fields/category/attachment, enforces anti-spam, and keeps support mapper backward compatible', async () => {
+    const setAuthMock = vi.fn();
+    const submitSupportMock = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        id: 'sup-1',
+        userId: '11111111-1111-4111-8111-111111111111',
+        senderName: 'ندى',
+        senderEmail: 'nada@example.com',
+        senderPhone: '',
+        subject: 'مشكلة تقنية',
+        message: 'الزر لا يستجيب',
+        status: 'new',
+        priority: 'normal',
+        createdAt: '2026-12-03T12:00:00.000Z',
+        emailSent: true,
+      },
+    });
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => true,
+      getSupabaseClient: () => ({
+        auth: {
+          getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+          onAuthStateChange: vi.fn(() => ({
+            data: { subscription: { unsubscribe: vi.fn() } },
+          })),
+        },
+        realtime: {
+          setAuth: setAuthMock,
+        },
+      }),
+    }));
+    vi.doMock('../src/services/supabaseDataService.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('../src/services/supabaseDataService.ts')>();
+      return {
+        ...actual,
+        submitSupportMessageToSupabase: submitSupportMock,
+      };
+    });
+
+    const [
+      { updateRealtimeAuthToken },
+      { mapContactFormToSupportInsert },
+      { state },
+      { renderContactView, attachContactEvents },
+    ] = await Promise.all([
+      import('../src/services/supabaseDataService.ts'),
+      import('../src/services/supabaseMappers.ts'),
+      import('../src/state.ts'),
+      import('../src/ui/views/ContactView.ts'),
+    ]);
+
+    updateRealtimeAuthToken('jwt-token-123');
+    expect(setAuthMock).toHaveBeenCalledWith('jwt-token-123');
+
+    const minimalPayload = mapContactFormToSupportInsert({
+      userId: 'u-1',
+      senderName: 'أحمد',
+      senderEmail: 'ahmed@example.com',
+      senderPhone: '01000000000',
+      subject: 'موضوع',
+      message: 'تفاصيل',
+    });
+    expect(Object.keys(minimalPayload)).toEqual([
+      'user_id',
+      'sender_name',
+      'sender_email',
+      'sender_phone',
+      'subject',
+      'message',
+    ]);
+
+    const extendedPayload = mapContactFormToSupportInsert({
+      userId: 'u-1',
+      senderName: 'أحمد',
+      senderEmail: 'ahmed@example.com',
+      senderPhone: '01000000000',
+      subject: 'عطل',
+      message: 'الصورة لا تظهر',
+      category: 'technical',
+      attachmentPath: 'u-1/screenshot.jpg',
+    });
+    expect(extendedPayload.category).toBe('technical');
+    expect(extendedPayload.attachment_path).toBe('u-1/screenshot.jpg');
+
+    const uid = '11111111-1111-4111-8111-111111111111';
+    (state as any).supabaseAuthUserId = uid;
+    (state as any).supabaseSession = { user: { id: uid } };
+    (state as any).user = {
+      ...state.getUser(),
+      id: uid,
+      name: 'ندى',
+      email: 'nada@example.com',
+    };
+
+    const host = document.createElement('div');
+    host.innerHTML = renderContactView();
+    document.body.appendChild(host);
+    attachContactEvents();
+
+    const nameInput = document.getElementById('contact-sender-name') as HTMLInputElement | null;
+    const emailInput = document.getElementById('contact-sender-email') as HTMLInputElement | null;
+    const categorySelect = document.getElementById('contact-category') as HTMLSelectElement | null;
+    const attachInput = document.getElementById('contact-attachment-input') as HTMLInputElement | null;
+    expect(nameInput?.readOnly).toBe(true);
+    expect(nameInput?.value).toBe('ندى');
+    expect(emailInput?.readOnly).toBe(true);
+    expect(emailInput?.value).toBe('nada@example.com');
+    expect(categorySelect).not.toBeNull();
+    expect(attachInput).not.toBeNull();
+
+    // Anti-spam duplicate & cooldown check on authenticated session
+    const firstSubmit = await state.submitSupportMessage('مشكلة تقنية', 'الزر لا يستجيب', {
+      category: 'technical',
+    });
+    expect(firstSubmit.success).toBe(true);
+    expect(submitSupportMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: uid,
+        senderName: 'ندى',
+        senderEmail: 'nada@example.com',
+        category: 'technical',
+      })
+    );
+
+    const dupSubmit = await state.submitSupportMessage('مشكلة تقنية', 'الزر لا يستجيب', {
+      category: 'technical',
+    });
+    expect(dupSubmit.success).toBe(false);
+    expect(dupSubmit.errorMessage).toContain('نفس الرسالة');
+
+    const fastCooldownSubmit = await state.submitSupportMessage('رسالة مختلفة', 'نص جديد', {
+      category: 'general',
+    });
+    expect(fastCooldownSubmit.success).toBe(false);
+    expect(fastCooldownSubmit.errorMessage).toContain('الانتظار');
+
+    vi.advanceTimersByTime(31_000);
+    const afterCooldownSubmit = await state.submitSupportMessage('رسالة مختلفة', 'نص جديد', {
+      category: 'general',
+    });
+    expect(afterCooldownSubmit.success).toBe(true);
+  });
+
+  it('6. Triggers logo meow audio and paw trail exclusively on [data-meow-logo] click without blocking header navigation', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const playSpy = vi.fn().mockResolvedValue(undefined);
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
+      const el = origCreateElement(tagName);
+      if (tagName.toLowerCase() === 'audio') {
+        Object.defineProperty(el, 'play', {
+          configurable: true,
+          value: playSpy,
+        });
+      }
+      return el;
+    }) as typeof document.createElement);
+
+    const [{ state }, { renderHeader, attachHeaderEvents }, { setupGlobalInteractions }] =
+      await Promise.all([
+        import('../src/state.ts'),
+        import('../src/ui/components/Header.ts'),
+        import('../src/utils/globalInteractions.ts'),
+      ]);
+
+    state.setCurrentTab('adoption', { silent: true });
+    const host = document.createElement('div');
+    host.innerHTML = renderHeader();
+    const otherBtn = document.createElement('button');
+    otherBtn.id = 'normal-unrelated-btn';
+    otherBtn.type = 'button';
+    host.appendChild(otherBtn);
+    document.body.appendChild(host);
+
+    attachHeaderEvents();
+    setupGlobalInteractions();
+
+    // Unrelated button click must NOT trigger sound or paw trail
+    otherBtn.click();
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
+
+    // Logo click triggers audio, paw trail, AND preserves header navigation
+    const logoContainer = document.getElementById('header-logo-container');
+    expect(logoContainer?.hasAttribute('data-meow-logo')).toBe(true);
+    logoContainer?.click();
+
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(1);
+    expect(state.getCurrentTab()).toBe('mating');
+
+    vi.advanceTimersByTime(650);
+    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
+    vi.restoreAllMocks();
+  });
+});

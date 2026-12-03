@@ -20,6 +20,7 @@ import {
   ReportRecord,
   PendingReportTarget,
   AppNotification,
+  SupportMessageCategory,
 } from './types.ts';
 import type { PreviewWorkspaceFixtures } from './dev/previewFixtures.ts';
 import {
@@ -44,10 +45,13 @@ import {
   subscribeToSupabaseWorkspaceRealtime,
   syncBlockInSupabase,
   toggleSavedPetInSupabase,
+  updateRealtimeAuthToken,
   upsertPetInSupabase,
   withdrawContactRequestInSupabase,
 } from './services/supabaseDataService.ts';
 import {
+  deleteChatMediaObjects,
+  editMessageInSupabase,
   markMessagesDeliveredInSupabase,
   resolveChatMediaSignedUrl,
   sendExtendedChatMessageInSupabase,
@@ -56,6 +60,15 @@ import {
   uploadChatMediaInSupabase,
 } from './services/supabaseChatService.ts';
 import {
+  AVATARS_BUCKET,
+  CUSTOM_STICKERS_BUCKET,
+  dataUrlToBlob,
+  isDataUrl,
+  uploadImageOrPassThrough,
+  uploadPetPhotosToStorage,
+  uploadSupportAttachmentInSupabase,
+} from './services/supabaseStorageService.ts';
+import {
   type CustomStickerModel,
   type DbConversationUserStateRow,
   type DbMessageRow,
@@ -63,6 +76,7 @@ import {
   mapDbMessageToModel,
 } from './services/supabaseMappers.ts';
 import { processImageFileForUpload } from './utils/imageUpload.ts';
+import { validateUploadedFile } from './utils/sanitize.ts';
 import { generateUuid, isValidUuid } from './utils/uuid.ts';
 import {
   getAgeRangeMonthBounds,
@@ -542,6 +556,8 @@ class AppStateManager {
 
   // 3.1 CONTACT VIEW STATE
   private isContactViewOpen: boolean = false;
+  private lastSupportSubmittedAt: number = 0;
+  private lastSupportSubmissionKey: string = '';
 
   // 3.2 BLOCKED USERS & REPORT STATE
   private blockedUsers: BlockedUser[] = [];
@@ -848,6 +864,15 @@ class AppStateManager {
       window.addEventListener('online', () => {
         void this.syncAfterNetworkReconnect();
       });
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            this.resumeFromBackground();
+          } else if (document.visibilityState === 'hidden') {
+            this.handleAppBackgrounded();
+          }
+        });
+      }
     }
     if (this.canSyncRemotely()) {
       this.initRealtimeSync();
@@ -1529,6 +1554,7 @@ class AppStateManager {
     this.supabaseSession = session;
     this.supabaseAuthUserId = userId;
     this.isSupabasePasswordRecoveryState = Boolean(isPasswordRecovery || isSupabasePasswordRecoveryActive());
+    this.syncRealtimeAuthToken(session.access_token);
 
     if (
       event === 'TOKEN_REFRESHED' &&
@@ -1537,6 +1563,9 @@ class AppStateManager {
     ) {
       this.isSupabaseAuthReady = true;
       this.isSupabaseProfileLoading = false;
+      if (!this.workspaceRealtimeUnsub && this.onboardingStep === 'completed') {
+        this.ensureWorkspaceRealtime(userId);
+      }
       this.tryFinalizeSplashTransition();
       this.notify();
       return;
@@ -2136,6 +2165,7 @@ class AppStateManager {
         status: this.getMonotonicMessageStatus(existing.status, mapped.status),
         localStatus: 'sent',
         localError: undefined,
+        editedAt: isDeletedRow ? undefined : mapped.editedAt || existing.editedAt,
         fileUrl: isDeletedRow ? undefined : mapped.fileUrl || existing.fileUrl,
         storagePath: isDeletedRow ? undefined : mapped.storagePath,
         fileName: isDeletedRow ? undefined : mapped.fileName,
@@ -2529,6 +2559,7 @@ class AppStateManager {
         }
 
         const targetUserId = this.supabaseAuthUserId || this.loadedSupabaseUserId;
+        this.syncRealtimeAuthToken(this.supabaseSession?.access_token);
         if (targetUserId && isValidUuid(targetUserId)) {
           const [bundleRes, workspaceOk] = await Promise.all([
             this.loadSupabaseAccountForUser(targetUserId, {
@@ -2543,6 +2574,7 @@ class AppStateManager {
             this.isUsingOfflineCacheState = true;
           }
           if (syncSucceeded) {
+            this.syncRealtimeAuthToken(this.supabaseSession?.access_token);
             this.ensureWorkspaceRealtime(targetUserId);
             this.persistOfflineSnapshotForCurrentUser();
           }
@@ -2627,6 +2659,14 @@ class AppStateManager {
     return true;
   }
 
+  private syncRealtimeAuthToken(accessToken?: string | null): void {
+    try {
+      updateRealtimeAuthToken(accessToken);
+    } catch {
+      // Ignore if realtime client or partial mock omits token helper
+    }
+  }
+
   public resumeFromBackground(): void {
     if (!this.canSyncRemotely()) return;
     const wasInBackground = this.isAppInBackground;
@@ -2638,6 +2678,7 @@ class AppStateManager {
     if (!offlineNow && (prevOffline || this.isUsingOfflineCacheState)) {
       void this.syncAfterNetworkReconnect();
     } else if (!offlineNow && this.onboardingStep === 'completed' && this.supabaseAuthUserId) {
+      this.syncRealtimeAuthToken(this.supabaseSession?.access_token);
       if (wasInBackground || !this.workspaceRealtimeUnsub) {
         this.ensureWorkspaceRealtime(this.supabaseAuthUserId);
       }
@@ -6618,7 +6659,7 @@ class AppStateManager {
     };
 
     if (this.canSyncToSupabase()) {
-      void saveGroupAdoptionInSupabase({
+      void this.syncGroupAdoptionWithStorage({
         groupPet: this.userGroupAdoptionListing,
         members,
         updatedMemberPets: selectedPets,
@@ -6633,6 +6674,68 @@ class AppStateManager {
     this.recalculateAllCompatibilities();
     this.notify();
     return true;
+  }
+
+  private async syncGroupAdoptionWithStorage(params: {
+    groupPet: Pet;
+    members: GroupAdoptionMember[];
+    updatedMemberPets: Pet[];
+    revertedMemberPets: Pet[];
+    ownerId: string;
+  }): Promise<void> {
+    const ownerId = this.supabaseAuthUserId || params.ownerId;
+    const urlMap = new Map<string, string>();
+    const convertList = async (list: string[], petId?: string): Promise<string[]> => {
+      const next: string[] = [];
+      for (const raw of list) {
+        const clean = (raw || '').trim();
+        if (!clean) continue;
+        if (!isDataUrl(clean)) {
+          next.push(clean);
+          continue;
+        }
+        const cached = urlMap.get(clean);
+        if (cached) {
+          next.push(cached);
+          continue;
+        }
+        const uploaded = await uploadPetPhotosToStorage([clean], ownerId, petId);
+        const resolved = uploaded.urls[0] || clean;
+        urlMap.set(clean, resolved);
+        next.push(resolved);
+      }
+      return next;
+    };
+
+    for (const member of params.members) {
+      member.individualPhotos = await convertList(member.individualPhotos, member.petId);
+    }
+    params.groupPet.sharedGroupPhotos = await convertList(
+      params.groupPet.sharedGroupPhotos || [],
+      params.groupPet.id
+    );
+    if (params.groupPet.photoEntries) {
+      params.groupPet.photoEntries = params.groupPet.photoEntries.map((entry) => ({
+        ...entry,
+        url: urlMap.get(entry.url) || entry.url,
+      }));
+    }
+    params.groupPet.photos = await convertList(params.groupPet.photos || [], params.groupPet.id);
+    for (const memberPet of params.updatedMemberPets) {
+      memberPet.photos = memberPet.photos.map((p) => urlMap.get(p) || p);
+    }
+
+    const res = await saveGroupAdoptionInSupabase({
+      ...params,
+      ownerId,
+    });
+    if (res.success) {
+      this.persistOfflineSnapshotForCurrentUser();
+      this.notify();
+    } else if (res.errorMessage) {
+      this.pushActionFeedback(res.errorMessage, 'error');
+      this.notify();
+    }
   }
 
   public dissolveGroupAdoptionToIndependent(): void {
@@ -6982,7 +7085,13 @@ class AppStateManager {
     this.commitPetLocally(candidate, isEdit);
 
     if (this.canSyncToSupabase()) {
-      void upsertPetInSupabase(candidate, this.user.id);
+      const ownerId = this.supabaseAuthUserId || this.user.id;
+      void uploadPetPhotosToStorage(candidate.photos, ownerId, candidate.id).then((photoRes) => {
+        if (photoRes.urls.length > 0 && !photoRes.errorMessage) {
+          candidate.photos = photoRes.urls;
+        }
+        return upsertPetInSupabase(candidate, ownerId);
+      });
     } else if (this.canSyncToFirestore()) {
       void syncPetToFirestore(candidate).catch((err) =>
         console.warn('Firestore pet sync skipped:', err)
@@ -7007,7 +7116,23 @@ class AppStateManager {
           errorMessage: 'لا يوجد اتصال بالإنترنت',
         };
       }
-      const res = await upsertPetInSupabase(candidate, this.user.id);
+      const ownerId = this.supabaseAuthUserId || this.user.id;
+      const photoUpload = await uploadPetPhotosToStorage(
+        candidate.photos,
+        ownerId,
+        candidate.id
+      );
+      if (photoUpload.errorMessage) {
+        return {
+          success: false,
+          errorMessage: photoUpload.errorMessage,
+        };
+      }
+      if (photoUpload.urls.length > 0) {
+        candidate.photos = photoUpload.urls;
+      }
+
+      const res = await upsertPetInSupabase(candidate, ownerId);
       if (!res.success) {
         if (isNetworkOrOfflineError(res.errorMessage)) {
           this.isOfflineState = true;
@@ -7542,13 +7667,30 @@ class AppStateManager {
         };
       }
 
+      let avatarToSave = trimmed;
+      if (trimmed && isDataUrl(trimmed)) {
+        const actorId = this.supabaseAuthUserId || this.user.id;
+        const uploaded = await uploadImageOrPassThrough({
+          bucket: AVATARS_BUCKET,
+          userId: actorId,
+          source: trimmed,
+        });
+        if (!uploaded.uploaded) {
+          const errMsg = uploaded.errorMessage || 'تعذر رفع صورة الملف الشخصي إلى السيرفر.';
+          this.pushActionFeedback(errMsg, 'error');
+          this.notify();
+          return { success: false, errorMessage: errMsg };
+        }
+        avatarToSave = uploaded.url;
+      }
+
       const payloadProfile: UserProfile = {
         ...this.getPersistableSupabaseUserProfile(),
-        avatar: trimmed,
+        avatar: avatarToSave,
       };
       const res = await saveSupabaseUserAccountBundle(payloadProfile, {
         onboardingDone: this.onboardingStep === 'completed',
-        allowEmptyAvatar: trimmed === '',
+        allowEmptyAvatar: avatarToSave === '',
       });
       if (!res.success || !res.bundle) {
         const errMsg =
@@ -8335,6 +8477,8 @@ class AppStateManager {
         ? `🎭 ملصق: ${newMsg.stickerTitle || newMsg.stickerEmoji || 'مياو'}`
         : newMsg.type === 'image'
         ? '📷 صورة'
+        : newMsg.type === 'video'
+        ? '🎬 فيديو'
         : newMsg.type === 'audio'
         ? '🎤 رسالة صوتية'
         : newMsg.type === 'file'
@@ -8506,6 +8650,7 @@ class AppStateManager {
         senderId: this.user.id,
         blob,
         mimeType,
+        fileName: params.file.name || 'image.jpg',
       });
       if (!uploadRes.success || !uploadRes.storagePath) {
         return {
@@ -8535,6 +8680,151 @@ class AppStateManager {
         fileUrl: compressed.dataUrl,
         fileName: params.file.name || 'image.jpg',
         fileSize: fileSizeLabel,
+      },
+      params.replyTo
+    );
+    return { success: true };
+  }
+
+  public async sendChatFileAttachmentAsync(params: {
+    conversationId: string;
+    file: File;
+    kind: 'video' | 'file';
+    caption?: string;
+    replyTo?: ChatMessageReply;
+  }): Promise<{ success: boolean; errorMessage?: string }> {
+    const conv = this.conversations.find((c) => c.id === params.conversationId);
+    if (!conv || this.isUserBlocked(conv.otherUserId)) {
+      return { success: false, errorMessage: 'المحادثة غير متاحة حاليًا.' };
+    }
+    if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
+      return {
+        success: false,
+        errorMessage: 'لا يوجد اتصال بالإنترنت',
+      };
+    }
+
+    const validationKind = params.kind === 'video' ? 'video' : 'document';
+    const check = validateUploadedFile(params.file, validationKind);
+    if (!check.valid) {
+      return {
+        success: false,
+        errorMessage: check.errorMessage || 'الملف المحدد غير مدعوم.',
+      };
+    }
+
+    const fileSizeLabel =
+      params.file.size >= 1024 * 1024
+        ? `${(params.file.size / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(params.file.size / 1024))} KB`;
+
+    const fallbackLocalUrl =
+      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(params.file)
+        : '';
+
+    if (this.canSyncToSupabase()) {
+      const uploadRes = await uploadChatMediaInSupabase({
+        conversationId: conv.id,
+        senderId: this.user.id,
+        blob: params.file,
+        mimeType: params.file.type || 'application/octet-stream',
+        fileName: params.file.name,
+      });
+      if (!uploadRes.success || !uploadRes.storagePath) {
+        return {
+          success: false,
+          errorMessage: uploadRes.errorMessage || 'فشل رفع الملف، جرب تاني.',
+        };
+      }
+
+      this.sendMessage(
+        {
+          type: params.kind,
+          text: (params.caption || '').trim(),
+          fileUrl: uploadRes.signedUrl || fallbackLocalUrl || undefined,
+          storagePath: uploadRes.storagePath,
+          fileName: params.file.name,
+          fileSize: fileSizeLabel,
+        },
+        params.replyTo
+      );
+      return { success: true };
+    }
+
+    this.sendMessage(
+      {
+        type: params.kind,
+        text: (params.caption || '').trim(),
+        fileUrl: fallbackLocalUrl || undefined,
+        fileName: params.file.name,
+        fileSize: fileSizeLabel,
+      },
+      params.replyTo
+    );
+    return { success: true };
+  }
+
+  public async sendChatAudioAttachmentAsync(params: {
+    conversationId: string;
+    audioBlob: Blob;
+    mimeType: string;
+    duration: number;
+    localPreviewUrl?: string;
+    replyTo?: ChatMessageReply;
+  }): Promise<{ success: boolean; errorMessage?: string }> {
+    const conv = this.conversations.find((c) => c.id === params.conversationId);
+    if (!conv || this.isUserBlocked(conv.otherUserId)) {
+      return { success: false, errorMessage: 'المحادثة غير متاحة حاليًا.' };
+    }
+    if (!params.audioBlob || params.audioBlob.size <= 0) {
+      return { success: false, errorMessage: 'لم يتم تسجيل مقطع صوتي صالح للإرسال.' };
+    }
+    if (params.audioBlob.size > 10 * 1024 * 1024) {
+      return { success: false, errorMessage: 'حجم الرسالة الصوتية يتجاوز الحد المسموح (10 ميجابايت).' };
+    }
+
+    if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
+      return {
+        success: false,
+        errorMessage: 'لا يوجد اتصال بالإنترنت',
+      };
+    }
+
+    const duration = Math.max(1, Math.round(params.duration || 1));
+
+    if (this.canSyncToSupabase()) {
+      const uploadRes = await uploadChatMediaInSupabase({
+        conversationId: conv.id,
+        senderId: this.user.id,
+        blob: params.audioBlob,
+        mimeType: params.mimeType || params.audioBlob.type || 'audio/webm',
+      });
+      if (!uploadRes.success || !uploadRes.storagePath) {
+        const errMsg = uploadRes.errorMessage || 'تعذر رفع الرسالة الصوتية، جرب تاني.';
+        this.pushActionFeedback(errMsg, 'error');
+        this.notify();
+        return { success: false, errorMessage: errMsg };
+      }
+
+      this.sendMessage(
+        {
+          type: 'audio',
+          audioDuration: duration,
+          audioBlobUrl: uploadRes.signedUrl || params.localPreviewUrl || '',
+          fileUrl: uploadRes.signedUrl || undefined,
+          storagePath: uploadRes.storagePath,
+        },
+        params.replyTo
+      );
+      return { success: true };
+    }
+
+    this.sendMessage(
+      {
+        type: 'audio',
+        audioDuration: duration,
+        audioBlobUrl: params.localPreviewUrl || '',
       },
       params.replyTo
     );
@@ -8592,6 +8882,81 @@ class AppStateManager {
     this.notify();
   }
 
+  public async editMessage(
+    conversationId: string,
+    messageId: string,
+    nextText: string
+  ): Promise<{ success: boolean; errorMessage?: string }> {
+    const conv = this.conversations.find((c) => c.id === conversationId);
+    const msg = conv?.messages.find((m) => m.id === messageId);
+    if (
+      !conv ||
+      !msg ||
+      !msg.isFromUser ||
+      msg.senderId === 'system' ||
+      msg.deletedAt ||
+      (msg.type && msg.type !== 'text')
+    ) {
+      return { success: false, errorMessage: 'يمكن تعديل رسائلك النصية غير المحذوفة فقط.' };
+    }
+
+    if (msg.localStatus === 'sending') {
+      const sendingErr = 'انتظر لحظة حتى يكتمل إرسال الرسالة ثم عدّلها.';
+      this.pushActionFeedback(sendingErr, 'error');
+      this.notify();
+      return { success: false, errorMessage: sendingErr };
+    }
+
+    const trimmed = (nextText || '').trim();
+    if (!trimmed) {
+      return { success: false, errorMessage: 'لا يمكن حفظ رسالة فارغة.' };
+    }
+    if (trimmed.length > 4000) {
+      return { success: false, errorMessage: 'نص الرسالة طويل جداً (الحد الأقصى 4000 حرف).' };
+    }
+
+    if ((msg.text || '').trim() === trimmed) {
+      return { success: true };
+    }
+
+    let confirmedText = trimmed;
+    let confirmedEditedAt = new Date().toISOString();
+
+    if (this.canSyncToSupabase() && msg.localStatus !== 'failed') {
+      if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
+        return {
+          success: false,
+          errorMessage: 'لا يوجد اتصال بالإنترنت',
+        };
+      }
+      const actorId = this.supabaseAuthUserId || this.user.id;
+      const res = await editMessageInSupabase(msg.id, actorId, trimmed);
+      if (!res.success) {
+        this.pushActionFeedback(
+          res.errorMessage || 'تعذر تعديل الرسالة على السيرفر.',
+          'error'
+        );
+        this.notify();
+        return res;
+      }
+      if (res.text) confirmedText = res.text;
+      if (res.editedAt) confirmedEditedAt = res.editedAt;
+    }
+
+    msg.text = confirmedText;
+    msg.editedAt = confirmedEditedAt;
+
+    const last = conv.messages[conv.messages.length - 1];
+    if (last && last.id === msg.id) {
+      conv.lastMessage = confirmedText;
+    }
+    if (this.canSyncToSupabase()) {
+      this.persistOfflineSnapshotForCurrentUser();
+    }
+    this.notify();
+    return { success: true };
+  }
+
   public async softDeleteMessage(
     conversationId: string,
     messageId: string
@@ -8609,6 +8974,7 @@ class AppStateManager {
       return { success: false, errorMessage: sendingErr };
     }
 
+    const prevStoragePath = msg.storagePath;
     let confirmedDeletedAt = new Date().toISOString();
     if (this.canSyncToSupabase() && msg.localStatus !== 'failed') {
       if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
@@ -8632,12 +8998,18 @@ class AppStateManager {
       }
     }
 
+    if (prevStoragePath && this.canSyncToSupabase()) {
+      void deleteChatMediaObjects([prevStoragePath]);
+    }
+
     msg.deletedAt = confirmedDeletedAt;
+    msg.editedAt = undefined;
     msg.text = 'اتمسحت الرسالة دي';
     msg.type = 'text';
     msg.fileUrl = undefined;
     msg.storagePath = undefined;
     msg.fileName = undefined;
+    msg.audioBlobUrl = undefined;
     msg.stickerUrl = undefined;
     msg.replyTo = undefined;
 
@@ -8765,9 +9137,26 @@ class AppStateManager {
     const cleanTitle = (title || 'ملصق مخصص').trim() || 'ملصق مخصص';
 
     if (this.canSyncToSupabase()) {
+      let stickerUrlToSave = cleanUrl;
+      if (isDataUrl(cleanUrl)) {
+        const actorId = this.supabaseAuthUserId || this.user.id;
+        const uploaded = await uploadImageOrPassThrough({
+          bucket: CUSTOM_STICKERS_BUCKET,
+          userId: actorId,
+          source: cleanUrl,
+        });
+        if (!uploaded.uploaded) {
+          return {
+            success: false,
+            errorMessage: uploaded.errorMessage || 'تعذر رفع صورة الملصق إلى السيرفر.',
+          };
+        }
+        stickerUrlToSave = uploaded.url;
+      }
+
       const res = await addCustomStickerInSupabase({
         userId: this.user.id,
-        imageUrl: cleanUrl,
+        imageUrl: stickerUrlToSave,
         title: cleanTitle,
       });
       if (!res.success || !res.data) {
@@ -8816,19 +9205,56 @@ class AppStateManager {
     this.notify();
   }
 
-  // SUPPORT MESSAGES (Contact Us -> Supabase)
+  // SUPPORT MESSAGES (Contact Us -> Supabase + Optional Attachment + Email)
   public async submitSupportMessage(
     subject: string,
-    message: string
-  ): Promise<{ success: boolean; errorMessage?: string }> {
+    message: string,
+    options?: {
+      category?: SupportMessageCategory;
+      attachmentFile?: File | null;
+    }
+  ): Promise<{ success: boolean; emailSent?: boolean; warningMessage?: string; errorMessage?: string }> {
     const cleanSubject = (subject || '').trim();
     const cleanMessage = (message || '').trim();
     if (!cleanSubject || !cleanMessage) {
       return { success: false, errorMessage: 'يرجى كتابة الموضوع وتفاصيل الرسالة أولاً.' };
     }
 
+    const now = Date.now();
+    const category = options?.category || 'general';
+    const submissionKey = `${category}::${cleanSubject.toLowerCase()}::${cleanMessage.toLowerCase()}`;
+
+    if (this.lastSupportSubmittedAt > 0) {
+      const elapsed = now - this.lastSupportSubmittedAt;
+      if (this.lastSupportSubmissionKey === submissionKey && elapsed < 120_000) {
+        return {
+          success: false,
+          errorMessage: 'تم إرسال نفس الرسالة بالفعل قبل لحظات.',
+        };
+      }
+      if (elapsed < 30_000) {
+        const waitSec = Math.ceil((30_000 - elapsed) / 1000);
+        return {
+          success: false,
+          errorMessage: `يرجى الانتظار ${waitSec} ثانية قبل إرسال رسالة دعم أخرى.`,
+        };
+      }
+    }
+
+    if (options?.attachmentFile) {
+      const check = validateUploadedFile(options.attachmentFile, 'image');
+      if (!check.valid) {
+        return {
+          success: false,
+          errorMessage: check.errorMessage || 'صيغة الصورة المرفقة غير مدعومة.',
+        };
+      }
+    }
+
     if (this.isReviewOrPreviewMode()) {
-      return { success: true };
+      this.lastSupportSubmittedAt = now;
+      this.lastSupportSubmissionKey = submissionKey;
+      return { success: true, emailSent: false };
     }
 
     if (isSupabaseConfigured() && this.canSyncRemotely()) {
@@ -8844,6 +9270,37 @@ class AppStateManager {
           errorMessage: 'يرجى تسجيل الدخول أولاً لإرسال رسالة إلى فريق الدعم.',
         };
       }
+
+      let attachmentPath: string | null = null;
+      if (options?.attachmentFile) {
+        const compressed = await processImageFileForUpload(options.attachmentFile, {
+          maxDimension: 1280,
+          quality: 0.82,
+        });
+        if (!compressed.success) {
+          return {
+            success: false,
+            errorMessage: compressed.errorMessage || 'تعذر تجهيز الصورة المرفقة.',
+          };
+        }
+        const converted = dataUrlToBlob(compressed.dataUrl);
+        const blob = converted?.blob || options.attachmentFile;
+        const mimeType = converted?.mimeType || options.attachmentFile.type || 'image/jpeg';
+        const uploadRes = await uploadSupportAttachmentInSupabase({
+          userId: this.supabaseAuthUserId,
+          blob,
+          mimeType,
+          fileName: options.attachmentFile.name,
+        });
+        if (!uploadRes.success || !uploadRes.path) {
+          return {
+            success: false,
+            errorMessage: uploadRes.errorMessage || 'تعذر رفع صورة المرفق، حاول مرة أخرى.',
+          };
+        }
+        attachmentPath = uploadRes.path;
+      }
+
       const res = await submitSupportMessageToSupabase({
         userId: this.supabaseAuthUserId,
         senderName: this.user.name || 'مستخدم Meow',
@@ -8851,6 +9308,8 @@ class AppStateManager {
         senderPhone: this.user.phone || '',
         subject: cleanSubject,
         message: cleanMessage,
+        category,
+        attachmentPath,
       });
       if (!res.success) {
         return {
@@ -8858,9 +9317,18 @@ class AppStateManager {
           errorMessage: res.errorMessage || 'تعذر إرسال رسالتك إلى فريق الدعم. حاول مرة أخرى.',
         };
       }
-      return { success: true };
+
+      this.lastSupportSubmittedAt = Date.now();
+      this.lastSupportSubmissionKey = submissionKey;
+      return {
+        success: true,
+        emailSent: res.data?.emailSent,
+        warningMessage: res.data?.warningMessage,
+      };
     }
 
+    this.lastSupportSubmittedAt = now;
+    this.lastSupportSubmissionKey = submissionKey;
     return { success: true };
   }
 

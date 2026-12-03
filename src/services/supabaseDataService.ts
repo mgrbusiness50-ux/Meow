@@ -1091,7 +1091,9 @@ export async function submitSupportMessageToSupabase(input: {
   senderPhone: string;
   subject: string;
   message: string;
-}): Promise<SupabaseActionResult<{ id: string }>> {
+  category?: string;
+  attachmentPath?: string | null;
+}): Promise<SupabaseActionResult<{ id: string; emailSent?: boolean; warningMessage?: string }>> {
   if (!isSupabaseConfigured()) {
     return { success: false, errorMessage: 'خدمة التواصل غير متصلة بقاعدة البيانات حالياً.' };
   }
@@ -1102,19 +1104,75 @@ export async function submitSupportMessageToSupabase(input: {
 
   try {
     const payload = mapContactFormToSupportInsert(input);
-    const { data, error } = await client
+    let { data, error } = await client
       .from('support_messages')
       .insert(payload)
       .select('id')
       .single();
 
+    if (error && (payload.category || payload.attachment_path !== undefined)) {
+      const errMsg = String(error.message || '').toLowerCase();
+      if (
+        error.code === '42703' ||
+        error.code === 'PGRST204' ||
+        errMsg.includes('category') ||
+        errMsg.includes('attachment_path')
+      ) {
+        const { category: _cat, attachment_path: _att, ...legacyPayload } = payload;
+        const retry = await client
+          .from('support_messages')
+          .insert(legacyPayload)
+          .select('id')
+          .single();
+        data = retry.data;
+        error = retry.error;
+      }
+    }
+
     if (error || !data) {
+      const rawMsg = String((error as { message?: string } | null)?.message || '').toLowerCase();
+      if (rawMsg.includes('too many support messages')) {
+        return {
+          success: false,
+          errorMessage: 'أرسلت عدة رسائل خلال وقت قصير. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.',
+        };
+      }
+      if (rawMsg.includes('duplicate support message')) {
+        return {
+          success: false,
+          errorMessage: 'تم إرسال نفس الرسالة بالفعل قبل لحظات.',
+        };
+      }
       return {
         success: false,
         errorMessage: getDbErrorMessage(error, 'تعذر إرسال رسالتك إلى فريق الدعم. يرجى المحاولة لاحقاً.'),
       };
     }
-    return { success: true, data: { id: String((data as { id: string }).id) } };
+
+    const supportMessageId = String((data as { id: string }).id);
+    let emailSent = false;
+    let warningMessage: string | undefined;
+
+    if (typeof client.functions?.invoke === 'function') {
+      try {
+        const fnRes = await client.functions.invoke('send-support-email', {
+          body: { supportMessageId },
+        });
+        const fnBody = fnRes.data as { ok?: boolean; warning?: string } | null;
+        if (!fnRes.error && fnBody?.ok !== false) {
+          emailSent = true;
+        } else {
+          warningMessage = 'تم حفظ رسالتك في النظام بنجاح.';
+        }
+      } catch {
+        warningMessage = 'تم حفظ رسالتك في النظام بنجاح.';
+      }
+    }
+
+    return {
+      success: true,
+      data: { id: supportMessageId, emailSent, warningMessage },
+    };
   } catch (err) {
     return {
       success: false,
@@ -1189,6 +1247,24 @@ export async function deleteCustomStickerInSupabase(
   }
 }
 
+export function updateRealtimeAuthToken(accessToken?: string | null): void {
+  if (!isSupabaseConfigured()) return;
+  const token = (accessToken || '').trim();
+  if (!token) return;
+  try {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const realtime = (client as unknown as {
+      realtime?: { setAuth?: (jwt: string) => void | Promise<void> };
+    }).realtime;
+    if (realtime && typeof realtime.setAuth === 'function') {
+      void realtime.setAuth(token);
+    }
+  } catch {
+    // Ignore errors when realtime client is unavailable
+  }
+}
+
 export interface SupabaseRealtimeHandlers {
   onMessageEvent?: (eventType: 'INSERT' | 'UPDATE', row: DbMessageRow) => void;
   onConversationEvent?: (eventType: string) => void;
@@ -1225,10 +1301,11 @@ export function subscribeToSupabaseWorkspaceRealtime(
   };
 
   const cleanupChannel = () => {
-    if (channel && typeof client.removeChannel === 'function') {
-      void client.removeChannel(channel);
-    }
+    const prevChannel = channel;
     channel = null;
+    if (prevChannel && typeof client.removeChannel === 'function') {
+      void client.removeChannel(prevChannel);
+    }
   };
 
   const scheduleReconnect = () => {
@@ -1343,8 +1420,11 @@ export function subscribeToSupabaseWorkspaceRealtime(
           }
         );
 
-      channel = nextChannel.subscribe((status) => {
-        if (disposed) return;
+      channel = nextChannel;
+      const isCurrentChannel = () => !disposed && channel === nextChannel;
+
+      nextChannel.subscribe((status) => {
+        if (!isCurrentChannel()) return;
         if (status === 'SUBSCRIBED') {
           const isReconnect = hasSubscribedOnce || retryAttempt > 0;
           hasSubscribedOnce = true;

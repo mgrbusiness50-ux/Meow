@@ -1,27 +1,13 @@
 const MEOW_LOGO_SOUND_URL = '/assets/meow-logo-click.ogg';
-const PAW_TRAIL_DURATION_MS = 820;
+const PAW_TRAIL_DURATION_MS = 620;
 const MEOW_SOUND_COOLDOWN_MS = 650;
 
 let logoSound: HTMLAudioElement | null = null;
-let lastLogoSoundAt = 0;
-let lastPawAt = 0;
-let pendingPointer: {
-  pointerId: number;
-  x: number;
-  y: number;
-  startedAt: number;
-} | null = null;
+let lastLogoSoundAt = -Infinity;
+let lastPawAt = -Infinity;
 
 function getElementTarget(target: EventTarget | null): Element | null {
   return target instanceof Element ? target : null;
-}
-
-function isPawExcludedTarget(target: Element): boolean {
-  return Boolean(
-    target.closest(
-      '#active-chat-room, #chat-list-view-root, [data-no-paw], button, a, input, textarea, select, img, video, canvas, [role="button"], [contenteditable="true"], .meow-card, .brand-card, [class*="card"], .modal, [role="dialog"], [data-no-ptr]'
-    )
-  );
 }
 
 function createPawSvg(): string {
@@ -37,15 +23,15 @@ function createPawSvg(): string {
 }
 
 function showPawTrail(x: number, y: number): void {
-  const now = performance.now();
-  if (now - lastPawAt < 150) return;
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (now - lastPawAt < 180) return;
   lastPawAt = now;
 
   const trail = document.createElement('div');
   trail.className = 'meow-paw-trail';
   trail.setAttribute('aria-hidden', 'true');
-  trail.style.left = `${x}px`;
-  trail.style.top = `${y}px`;
+  trail.style.left = `${Math.round(x)}px`;
+  trail.style.top = `${Math.round(y)}px`;
   trail.innerHTML = [0, 1, 2]
     .map(
       (index) =>
@@ -60,7 +46,7 @@ function showPawTrail(x: number, y: number): void {
 }
 
 function playLogoMeow(): void {
-  const now = performance.now();
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   if (now - lastLogoSoundAt < MEOW_SOUND_COOLDOWN_MS) return;
   lastLogoSoundAt = now;
 
@@ -83,55 +69,18 @@ export function setupGlobalInteractions(): void {
 
   document.addEventListener('click', (event) => {
     const target = getElementTarget(event.target);
-    if (target?.closest('[data-meow-logo]')) {
-      playLogoMeow();
-    }
+    const logoEl = target?.closest('[data-meow-logo]');
+    if (!logoEl) return;
+
+    playLogoMeow();
+
+    const rect = logoEl.getBoundingClientRect();
+    const hasPointerCoords =
+      typeof event.clientX === 'number' &&
+      typeof event.clientY === 'number' &&
+      (event.clientX !== 0 || event.clientY !== 0);
+    const x = hasPointerCoords ? event.clientX : rect.left + rect.width / 2;
+    const y = hasPointerCoords ? event.clientY : rect.top + rect.height / 2;
+    showPawTrail(x, y);
   });
-
-  document.addEventListener(
-    'pointerdown',
-    (event) => {
-      const target = getElementTarget(event.target);
-      if (!target || isPawExcludedTarget(target)) {
-        pendingPointer = null;
-        return;
-      }
-      pendingPointer = {
-        pointerId: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
-        startedAt: performance.now(),
-      };
-    },
-    { passive: true }
-  );
-
-  document.addEventListener(
-    'pointerup',
-    (event) => {
-      const pointer = pendingPointer;
-      pendingPointer = null;
-      if (!pointer || pointer.pointerId !== event.pointerId) return;
-      const distance = Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y);
-      const duration = performance.now() - pointer.startedAt;
-      const target = getElementTarget(event.target);
-      if (
-        distance <= 10 &&
-        duration <= 450 &&
-        target &&
-        !isPawExcludedTarget(target)
-      ) {
-        showPawTrail(event.clientX, event.clientY);
-      }
-    },
-    { passive: true }
-  );
-
-  document.addEventListener(
-    'pointercancel',
-    () => {
-      pendingPointer = null;
-    },
-    { passive: true }
-  );
 }

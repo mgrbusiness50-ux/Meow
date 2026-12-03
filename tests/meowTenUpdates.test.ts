@@ -326,9 +326,19 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       },
     }));
 
+    const uploadedAvatarUrl =
+      'https://example.supabase.co/storage/v1/object/public/avatars/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/avatar.jpg';
+
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => true,
-      getSupabaseClient: () => null,
+      getSupabaseClient: () => ({
+        storage: {
+          from: () => ({
+            upload: vi.fn().mockResolvedValue({ error: null }),
+            getPublicUrl: vi.fn(() => ({ data: { publicUrl: uploadedAvatarUrl } })),
+          }),
+        },
+      }),
     }));
     vi.doMock('../src/services/supabaseAuthService.ts', () => ({
       clearSupabasePasswordRecoveryState: vi.fn(),
@@ -370,8 +380,8 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
 
     const customRes = await state.updateUserProfileAvatar(customAvatar);
     expect(customRes.success).toBe(true);
-    expect(state.getUser().avatar).toBe(customAvatar);
-    expect(state.getUserPets()[0].ownerAvatar).toBe(customAvatar);
+    expect(state.getUser().avatar).toBe(uploadedAvatarUrl);
+    expect(state.getUserPets()[0].ownerAvatar).toBe(uploadedAvatarUrl);
     expect(saveBundleMock).toHaveBeenCalledTimes(1);
 
     saveBundleMock.mockResolvedValueOnce({
@@ -381,7 +391,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     } as any);
     const failedRes = await state.updateUserProfileAvatar('data:image/jpeg;base64,BAD');
     expect(failedRes.success).toBe(false);
-    expect(state.getUser().avatar).toBe(customAvatar);
+    expect(state.getUser().avatar).toBe(uploadedAvatarUrl);
 
     const restoreRes = await state.restoreGoogleProfileAvatar();
     expect(restoreRes.success).toBe(true);
@@ -673,13 +683,8 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     document.body.appendChild(subHost);
     attachProfileSubModalEvents();
 
-    const openDelBtn = document.getElementById('open-delete-account-modal-btn');
-    expect(openDelBtn).not.toBeNull();
-    openDelBtn?.click();
-
-    subHost.innerHTML = renderProfileSubModalsHtml();
-    expect(subHost.querySelector('#delete-account-confirm-backdrop')?.textContent).toContain(
-      'Edge Function'
-    );
+    expect(subHost.textContent).toContain('إعدادات الحساب');
+    expect(document.getElementById('open-delete-account-modal-btn')).toBeNull();
+    expect(document.getElementById('delete-account-confirm-backdrop')).toBeNull();
   });
 });

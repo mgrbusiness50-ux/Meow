@@ -172,11 +172,18 @@ export type PetRelationshipState =
   | 'accepted'
   | 'none';
 
+export type SupportMessageCategory =
+  | 'general'
+  | 'technical'
+  | 'report'
+  | 'suggestion'
+  | 'account';
+
 export interface ChatMessageReply {
   messageId: string;
   senderName: string;
   text: string;
-  type?: 'text' | 'image' | 'file' | 'audio' | 'sticker';
+  type?: 'text' | 'image' | 'video' | 'file' | 'audio' | 'sticker';
 }
 
 export interface ChatMessage {
@@ -185,7 +192,7 @@ export interface ChatMessage {
   senderId: string;
   senderName: string;
   text?: string;
-  type?: 'text' | 'image' | 'file' | 'audio' | 'sticker';
+  type?: 'text' | 'image' | 'video' | 'file' | 'audio' | 'sticker';
   fileUrl?: string;
   storagePath?: string;
   fileName?: string;
@@ -196,6 +203,7 @@ export interface ChatMessage {
   stickerEmoji?: string;
   stickerTitle?: string;
   replyTo?: ChatMessageReply;
+  editedAt?: string;
   deletedAt?: string;
   timestamp: string;
   createdAtMs?: number;

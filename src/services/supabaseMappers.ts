@@ -217,6 +217,7 @@ export interface DbMessageRow {
   reply_to_sender_name?: string | null;
   reply_to_text?: string | null;
   reply_to_type?: NonNullable<ChatMessage['type']> | null;
+  edited_at?: string | null;
   deleted_at?: string | null;
   status: NonNullable<ChatMessage['status']>;
   created_at: string;
@@ -276,6 +277,8 @@ export interface DbSupportMessageRow {
   sender_name: string;
   sender_email: string;
   sender_phone: string;
+  category?: string;
+  attachment_path?: string | null;
   subject: string;
   message: string;
   status: SupportMessageStatus;
@@ -296,6 +299,8 @@ export interface SupportMessageModel {
   senderName: string;
   senderEmail: string;
   senderPhone: string;
+  category?: string;
+  attachmentPath?: string;
   subject: string;
   message: string;
   status: SupportMessageStatus;
@@ -753,6 +758,7 @@ export function mapDbMessageToModel(
             type: row.reply_to_type || 'text',
           }
         : undefined,
+    editedAt: !isDeleted && row.edited_at ? row.edited_at : undefined,
     deletedAt: row.deleted_at || undefined,
     timestamp: formatArabicClock(row.created_at),
     createdAtMs: Number.isNaN(parsedCreatedAt) ? Date.now() : parsedCreatedAt,
@@ -787,6 +793,8 @@ export function formatDbMessagePreview(row: DbMessageRow): string {
       return `🎭 ملصق: ${row.sticker_title || row.sticker_emoji || 'مياو'}`;
     case 'image':
       return '📷 صورة';
+    case 'video':
+      return '🎬 فيديو';
     case 'audio':
       return '🎤 رسالة صوتية';
     case 'file':
@@ -947,6 +955,8 @@ export function mapDbSupportMessageToModel(row: DbSupportMessageRow): SupportMes
     senderName: row.sender_name,
     senderEmail: row.sender_email,
     senderPhone: row.sender_phone,
+    category: row.category || undefined,
+    attachmentPath: row.attachment_path || undefined,
     subject: row.subject,
     message: row.message,
     status: row.status,
@@ -964,6 +974,8 @@ export function mapContactFormToSupportInsert(input: {
   senderPhone: string;
   subject: string;
   message: string;
+  category?: string;
+  attachmentPath?: string | null;
 }): {
   user_id: string;
   sender_name: string;
@@ -971,8 +983,19 @@ export function mapContactFormToSupportInsert(input: {
   sender_phone: string;
   subject: string;
   message: string;
+  category?: string;
+  attachment_path?: string | null;
 } {
-  return {
+  const payload: {
+    user_id: string;
+    sender_name: string;
+    sender_email: string;
+    sender_phone: string;
+    subject: string;
+    message: string;
+    category?: string;
+    attachment_path?: string | null;
+  } = {
     user_id: input.userId,
     sender_name: input.senderName.trim(),
     sender_email: input.senderEmail.trim(),
@@ -980,6 +1003,15 @@ export function mapContactFormToSupportInsert(input: {
     subject: input.subject.trim(),
     message: input.message.trim(),
   };
+
+  if (input.category) {
+    payload.category = input.category.trim();
+  }
+  if (input.attachmentPath !== undefined && input.attachmentPath !== null) {
+    payload.attachment_path = input.attachmentPath.trim() || null;
+  }
+
+  return payload;
 }
 
 export function mapDbCustomStickerToModel(row: DbUserCustomStickerRow): CustomStickerModel {

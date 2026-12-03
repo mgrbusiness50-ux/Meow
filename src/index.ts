@@ -3,6 +3,7 @@ import { App as CapApp } from '@capacitor/app';
 import { MeowApp } from './ui/App.ts';
 import { state } from './state.ts';
 import { initUpdateService } from './services/updateService.ts';
+import { setupGlobalInteractions } from './utils/globalInteractions.ts';
 
 function setupAndroidBackHandler(): void {
   try {
@@ -102,6 +103,7 @@ async function bootMeowApp(): Promise<void> {
     const app = new MeowApp(rootElement);
     app.init();
   }
+  setupGlobalInteractions();
 
   // 2. Register Android Hardware Back Button, Deep Link, Resume & Web Service Worker Handlers
   setupAndroidBackHandler();
