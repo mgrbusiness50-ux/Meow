@@ -80,7 +80,7 @@ export function renderProfileView(): string {
           </div>
           <p class="text-xs sm:text-sm font-bold text-brand-subtleGray dark:text-[#A89F91] flex items-center gap-1.5 mb-4">
             <i class="fa-solid fa-location-dot text-brand-orange text-xs"></i>
-            <span>${escapeHtml(user.city)} • ${user.showPhoneInProfile && user.phone ? escapeHtml(user.phone) : 'رقم الهاتف مخفي عن الآخرين'}</span>
+            <span>${escapeHtml(user.city)} • ${user.showPhoneInProfile && user.phone ? escapeHtml(user.phone) : 'رقم الموبايل مخفي عن الناس'}</span>
           </p>
 
           <!-- Total Pets Badge -->
@@ -146,8 +146,8 @@ export function renderProfileView(): string {
                               ${escapeHtml(groupListing.name)}
                             </h3>
                             <p class="text-xs font-bold text-[#786555] m-0 mt-0.5 leading-relaxed">
-                              ${indivCount} صور منفصلة${sharedCount > 0 ? ` + ${sharedCount} جماعية` : ' (بدون صور جماعية)'} • ${
-                                groupListing.mustAdoptTogether ? 'يُشترط التبني معاً' : 'يمكن التبني منفرداً أو معاً'
+                              ${indivCount} صور منفصلة${sharedCount > 0 ? ` + ${sharedCount} جماعية` : ' (من غير صور جماعية)'} • ${
+                                groupListing.mustAdoptTogether ? 'لازم يتبنّوا مع بعض' : 'ينفع التبني مع بعض أو كل واحد لوحده'
                               }
                             </p>
                           </div>
@@ -183,10 +183,10 @@ export function renderProfileView(): string {
                     <div class="bg-[#fff5ea] border-2 border-brand-orange/35 rounded-[34px] p-4 sm:p-5 shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-right">
                       <div class="min-w-0">
                         <h3 class="text-sm sm:text-base font-black text-[#1a1612] m-0 font-baloo">
-                          لديك ${adoptionPets.length} حيوانات معروضة للتبني بشكل مستقل
+                          عندك ${adoptionPets.length} حيوانات معروضة للتبني لوحدهم
                         </h3>
                         <p class="text-xs font-bold text-[#786555] m-0 mt-1">
-                          يمكنك دمجهم في إعلان تبنٍ جماعي واحد أو نشر الاثنان معاً.
+                          تقدر تدمجهم في إعلان تبني جماعي واحد أو تنشر الاتنين مع بعض.
                         </p>
                       </div>
                       <button
@@ -209,8 +209,8 @@ export function renderProfileView(): string {
                 ? `
                 <div class="bg-white/75 dark:bg-[#27201B]/80 border-2 border-brand-peachBorder dark:border-warm-darkBorder rounded-[34px] p-9 text-center text-sm font-bold text-brand-subtleGray dark:text-[#A89F91] space-y-2.5 shadow-card">
                   <span class="text-4xl block">🐾</span>
-                  <p class="text-base font-black text-brand-dark dark:text-white">لا توجد حيوانات مسجلة حالياً.</p>
-                  <p class="text-xs sm:text-sm text-brand-subtleGray">اضغط على زر «إضافة أليف +» لإدراج قطك أو كلبك بسهولة!</p>
+                  <p class="text-base font-black text-brand-dark dark:text-white">مفيش حيوانات متسجلة دلوقتي.</p>
+                  <p class="text-xs sm:text-sm text-brand-subtleGray">دوس على زرار «إضافة أليف +» عشان تضيف قطك أو كلبك بسهولة!</p>
                 </div>
                 `
                 : pets
@@ -296,8 +296,8 @@ export function renderProfileView(): string {
                                 <span class="text-[#786555] leading-snug">
                                   ${
                                     pet.alsoListedIndividually
-                                      ? 'يظهر هذا الأليف في إعلان فردي مستقل بالإضافة للمجموعة.'
-                                      : 'يظهر هذا الأليف ضمن الإعلان الجماعي فقط حالياً.'
+                                      ? 'الأليف ده ظاهر في إعلان فردي لوحده كمان مع المجموعة.'
+                                      : 'الأليف ده ظاهر جوا الإعلان الجماعي بس دلوقتي.'
                                   }
                                 </span>
                                 <button
@@ -419,7 +419,7 @@ function renderDrawerOtaCardInnerHtml(): string {
           updateState.isChecking ? 'opacity-65 cursor-wait' : ''
         }"
       >
-        ${updateState.isChecking ? 'جاري الفحص...' : 'فحص التحديثات'}
+        ${updateState.isChecking ? 'بنفحص...' : 'فحص التحديثات'}
       </button>
     </div>
     ${
@@ -452,7 +452,7 @@ function renderDrawerOtaCardInnerHtml(): string {
           ${updateState.isApplyingOta ? 'disabled' : ''}
           class="w-full h-9 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white text-xs font-black shadow-soft transition cursor-pointer active:scale-95 font-baloo"
         >
-          ${updateState.isApplyingOta ? 'جاري التنزيل في الخلفية...' : `تثبيت التحديث السريع (${escapeHtml(ota.version)})`}
+          ${updateState.isApplyingOta ? 'بنحمّل في الخلفية...' : `تثبيت التحديث السريع (${escapeHtml(ota.version)})`}
         </button>
         `
         : ''
@@ -608,8 +608,8 @@ function renderProfileSideDrawer(
                     <span class="text-[10px] font-bold text-brand-subtleGray block leading-snug mt-0.5" id="show-phone-privacy-status-text">
                       ${
                         showPhone
-                          ? 'مفعل • رقم الهاتف ظاهر في ملفات حيواناتك والمحادثات'
-                          : 'مغلق افتراضياً • رقم الهاتف مخفي عن الآخرين'
+                          ? 'شغال • رقم الموبايل ظاهر في ملفات حيواناتك والمحادثات'
+                          : 'مقفول افتراضيًا • رقم الموبايل مخفي عن الناس'
                       }
                     </span>
                   </div>
@@ -685,7 +685,7 @@ function renderProfileSideDrawer(
                   </div>
                   <div class="min-w-0">
                     <span class="text-sm font-black font-baloo text-brand-dark block truncate leading-tight">الإنقاذ والتبرعات</span>
-                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">مقفول حالياً • متاح قريباً</span>
+                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">مقفول دلوقتي • هيتوفر قريبًا</span>
                   </div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
@@ -725,6 +725,30 @@ function renderProfileSideDrawer(
                   </div>
                 </div>
                 <i class="fa-solid fa-chevron-left text-[11px] text-brand-subtleGray group-hover:text-brand-orange transition"></i>
+              </button>
+
+              <button
+                id="drawer-delete-account-coming-soon-btn"
+                type="button"
+                disabled
+                aria-disabled="true"
+                class="drawer-item-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-[22px] bg-white/75 border-2 border-brand-peachBorder/75 opacity-85 cursor-not-allowed select-none text-right shadow-sm"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="w-9 h-9 rounded-full bg-brand-cream text-brand-subtleGray flex items-center justify-center shrink-0 border border-brand-peachBorder/80">
+                    <span class="material-symbols-outlined text-lg">delete_forever</span>
+                  </div>
+                  <div class="min-w-0">
+                    <span class="text-sm font-black font-baloo text-brand-dark/80 block leading-tight">حذف الحساب</span>
+                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">مقفول دلوقتي • هيتوفر قريبًا</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span class="px-2.5 py-0.5 rounded-full bg-brand-cream border border-brand-peachBorder text-[10px] font-black text-brand-orange font-baloo shadow-sm">
+                    قريبًا
+                  </span>
+                  <span class="text-xs text-amber-500 font-bold" aria-hidden="true">🔒</span>
+                </div>
               </button>
             </div>
 
@@ -803,10 +827,33 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
               <div class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 space-y-2 shadow-sm">
                 <p><strong>اسم المالك:</strong> ${escapeHtml(user.name)}</p>
                 ${user.email ? `<p><strong>البريد الإلكتروني:</strong> ${escapeHtml(user.email)}</p>` : ''}
-                <p><strong>رقم الهاتف:</strong> ${user.showPhoneInProfile ? escapeHtml(user.phone) : `${escapeHtml(user.phone)} (مخفي عن الآخرين)`}</p>
+                <p><strong>رقم الهاتف:</strong> ${user.showPhoneInProfile ? escapeHtml(user.phone) : `${escapeHtml(user.phone)} (مخفي عن الناس)`}</p>
                 <p><strong>المحافظة / المدينة:</strong> ${escapeHtml(user.city)}</p>
-                <p><strong>إظهار رقم الهاتف في الملف الشخصي:</strong> ${user.showPhoneInProfile ? 'مفعل (ظاهر)' : 'مغلق افتراضياً (مخفي)'}</p>
+                <p><strong>إظهار رقم الهاتف في الملف الشخصي:</strong> ${user.showPhoneInProfile ? 'شغال (ظاهر)' : 'مقفول افتراضيًا (مخفي)'}</p>
               </div>
+              <button
+                id="settings-delete-account-coming-soon-btn"
+                type="button"
+                disabled
+                aria-disabled="true"
+                class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-[22px] bg-white/75 border-2 border-brand-peachBorder/75 opacity-85 cursor-not-allowed select-none text-right shadow-sm"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="w-9 h-9 rounded-full bg-brand-cream text-brand-subtleGray flex items-center justify-center shrink-0 border border-brand-peachBorder/80">
+                    <span class="material-symbols-outlined text-lg">delete_forever</span>
+                  </div>
+                  <div class="min-w-0">
+                    <span class="text-sm font-black font-baloo text-brand-dark/80 block leading-tight">حذف الحساب</span>
+                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">مقفول دلوقتي • هيتوفر قريبًا</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span class="px-2.5 py-0.5 rounded-full bg-brand-cream border border-brand-peachBorder text-[10px] font-black text-brand-orange font-baloo shadow-sm">
+                    قريبًا
+                  </span>
+                  <span class="text-xs text-amber-500 font-bold" aria-hidden="true">🔒</span>
+                </div>
+              </button>
               `
               : activeModalType === 'blocked'
               ? (() => {
@@ -815,8 +862,8 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
                     return `
                       <div class="text-center py-5 px-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 space-y-2 shadow-sm">
                         <span class="text-3xl block">🛡️</span>
-                        <p class="font-black text-brand-dark font-baloo">لا توجد حسابات محظورة حالياً.</p>
-                        <p class="text-xs text-brand-subtleGray">يمكنك حظر أي مستخدم مباشرة من قائمة الثلاث نقاط في ملفات الحيوانات أو المحادثة.</p>
+                        <p class="font-black text-brand-dark font-baloo">مفيش حسابات محظورة دلوقتي.</p>
+                        <p class="text-xs text-brand-subtleGray">تقدر تحظر أي مستخدم مباشرة من قائمة الثلاث نقط في ملفات الحيوانات أو جوا المحادثة.</p>
                       </div>
                     `;
                   }
@@ -854,7 +901,7 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
               : activeModalType === 'contact'
               ? `
               <div class="space-y-2.5">
-                <p>يسعدنا تواصلكم دائماً لمساعدتكم وتقديم أفضل تجربة لأليفك:</p>
+                <p>دايمًا بيسعدنا تواصلكم عشان نساعدكم ونقدملكم أحسن تجربة لأليفك:</p>
                 <div class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 space-y-1.5 font-mono text-xs shadow-sm" dir="ltr">
                   <p><strong>Email:</strong> support@meow-app.com</p>
                   <p><strong>Phone:</strong> +20 10 1234 5678</p>
@@ -865,16 +912,16 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
               : activeModalType === 'privacy'
               ? `
               <div class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 space-y-2 max-h-56 overflow-y-auto pl-1 shadow-sm">
-                <p><strong>1. سرية بيانات التواصل:</strong> لا يتم كشف رقم هاتفك أو وسيلة الاتصال الشخصية إلا عند تفعيله بنفسك من إعدادات الخصوصية.</p>
-                <p><strong>2. صور الحيوانات:</strong> كافة الصور المرفوعة ملك لأصحابها وتستخدم حصراً داخل التطبيق.</p>
-                <p><strong>3. الأمان والمصداقية:</strong> يلتزم كل مستخدم بصحة بيانات أليفه وحالته التطعيمية.</p>
+                <p><strong>1. سرية بيانات التواصل:</strong> رقم موبايلك أو وسيلة التواصل مش بتظهر لأي حد غير لما تشغلها بنفسك من إعدادات الخصوصية.</p>
+                <p><strong>2. صور الحيوانات:</strong> كل الصور اللي بترفعها ملك لأصحابها وبتستخدم جوا التطبيق بس.</p>
+                <p><strong>3. الأمان والمصداقية:</strong> كل مستخدم مسؤول عن صحة بيانات أليفه وحالة تطعيماته.</p>
               </div>
               `
               : `
               <div class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 space-y-2 max-h-56 overflow-y-auto pl-1 shadow-sm">
-                <p><strong>1. التبني الخيري:</strong> التبني على منصة Meow لوجه الله ودون أي مقابل مالي.</p>
-                <p><strong>2. رعاية الحيوان:</strong> التعهد بتوفير العناية الصحية والبيئة الآمنة للحيوان.</p>
-                <p><strong>3. الاحترام المتبادل:</strong> الالتزام بالآداب والأخلاق في المحادثات والتواصل.</p>
+                <p><strong>1. التبني الخيري:</strong> التبني على Meow لوجه الله ومن غير أي مقابل مادي.</p>
+                <p><strong>2. رعاية الحيوان:</strong> لازم توفر الرعاية الصحية والبيئة الآمنة للحيوان.</p>
+                <p><strong>3. الاحترام المتبادل:</strong> الالتزام بالذوق والاحترام في الشات والتعامل بين الأعضاء.</p>
               </div>
               `
           }
@@ -885,7 +932,7 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
           type="button" 
           class="w-full h-12 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white font-black text-sm shadow-soft cursor-pointer font-baloo transition active:scale-95"
         >
-          حسناً
+          تمام
         </button>
 
       </div>
@@ -1107,8 +1154,8 @@ export function syncProfileDrawerContentInPlace(): void {
   const showPhoneText = document.getElementById('show-phone-privacy-status-text');
   if (showPhoneText) {
     showPhoneText.textContent = showPhone
-      ? 'مفعل • رقم الهاتف ظاهر في ملفات حيواناتك والمحادثات'
-      : 'مغلق افتراضياً • رقم الهاتف مخفي عن الآخرين';
+      ? 'شغال • رقم الموبايل ظاهر في ملفات حيواناتك والمحادثات'
+      : 'مقفول افتراضيًا • رقم الموبايل مخفي عن الناس';
   }
   const showPhoneToggle = document.getElementById('drawer-show-phone-toggle');
   if (showPhoneToggle) {
@@ -1423,7 +1470,7 @@ export function attachProfileSubModalEvents(): void {
         avatarErrorMessage = '';
       } else {
         avatarErrorMessage =
-          res.errorMessage || 'تعذر حفظ صورة الملف الشخصي، تم الإبقاء على صورتك الحالية.';
+          res.errorMessage || 'ماقدرناش نحفظ صورة البروفايل، وخلّينا صورتك الحالية زي ما هي.';
       }
       state.setCurrentTab('profile');
     });
@@ -1444,7 +1491,7 @@ export function attachProfileSubModalEvents(): void {
         avatarErrorMessage = '';
       } else {
         avatarErrorMessage =
-          res.errorMessage || 'تعذر استعادة صورة Google، تم الإبقاء على صورتك الحالية.';
+          res.errorMessage || 'ماقدرناش نرجّع صورة Google، وخلّينا صورتك الحالية زي ما هي.';
       }
       state.setCurrentTab('profile');
     });
@@ -1465,7 +1512,7 @@ export function attachProfileSubModalEvents(): void {
         avatarErrorMessage = '';
       } else {
         avatarErrorMessage =
-          res.errorMessage || 'تعذر إزالة الصورة، تم الإبقاء على صورتك الحالية.';
+          res.errorMessage || 'ماقدرناش نشيل الصورة، وخلّينا صورتك الحالية زي ما هي.';
       }
       state.setCurrentTab('profile');
     });
@@ -1506,7 +1553,7 @@ export function attachProfileSubModalEvents(): void {
         signOutErrorMessage = '';
       } else {
         signOutErrorMessage =
-          result.errorMessage || 'تعذر تسجيل الخروج حاليًا. يرجى المحاولة مرة أخرى.';
+          result.errorMessage || 'ماقدرناش نسجّل خروجك دلوقتي. جرب تاني.';
         state.setCurrentTab('profile');
       }
     });
@@ -1560,7 +1607,7 @@ function renderAvatarEditorModal(user: ReturnType<typeof state.getUser>): string
             pendingAvatarPreviewDataUrl
               ? `<span class="px-3 py-0.5 rounded-full bg-brand-orange/15 text-brand-orange text-[11px] font-black">معاينة الصورة الجديدة قبل الحفظ</span>`
               : isProcessingAvatarFile
-                ? `<span class="px-3 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-black">جاري تجهيز وضغط الصورة...</span>`
+                ? `<span class="px-3 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-black">بنجهز ونضغط الصورة...</span>`
                 : ''
           }
         </div>
@@ -1599,7 +1646,7 @@ function renderAvatarEditorModal(user: ReturnType<typeof state.getUser>): string
                     ${isSavingAvatar ? 'disabled' : ''}
                     class="h-11 rounded-2xl bg-brand-orange hover:bg-brand-orangeHover text-white font-black text-xs sm:text-sm shadow-soft transition cursor-pointer active:scale-95"
                   >
-                    ${isSavingAvatar ? 'جاري الحفظ...' : 'حفظ الصورة'}
+                    ${isSavingAvatar ? 'بنحفظ...' : 'حفظ الصورة'}
                   </button>
                   <button
                     id="clear-pending-avatar-btn"
@@ -1667,10 +1714,10 @@ function renderSignOutConfirmModal(user: ReturnType<typeof state.getUser>): stri
 
         <div class="p-3.5 rounded-2xl bg-[#fffefc] border border-[#d6c7b2] space-y-1.5">
           <p class="text-sm font-black text-[#1a1612] m-0">
-            هل أنت متأكد من رغبتك في تسجيل الخروج؟
+            متأكد إنك عايز تسجّل خروج؟
           </p>
           <p class="text-xs font-bold text-[#786555] leading-relaxed m-0">
-            سيتم إنهاء جلستك الحالية وإعادتك إلى شاشة المصادقة لتسجيل الدخول بحسابك أو بحساب آخر.
+            هنخرجك من الجلسة الحالية ونرجّعك لشاشة الدخول عشان تدخل بحسابك أو بحساب تاني.
           </p>
         </div>
 
@@ -1689,7 +1736,7 @@ function renderSignOutConfirmModal(user: ReturnType<typeof state.getUser>): stri
               isSigningOut ? 'opacity-70 cursor-wait' : 'cursor-pointer'
             }"
           >
-            ${isSigningOut ? 'جاري الخروج...' : 'تأكيد الخروج'}
+            ${isSigningOut ? 'بنخرج...' : 'تأكيد الخروج'}
           </button>
           <button
             id="cancel-sign-out-btn"
@@ -1729,12 +1776,12 @@ function renderDeletePetConfirmModal(): string {
 
         <div class="p-3.5 rounded-2xl bg-[#fffefc] border border-[#d6c7b2] space-y-1.5">
           <p class="text-sm font-black text-[#1a1612] m-0">
-            هل تريد حذف ملف «${escapeHtml(pet.name)}» من حسابك؟
+            عايز تمسح ملف «${escapeHtml(pet.name)}» من حسابك؟
           </p>
           <p class="text-xs font-bold text-[#786555] leading-relaxed m-0">
-            سيؤدي تأكيد الحذف إلى إزالة ملف الحيوان وصوره وبياناته من حسابك نهائياً${
+            لو أكدت المسح، ملف الحيوان وصوره وبياناته هيتمسحوا من حسابك نهائيًا${
               isInGroup
-                ? '، كما سيتم إزالته من إعلان التبني الجماعي الحالي.'
+                ? '، وكمان هيتشال من إعلان التبني الجماعي الحالي.'
                 : '.'
             }
           </p>
@@ -1781,17 +1828,17 @@ function renderStatusChangeConfirmModal(): string {
   const safePetName = escapeHtml(pet.name);
   let detailMessage = '';
   if (targetStatus === 'mating') {
-    detailMessage = `سيظهر ملف «${safePetName}» في قسم التزاوج للمستخدمين المناسبين${
-      isInGroup ? '، كما سيتم إزالته من إعلان التبني الجماعي النشط.' : '.'
+    detailMessage = `ملف «${safePetName}» هيظهر في قسم التزاوج للناس المناسبة${
+      isInGroup ? '، وكمان هيتشال من إعلان التبني الجماعي الشغال دلوقتي.' : '.'
     }`;
   } else if (targetStatus === 'adoption') {
     detailMessage =
       otherAdoptionCount > 0 || groupListing
-        ? `سيتم تحويل حالة «${safePetName}» للتبني، ثم ستختار بين الإعلان الجماعي فقط أو إعلانات منفصلة أو الاثنان معاً.`
-        : `سيتم عرض «${safePetName}» في قسم التبني كإعلان مستقل ليتمكن المهتمون بالتبني من التواصل معك.`;
+        ? `هنحوّل حالة «${safePetName}» للتبني، وبعدها تختار بين الإعلان الجماعي بس أو إعلانات منفصلة أو الاتنين مع بعض.`
+        : `هنعرض «${safePetName}» في قسم التبني كإعلان لوحده عشان المهتمين بالتبني يتواصلوا معاك.`;
   } else {
-    detailMessage = `سيتم إيقاف عرض «${safePetName}» مؤقتاً وإخفاؤه من قوائم التزاوج والتبني دون حذف بياناته${
-      isInGroup ? '، كما سيتم إزالته من إعلان التبني الجماعي الحالي.' : '.'
+    detailMessage = `هنوقف عرض «${safePetName}» مؤقتًا ونخفيه من قوايم التزاوج والتبني من غير ما نمسح بياناته${
+      isInGroup ? '، وكمان هيتشال من إعلان التبني الجماعي الحالي.' : '.'
     }`;
   }
 
@@ -1851,22 +1898,22 @@ function renderAdoptionActionConfirmModal(): string {
   if (pending.kind === 'stop_group') {
     title = 'إيقاف الإعلان الجماعي';
     message =
-      'سيتم إيقاف إعلان التبني الجماعي وإزالته من قسم التبني. الحيوانات التي لها إعلان فردي مستقل ستظل ظاهرة كإعلانات منفصلة، والبقية ستصبح بحالة «خاص».';
+      'هنوقف إعلان التبني الجماعي ونشيله من قسم التبني. الحيوانات اللي ليها إعلان فردي لوحده هتفضل ظاهرة لوحدها، والباقي هيبقى بحالة «خاص».';
     confirmLabel = 'تأكيد الإيقاف';
   } else if (pending.kind === 'dissolve_group') {
-    title = 'فصل المجموعة لإعلانات مستقلة';
+    title = 'فصل المجموعة لإعلانات لوحدها';
     message =
-      'سيتم إيقاف الإعلان الجماعي وتحويل جميع الحيوانات داخل المجموعة إلى إعلانات تبنٍ فردية مستقلة.';
+      'هنوقف الإعلان الجماعي ونحوّل كل الحيوانات اللي جوا المجموعة لإعلانات تبني فردية كل واحد لوحده.';
     confirmLabel = 'تأكيد الفصل';
   } else if (pending.kind === 'stop_individual' && pending.pet) {
     const safeName = escapeHtml(pending.pet.name);
     title = `إيقاف الإعلان الفردي: ${safeName}`;
-    message = `سيتم إيقاف الإعلان الفردي المستقل لـ «${safeName}»، مع بقائه ظاهراً ضمن إعلان التبني الجماعي الحالي.`;
+    message = `هنوقف الإعلان الفردي اللي لوحده لـ «${safeName}»، وهيفضل ظاهر جوا إعلان التبني الجماعي الحالي.`;
     confirmLabel = 'إيقاف الفردي';
   } else if (pending.kind === 'enable_individual' && pending.pet) {
     const safeName = escapeHtml(pending.pet.name);
     title = `تفعيل إعلان فردي: ${safeName}`;
-    message = `سيظهر «${safeName}» في إعلان تبنٍ فردي مستقل بالإضافة إلى وجوده داخل الإعلان الجماعي.`;
+    message = `«${safeName}» هيظهر في إعلان تبني فردي لوحده كمان مع وجوده جوا الإعلان الجماعي.`;
     confirmLabel = 'تفعيل الإعلان';
   }
 

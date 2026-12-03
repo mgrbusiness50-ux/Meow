@@ -45,6 +45,56 @@ function showPawTrail(x: number, y: number): void {
   }, PAW_TRAIL_DURATION_MS);
 }
 
+const NON_EMPTY_INTERACTIVE_SELECTOR = [
+  'button',
+  'a',
+  'input',
+  'textarea',
+  'select',
+  'option',
+  'label',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="switch"]',
+  '[role="tab"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+  '[contenteditable="true"]',
+  'header',
+  'nav',
+  'footer',
+  'ul',
+  'ol',
+  'menu',
+  'video',
+  'audio',
+  'img[data-chat-image-preview]',
+  '[data-msg-id]',
+  '.meow-bubble-out',
+  '.meow-bubble-in',
+  '.meow-bubble-grouped-out',
+  '.meow-bubble-grouped-in',
+  '.pet-card',
+  '.saved-pet-card',
+  '.conversation-item-card',
+  '.request-item-card',
+  '.meow-more-menu-container',
+  '.meow-more-dropdown',
+  '.drawer-item-btn',
+  '.ss-panel',
+  '.ss-option',
+  '.ss-trigger',
+  '.search-bar',
+  '#chat-messages-list > div',
+  '#chat-stickers-drawer',
+  '#recording-ui-bar',
+  '.onboarding-step-dot',
+  '.trait-chip-btn',
+  '.modal-trait-chip-btn',
+].join(', ');
+
 function playLogoMeow(): void {
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   if (now - lastLogoSoundAt < MEOW_SOUND_COOLDOWN_MS) return;
@@ -54,8 +104,8 @@ function playLogoMeow(): void {
     logoSound = document.createElement('audio');
     logoSound.src = MEOW_LOGO_SOUND_URL;
     logoSound.preload = 'auto';
-    logoSound.volume = 0.55;
   }
+  logoSound.volume = 0.24;
 
   logoSound.currentTime = 0;
   void logoSound.play().catch(() => {});
@@ -70,17 +120,26 @@ export function setupGlobalInteractions(): void {
   document.addEventListener('click', (event) => {
     const target = getElementTarget(event.target);
     const logoEl = target?.closest('[data-meow-logo]');
-    if (!logoEl) return;
+    if (logoEl) {
+      playLogoMeow();
+      return;
+    }
 
-    playLogoMeow();
+    if (event.defaultPrevented) return;
+    if (typeof window !== 'undefined' && window.getSelection?.()?.toString().trim()) {
+      return;
+    }
 
-    const rect = logoEl.getBoundingClientRect();
     const hasPointerCoords =
       typeof event.clientX === 'number' &&
       typeof event.clientY === 'number' &&
       (event.clientX !== 0 || event.clientY !== 0);
-    const x = hasPointerCoords ? event.clientX : rect.left + rect.width / 2;
-    const y = hasPointerCoords ? event.clientY : rect.top + rect.height / 2;
-    showPawTrail(x, y);
+    if (!hasPointerCoords) return;
+
+    if (target?.closest(NON_EMPTY_INTERACTIVE_SELECTOR)) {
+      return;
+    }
+
+    showPawTrail(event.clientX, event.clientY);
   });
 }

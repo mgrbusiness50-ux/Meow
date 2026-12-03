@@ -60,10 +60,10 @@ export function renderContactView(): string {
 
         <!-- Heading & Subtitle -->
         <h2 class="text-xl sm:text-2xl font-black text-brand-dark mb-1 tracking-tight font-baloo">
-          كيف يمكننا مساعدتك؟
+          إزاي نقدر نساعدك؟
         </h2>
         <p class="text-xs sm:text-sm font-semibold text-brand-subtleGray leading-relaxed max-w-xs mb-4">
-          أرسل لنا رسالة وسيقوم فريق الدعم بالرد عليك في أقرب وقت ممكن.
+          ابعتلنا رسالتك وفريق الدعم هيرد عليك في أقرب وقت ممكن.
         </p>
 
         <!-- Contact Form -->
@@ -128,7 +128,7 @@ export function renderContactView(): string {
               id="contact-subject"
               required
               maxlength="140"
-              placeholder="ما هو موضوع رسالتك؟"
+              placeholder="عايز تكلّمنا عن إيه؟"
               class="w-full h-12 px-4 rounded-2xl bg-white border-2 border-brand-peachBorder text-brand-dark placeholder-brand-subtleGray text-sm font-bold focus:outline-none focus:border-brand-orange focus:ring-2 focus:ring-brand-orange/20 transition-all font-baloo shadow-sm"
             />
           </div>
@@ -143,7 +143,7 @@ export function renderContactView(): string {
               required
               maxlength="3000"
               rows="4"
-              placeholder="...صف مشكلتك أو ملاحظاتك"
+              placeholder="احكيلنا مشكلتك أو ملاحظاتك..."
               class="w-full p-3.5 rounded-2xl bg-white border-2 border-brand-peachBorder text-brand-dark placeholder-brand-subtleGray text-sm font-bold focus:outline-none focus:border-brand-orange focus:ring-2 focus:ring-brand-orange/20 transition-all font-baloo resize-none leading-relaxed shadow-sm"
             ></textarea>
           </div>
@@ -163,9 +163,9 @@ export function renderContactView(): string {
                 class="h-10 px-4 rounded-2xl bg-white border-2 border-dashed border-brand-peachBorder hover:border-brand-orange text-brand-dark hover:text-brand-orange text-xs font-black flex items-center gap-2 transition cursor-pointer font-baloo"
               >
                 <i class="fa-regular fa-image text-brand-orange"></i>
-                <span>إرفاق لقطة شاشة (اختياري)</span>
+                <span>ترفق لقطة شاشة؟ (اختياري)</span>
               </button>
-              <span class="text-[11px] font-bold text-brand-subtleGray">حتى 12 ميجابايت</span>
+              <span class="text-[11px] font-bold text-brand-subtleGray">لحد 12 ميجابايت</span>
             </div>
 
             <div
@@ -201,7 +201,7 @@ export function renderContactView(): string {
               id="contact-submit-btn"
               class="w-full max-w-sm h-12 px-6 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white text-sm sm:text-base font-black shadow-soft hover:shadow-lg transition-all duration-200 cursor-pointer active:scale-95 flex items-center justify-center gap-2 font-baloo border border-brand-orange/30 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <span id="contact-submit-label" class="font-black">إرسال الرسالة</span>
+              <span id="contact-submit-label" class="font-black">ابعت الرسالة</span>
               <i id="contact-submit-icon" class="fa-solid fa-paper-plane text-sm"></i>
             </button>
           </div>
@@ -217,9 +217,9 @@ export function renderContactView(): string {
         <div class="flex items-center gap-3">
           <i class="fa-solid fa-circle-check text-2xl shrink-0"></i>
           <div>
-            <h4 class="text-sm font-black m-0 font-baloo">تم إرسال رسالتك بنجاح!</h4>
+            <h4 class="text-sm font-black m-0 font-baloo">اتّبعتت رسالتك بنجاح!</h4>
             <p class="text-xs font-bold text-emerald-100 m-0 mt-0.5">
-              شكراً لتواصلك، سنرد عليك في أقرب وقت ممكن.
+              شكرًا لتواصلك معانا، هنرد عليك في أقرب وقت ممكن.
             </p>
           </div>
         </div>
@@ -324,14 +324,14 @@ export function attachContactEvents(): void {
 
       if (!subject || !message) {
         if (errorBox) {
-          errorBox.textContent = 'يرجى كتابة الموضوع وتفاصيل الرسالة أولاً.';
+          errorBox.textContent = 'اكتب الموضوع وتفاصيل الرسالة الأول من فضلك.';
           errorBox.classList.remove('hidden');
         }
         return;
       }
 
       if (submitBtn) submitBtn.disabled = true;
-      if (submitLabel) submitLabel.textContent = 'جاري الإرسال...';
+      if (submitLabel) submitLabel.textContent = 'بنبعت الرسالة...';
       if (submitIcon) submitIcon.className = 'fa-solid fa-spinner fa-spin text-sm';
 
       const result = await state.submitSupportMessage(subject, message, {
@@ -341,10 +341,10 @@ export function attachContactEvents(): void {
 
       if (!result.success) {
         if (submitBtn) submitBtn.disabled = false;
-        if (submitLabel) submitLabel.textContent = 'إرسال الرسالة';
+        if (submitLabel) submitLabel.textContent = 'ابعت الرسالة';
         if (submitIcon) submitIcon.className = 'fa-solid fa-paper-plane text-sm';
         if (errorBox) {
-          errorBox.textContent = result.errorMessage || 'تعذر إرسال الرسالة، حاول مرة أخرى.';
+          errorBox.textContent = result.errorMessage || 'معرفناش نبعت الرسالة، جرب تاني.';
           errorBox.classList.remove('hidden');
         }
         return;
@@ -354,9 +354,9 @@ export function attachContactEvents(): void {
       clearPendingContactAttachment();
       syncAttachmentUi();
       if (submitBtn) submitBtn.disabled = false;
-      if (submitLabel) submitLabel.textContent = 'إرسال الرسالة';
+      if (submitLabel) submitLabel.textContent = 'ابعت الرسالة';
       if (submitIcon) submitIcon.className = 'fa-solid fa-paper-plane text-sm';
-      showMobileToast('تم إرسال رسالتك إلى فريق الدعم', 'success', 1800);
+      showMobileToast('اتّبعتت رسالتك لفريق الدعم', 'success', 1800);
 
       if (toast) {
         toast.classList.remove('hidden');

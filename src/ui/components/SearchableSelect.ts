@@ -33,8 +33,8 @@ export function renderSearchableSelect(config: {
     id,
     options,
     value,
-    placeholder = 'اختر...',
-    searchPlaceholder = 'ابحث هنا...',
+    placeholder = 'اختار...',
+    searchPlaceholder = 'دوّر هنا...',
     disabled = false,
     heightClass = 'h-16',
     roundedClass = 'rounded-[28px]',
@@ -105,7 +105,7 @@ export function renderSearchableSelect(config: {
 function renderOptionsListHtml(
   options: SearchableOption[],
   selectedValue: string,
-  emptyText = 'لا توجد نتائج مطابقة'
+  emptyText = 'مفيش نتائج مطابقة'
 ): string {
   if (options.length === 0) {
     return `<div class="py-4 px-3 text-center text-xs font-bold text-[#786555]">${escapeHtml(emptyText)}</div>`;
@@ -220,7 +220,7 @@ export function attachSearchableSelect(
   let currentOptions = [...config.options];
   let currentValue = config.value;
   let isDisabled = Boolean(config.disabled);
-  let currentPlaceholder = config.placeholder || 'اختر...';
+  let currentPlaceholder = config.placeholder || 'اختار...';
 
   if (!globalOutsideClickBound && typeof document !== 'undefined') {
     globalOutsideClickBound = true;
@@ -262,7 +262,7 @@ export function attachSearchableSelect(
     listEl.innerHTML = renderOptionsListHtml(
       filtered,
       currentValue,
-      config.emptyText || 'لا توجد نتائج مطابقة'
+      config.emptyText || 'مفيش نتائج مطابقة'
     );
 
     const optButtons = listEl.querySelectorAll<HTMLButtonElement>('.ss-option');

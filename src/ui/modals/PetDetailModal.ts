@@ -341,13 +341,13 @@ function renderGroupMemberIndividualCard(
   const extraHtml = pet.adoptionReason && pet.adoptionReason.trim()
     ? `
       <div class="pt-2.5 border-t border-brand-peachBorder/50 space-y-1 text-xs sm:text-sm font-bold text-[#5d4b3d]">
-        <div>ضمن مجموعة: ${escapeHtml(pet.name)} • ${pet.mustAdoptTogether ? 'يُشترط التبني معاً' : 'متاح منفرداً أو معاً'}</div>
+        <div>ضمن مجموعة: ${escapeHtml(pet.name)} • ${pet.mustAdoptTogether ? 'لازم يتبنّوا سوا' : 'متاح لوحده أو سوا'}</div>
         <div>سبب العرض للتبني: ${escapeHtml(pet.adoptionReason.trim())}</div>
       </div>
     `
     : `
       <div class="pt-2.5 border-t border-brand-peachBorder/50 text-xs sm:text-sm font-bold text-[#5d4b3d]">
-        ضمن مجموعة: ${escapeHtml(pet.name)} • ${pet.mustAdoptTogether ? 'يُشترط التبني معاً' : 'متاح منفرداً أو معاً'}
+        ضمن مجموعة: ${escapeHtml(pet.name)} • ${pet.mustAdoptTogether ? 'لازم يتبنّوا سوا' : 'متاح لوحده أو سوا'}
       </div>
     `;
 
@@ -853,7 +853,7 @@ export function renderPetDetailModal(pet: Pet | null): string {
                         aboutHeading: `عن ${selectedMember.name}`,
                         adoptionExtraHtml: `
                           <div class="pt-2.5 border-t border-brand-peachBorder/50 space-y-1.5 text-xs sm:text-sm font-bold text-[#5d4b3d]">
-                            <div>نوع التبني: تبني جماعي (${pet.mustAdoptTogether ? 'يُشترط تبني المجموعة كاملة معاً' : 'يمكن التبني منفرداً أو معاً'})</div>
+                            <div>نوع التبني: تبني جماعي (${pet.mustAdoptTogether ? 'لازم المجموعة كلها تتبنى سوا' : 'ممكن التبني لوحده أو سوا'})</div>
                             ${
                               pet.adoptionReason && pet.adoptionReason.trim()
                                 ? `<div>سبب العرض للتبني: ${escapeHtml(pet.adoptionReason.trim())}</div>`
@@ -975,7 +975,7 @@ export function renderPetDetailModal(pet: Pet | null): string {
               ${
                 showPhone && pet.ownerPhone
                   ? `<p class="text-xs sm:text-sm font-bold text-emerald-600 mt-1 font-mono" dir="ltr">${escapeHtml(pet.ownerPhone)}</p>`
-                  : `<p class="text-[11px] font-bold text-brand-subtleGray mt-1 flex items-center gap-1 m-0"><i class="fa-solid fa-shield-halved text-brand-orange text-[10px]"></i><span>رقم الهاتف مخفي وفق إعدادات الخصوصية</span></p>`
+                  : `<p class="text-[11px] font-bold text-brand-subtleGray mt-1 flex items-center gap-1 m-0"><i class="fa-solid fa-shield-halved text-brand-orange text-[10px]"></i><span>رقم الموبايل مخفي حسب إعدادات الخصوصية</span></p>`
               }
             </div>
 
@@ -1016,7 +1016,7 @@ export function renderPetDetailModal(pet: Pet | null): string {
                 <div class="flex items-center gap-2.5">
                   <div class="flex-1 h-12 px-4 rounded-full bg-[#fff5ea] border-2 border-brand-orange/35 text-brand-orange font-black text-xs sm:text-sm flex items-center justify-center gap-2 font-baloo">
                     <i class="fa-regular fa-clock"></i>
-                    <span>بانتظار موافقة المالك</span>
+                    <span>مستنيين موافقة المالك</span>
                   </div>
                   <button
                     id="modal-withdraw-request-btn"
@@ -1098,12 +1098,12 @@ export function renderPetDetailModal(pet: Pet | null): string {
                   <h3 class="text-lg font-black font-baloo text-brand-dark leading-tight m-0">
                     ${
                       isMating
-                        ? 'إرسال طلب تزاوج'
+                        ? 'ابعت طلب تزاوج'
                         : pendingMemberTarget
-                        ? `إرسال طلب تبني (${escapeHtml(pendingMemberTarget.name)})`
+                        ? `ابعت طلب تبني (${escapeHtml(pendingMemberTarget.name)})`
                         : isGroupAdoption
-                        ? 'إرسال طلب تبني جماعي'
-                        : 'إرسال طلب تبني'
+                        ? 'ابعت طلب تبني جماعي'
+                        : 'ابعت طلب تبني'
                     }
                   </h3>
                   <p class="text-xs font-bold text-brand-subtleGray m-0">تواصل مباشر وآمن مع المالك</p>
@@ -1111,12 +1111,12 @@ export function renderPetDetailModal(pet: Pet | null): string {
               </div>
 
               <p class="text-xs sm:text-sm font-semibold text-brand-dark/90 leading-relaxed">
-                سيتم إرسال إشعار وفتح محادثة مباشرة مع <strong class="text-brand-orange">${escapeHtml(pet.ownerName)}</strong> بخصوص <strong class="text-brand-orange">${
+                هيتبعت إشعار وهتتفتح محادثة مباشرة مع <strong class="text-brand-orange">${escapeHtml(pet.ownerName)}</strong> بخصوص <strong class="text-brand-orange">${
                   pendingMemberTarget ? `${escapeHtml(pendingMemberTarget.name)} (ضمن ${escapeHtml(pet.name)})` : escapeHtml(pet.name)
                 }</strong>${
                   !pendingMemberTarget && isGroupAdoption && groupMembers.length > 0
                     ? ` (${groupMembers.map((m) => escapeHtml(m.name)).join('، ')} — ${
-                        pet.mustAdoptTogether ? 'تبني المجموعة كاملة معاً' : 'إمكانية التبني معاً أو منفرداً'
+                        pet.mustAdoptTogether ? 'تبني المجموعة كلها سوا' : 'ممكن التبني سوا أو لوحده'
                       })`
                     : ''
                 }.
@@ -1433,7 +1433,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
       if (!reqId) return;
       if (!state.withdrawContactRequest(reqId)) return;
       rerenderPetDetailModalInPlace(pet, false);
-      showMobileToast('تم سحب الطلب بنجاح', 'success', 1600);
+      showMobileToast('اتسحب الطلب بنجاح', 'success', 1600);
     });
   }
 
@@ -1456,7 +1456,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
       if (conv) {
         state.setActiveConversationId(conv.id);
       }
-      showMobileToast('تم قبول الطلب وفتح المحادثة 🎉', 'success', 1800);
+      showMobileToast('اتقبل الطلب واتفتحت المحادثة 🎉', 'success', 1800);
     });
   }
 
@@ -1468,7 +1468,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
       if (!reqId) return;
       if (!state.rejectContactRequest(reqId)) return;
       rerenderPetDetailModalInPlace(pet, false);
-      showMobileToast('تم رفض الطلب', 'default', 1600);
+      showMobileToast('اترَفض الطلب', 'default', 1600);
     });
   }
 
@@ -1477,7 +1477,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
   if (openConfirmBtn) {
     openConfirmBtn.addEventListener('click', () => {
       if (pet.status === 'mating' && !state.getPrimaryUserMatingPet()) {
-        showMobileToast('يجب إضافة أليف أو تفعيل حالته «للتزاوج» أولاً من ملفك الشخصي', 'danger', 2600);
+        showMobileToast('لازم تضيف أليف أو تفعّل حالته «للتزاوج» الأول من بروفايلك', 'danger', 2600);
         return;
       }
       pendingRequestMemberId =
@@ -1515,7 +1515,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
       const matingPet = pet.status === 'mating' ? state.getPrimaryUserMatingPet() : undefined;
       if (pet.status === 'mating' && !matingPet) {
         if (requestErrorBox) {
-          requestErrorBox.textContent = 'يجب إضافة أو تفعيل أليف «للتزاوج» أولاً قبل إرسال طلب تزاوج.';
+          requestErrorBox.textContent = 'لازم تضيف أو تفعّل أليف «للتزاوج» الأول قبل ما تبعت طلب تزاوج.';
           requestErrorBox.classList.remove('hidden');
         }
         return;
@@ -1528,24 +1528,24 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
 
       const message =
         pet.status === 'mating'
-          ? `السلام عليكم، أود التنسيق معكم بخصوص تزاوج أليفي مع ${pet.name}.`
+          ? `السلام عليكم، حابب أنسّق معاكم تزاوج أليفي مع ${pet.name}.`
           : requestedMember
-          ? `السلام عليكم، أود تقديم طلب لتبني «${requestedMember.name}» من مجموعة «${pet.name}».`
+          ? `السلام عليكم، حابب أقدّم طلب لتبني «${requestedMember.name}» من مجموعة «${pet.name}».`
           : isGroupAdoption && groupMembers.length > 0
-          ? `السلام عليكم، أود تقديم طلب للتبني الجماعي «${pet.name}» (${groupMembers
+          ? `السلام عليكم، حابب أقدّم طلب للتبني الجماعي «${pet.name}» (${groupMembers
               .map((m) => m.name)
               .join('، ')}).`
-          : `السلام عليكم، أود تقديم طلب لتبني ${pet.name}.`;
+          : `السلام عليكم، حابب أقدّم طلب لتبني ${pet.name}.`;
 
       confirmSendBtn.disabled = true;
-      confirmSendBtn.textContent = 'جاري الإرسال...';
+      confirmSendBtn.textContent = 'بنبعت الطلب...';
 
       const res = await state.sendContactRequestAsync(pet, message, matingPet?.id);
       if (!res.success) {
         confirmSendBtn.disabled = false;
         confirmSendBtn.textContent = 'تأكيد وإرسال ✓';
         if (requestErrorBox) {
-          requestErrorBox.textContent = res.errorMessage || 'تعذر إرسال الطلب. حاول مرة أخرى.';
+          requestErrorBox.textContent = res.errorMessage || 'معرفناش نبعت الطلب، جرب تاني.';
           requestErrorBox.classList.remove('hidden');
         }
         return;
@@ -1557,7 +1557,7 @@ export function attachPetDetailModalEvents(pet: Pet | null): void {
       state.setSelectedPetForDetail(null);
       state.setChatSubTab('requests');
       state.setCurrentTab('chat');
-      showMobileToast('تم إرسال الطلب بنجاح', 'success', 1800);
+      showMobileToast('اتّبعت الطلب بنجاح', 'success', 1800);
     });
   }
 }

@@ -37,9 +37,9 @@ export function renderStoreView(): string {
         </div>
 
         <!-- Friendly Empty State Text -->
-        <h2 class="text-lg sm:text-xl font-black text-brand-dark dark:text-white mb-1.5 tracking-tight font-baloo">متجر Meow قريباً 🐾</h2>
+        <h2 class="text-lg sm:text-xl font-black text-brand-dark dark:text-white mb-1.5 tracking-tight font-baloo">متجر Meow قريبًا 🐾</h2>
         <p class="text-xs sm:text-sm font-bold text-brand-subtleGray dark:text-[#D1C7BD] max-w-xs leading-relaxed mb-5 font-baloo">
-          بنجهّز كل مستلزمات، أكل، وألعاب أليفك المفضلة بجودة عالية وتوصيل سريع.. خليك مستعد!
+          بنجهّز كل مستلزمات وأكل وألعاب أليفك المفضلة بجودة عالية وتوصيل سريع.. خليك مستعد!
         </p>
 
         <!-- Friendly Soft Call-to-Action Button -->
@@ -54,7 +54,7 @@ export function renderStoreView(): string {
         >
           <i class="fa-solid ${isRequested ? 'fa-circle-check' : 'fa-bell'} text-xs shrink-0"></i>
           <span id="store-notify-text" class="whitespace-nowrap">${
-            isRequested ? 'تم تسجيل التنبيه! 🎉' : 'تنبيهي عند التوفر'
+            isRequested ? 'تم تسجيل التنبيه! 🎉' : 'نبّهني لما يفتح'
           }</span>
         </button>
 

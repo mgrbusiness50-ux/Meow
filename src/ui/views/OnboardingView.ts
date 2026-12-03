@@ -481,7 +481,7 @@ function renderOnboardingSlotInner(idx: number): string {
         <div class="relative z-10 w-[86%] rounded-xl bg-black/65 backdrop-blur-xs px-2 py-1.5 flex flex-col items-center gap-1 text-center text-white shadow-sm">
           <div class="flex items-center gap-1.5">
             <i class="fa-solid fa-circle-notch fa-spin text-xs text-[#ffb066]"></i>
-            <span class="text-[10px] font-black leading-tight">${progress > 0 ? `${progress}%` : 'جاري التجهيز'}</span>
+            <span class="text-[10px] font-black leading-tight">${progress > 0 ? `${progress}%` : 'بنجهزها'}</span>
           </div>
           <div class="w-full h-1.5 rounded-full bg-white/25 overflow-hidden">
             <div class="h-full bg-[#e67e22] transition-all duration-150" style="width: ${Math.max(progress, 12)}%;"></div>
@@ -657,7 +657,7 @@ export function renderOnboardingView(): string {
         authMode = 'login';
         resetTransientAuthState();
         resetTransientFormState();
-        authSuccessMessage = 'تم تسجيل الخروج بنجاح. يمكنك تسجيل الدخول أو إنشاء حساب جديد.';
+        authSuccessMessage = 'تم تسجيل الخروج بنجاح. تقدر تسجل دخول أو تعمل حساب جديد.';
       } else {
         authMode = 'signup';
         resetTransientAuthState();
@@ -765,13 +765,13 @@ function renderPawBackdrop(): string {
 function getStepLabel(step: OnboardingStep): string {
   switch (step) {
     case 'welcome':
-      return 'أهلاً بك';
+      return 'أهلاً بيك';
     case 'auth_method':
       return authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء حساب';
     case 'owner_details':
       return 'بيانات المالك';
     case 'has_pet':
-      return 'هل تمتلك أليفاً؟';
+      return 'عندك أليف؟';
     case 'pet_details':
       return 'بيانات المياو';
     default:
@@ -973,7 +973,7 @@ function renderAuthMethodStep(): string {
           </div>
           <div class="space-y-1 sm:space-y-1.5">
             <h1 class="text-xl sm:text-2xl font-extrabold text-[#3E2723] font-baloo">إعادة تعيين كلمة المرور</h1>
-            <p class="text-[#3E2723]/75 text-sm sm:text-base font-bold font-baloo">أدخل كلمة المرور الجديدة لحسابك في Meow 🐾</p>
+            <p class="text-[#3E2723]/75 text-sm sm:text-base font-bold font-baloo">اكتب كلمة السر الجديدة لحسابك في Meow 🐾</p>
           </div>
         </header>
 
@@ -1035,7 +1035,7 @@ function renderAuthMethodStep(): string {
                 isUpdatingPassword ? 'opacity-70 cursor-wait' : 'cursor-pointer'
               }"
             >
-              ${isUpdatingPassword ? 'جاري حفظ كلمة المرور...' : 'حفظ كلمة المرور الجديدة'}
+              ${isUpdatingPassword ? 'بنحفظ كلمة المرور...' : 'حفظ كلمة المرور الجديدة'}
             </button>
 
             <button
@@ -1064,7 +1064,7 @@ function renderAuthMethodStep(): string {
           <div class="space-y-1 sm:space-y-1.5">
             <h1 class="text-xl sm:text-2xl font-extrabold text-[#3E2723] font-baloo">أدخل رمز التحقق</h1>
             <p class="text-[#3E2723]/75 text-xs sm:text-sm font-bold font-baloo leading-relaxed">
-              أدخل الرمز المكون من 6 أرقام المرسل إلى
+              اكتب الرمز المكون من 6 أرقام اللي اتبعتلك على
               <span dir="ltr" class="inline-block text-[#2d221b] font-black">${escapeHtml(authEmail)}</span>
             </p>
           </div>
@@ -1108,7 +1108,7 @@ function renderAuthMethodStep(): string {
                 isVerifyingOtp ? 'opacity-70 cursor-wait' : 'cursor-pointer'
               }"
             >
-              ${isVerifyingOtp ? 'جاري التحقق من الرمز...' : 'تحقق من الرمز'}
+              ${isVerifyingOtp ? 'بنتأكد من الرمز...' : 'تحقق من الرمز'}
             </button>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1124,10 +1124,10 @@ function renderAuthMethodStep(): string {
               >
                 ${
                   isResendingRecoveryOtp
-                    ? 'جاري إعادة الإرسال...'
+                    ? 'بنبعتلك الرمز تاني...'
                     : recoveryResendSeconds > 0
-                    ? `إعادة إرسال الرمز (${recoveryResendSeconds} ث)`
-                    : 'إعادة إرسال رمز التحقق'
+                    ? `ابعت الرمز تاني (${recoveryResendSeconds} ث)`
+                    : 'ابعت رمز التحقق تاني'
                 }
               </button>
               <button
@@ -1165,7 +1165,7 @@ function renderAuthMethodStep(): string {
           </div>
           <div class="space-y-1 sm:space-y-1.5">
             <h1 class="text-xl sm:text-2xl font-extrabold text-[#3E2723] font-baloo">استعادة كلمة المرور</h1>
-            <p class="text-[#3E2723]/75 text-sm sm:text-base font-bold font-baloo">أدخل بريدك الإلكتروني لإرسال رمز تحقق مكون من 6 أرقام</p>
+            <p class="text-[#3E2723]/75 text-sm sm:text-base font-bold font-baloo">اكتب إيميلك عشان نبعتلك رمز تحقق من 6 أرقام</p>
           </div>
         </header>
 
@@ -1204,7 +1204,7 @@ function renderAuthMethodStep(): string {
                 isSendingRecovery ? 'opacity-70 cursor-wait' : 'cursor-pointer'
               }"
             >
-              ${isSendingRecovery ? 'جاري إرسال الرمز...' : 'إرسال رمز التحقق'}
+              ${isSendingRecovery ? 'بنبعت الرمز...' : 'إرسال رمز التحقق'}
             </button>
 
             <button
@@ -1236,7 +1236,7 @@ function renderAuthMethodStep(): string {
           ${
             isLogin
               ? `<h1 class="text-xl sm:text-2xl font-extrabold text-[#3E2723] font-baloo">تسجيل الدخول</h1>
-                 <p class="text-[#3E2723]/70 text-sm sm:text-base font-bold font-baloo">مرحباً بعودتك إلى Meow 🐾</p>`
+                 <p class="text-[#3E2723]/70 text-sm sm:text-base font-bold font-baloo">أهلاً بيك من تاني في Meow 🐾</p>`
               : `<h1 class="text-xl sm:text-2xl font-extrabold text-[#3E2723] font-baloo">إنشاء حساب جديد</h1>
                  <p class="text-[#3E2723]/70 text-sm sm:text-base font-bold font-baloo">ابدأ رحلتك مع Meow 🐾</p>`
           }
@@ -1261,7 +1261,7 @@ function renderAuthMethodStep(): string {
                     isContinuingAuth ? 'opacity-70 cursor-wait' : 'cursor-pointer'
                   }"
                 >
-                  ${isContinuingAuth ? 'جاري المتابعة...' : 'متابعة'}
+                  ${isContinuingAuth ? 'بنكمل...' : 'متابعة'}
                 </button>
               </div>
             `
@@ -1354,7 +1354,7 @@ function renderAuthMethodStep(): string {
                     </span>
                   </label>
                   <label class="text-[#3E2723]/80 text-xs sm:text-sm leading-relaxed cursor-pointer font-baloo select-none" for="terms-checkbox">
-                    من خلال إنشاء الحساب، أنت توافق على
+                    لما تعمل حساب، تبقى موافق على
                     <span class="text-[#944a00] font-bold">شروط الاستخدام</span>
                     و
                     <span class="text-[#944a00] font-bold">سياسة الخصوصية</span>.
@@ -1375,7 +1375,7 @@ function renderAuthMethodStep(): string {
                     <div class="min-w-0 space-y-1">
                       <p class="text-xs sm:text-sm font-black text-[#2d221b] m-0">تأكيد البريد الإلكتروني مطلوب</p>
                       <p class="text-[11px] sm:text-xs font-bold text-[#786555] leading-relaxed m-0">
-                        أرسلنا رابط التفعيل إلى <span dir="ltr" class="text-[#2d221b]">${escapeHtml(pendingConfirmationEmail)}</span>. افتح الرابط في بريدك أولاً قبل المتابعة.
+                        بعتنالك رابط التفعيل على <span dir="ltr" class="text-[#2d221b]">${escapeHtml(pendingConfirmationEmail)}</span>. افتح الرابط في إيميلك الأول قبل ما تكمل.
                       </p>
                     </div>
                   </div>
@@ -1388,7 +1388,7 @@ function renderAuthMethodStep(): string {
                         isResendingConfirmation ? 'opacity-65 cursor-wait' : ''
                       }"
                     >
-                      ${isResendingConfirmation ? 'جاري الإرسال...' : 'إعادة إرسال رسالة التأكيد'}
+                      ${isResendingConfirmation ? 'بنبعت...' : 'ابعت رسالة التأكيد تاني'}
                     </button>
                     <button
                       id="btn-switch-to-login-after-confirm"
@@ -1427,8 +1427,8 @@ function renderAuthMethodStep(): string {
             ${
               isAuthSubmitting
                 ? isLogin
-                  ? 'جاري تسجيل الدخول...'
-                  : 'جاري إنشاء الحساب...'
+                  ? 'بنسجّل الدخول...'
+                  : 'بنعمل الحساب...'
                 : isLogin
                 ? 'تسجيل الدخول'
                 : 'إنشاء حساب'
@@ -1460,7 +1460,7 @@ function renderAuthMethodStep(): string {
             <span id="google-btn-label" class="text-sm sm:text-base font-bold font-baloo truncate">
               ${
                 isGoogleSubmitting
-                  ? 'جاري الاتصال بـ Google...'
+                  ? 'بنتوصل بـ Google...'
                   : isLogin
                   ? 'تسجيل الدخول بواسطة Google'
                   : 'إنشاء حساب بواسطة Google'
@@ -1501,9 +1501,9 @@ function renderAuthMethodStep(): string {
         >
           ${
             isLogin
-              ? `<span class="text-[#3E2723]/70 text-xs sm:text-sm font-semibold font-baloo">ليس لديك حساب؟</span>
-                 <span class="text-[#944a00] font-bold text-xs sm:text-sm font-baloo">إنشاء حساب جديد</span>`
-              : `<span class="text-[#3E2723]/70 text-xs sm:text-sm font-semibold font-baloo">لديك حساب بالفعل؟</span>
+              ? `<span class="text-[#3E2723]/70 text-xs sm:text-sm font-semibold font-baloo">ماعندكش حساب؟</span>
+                 <span class="text-[#944a00] font-bold text-xs sm:text-sm font-baloo">اعمل حساب جديد</span>`
+              : `<span class="text-[#3E2723]/70 text-xs sm:text-sm font-semibold font-baloo">عندك حساب بالفعل؟</span>
                  <span class="text-[#944a00] font-bold text-xs sm:text-sm font-baloo">تسجيل الدخول</span>`
           }
         </button>
@@ -1540,13 +1540,13 @@ function getOwnerVillageMeta(cityId: string): {
   const villages = getVillagesForCity(cityId);
   if (villages.length === 0) {
     return {
-      options: [{ value: '', label: 'لا توجد قرى مسجلة تحت هذا النطاق' }],
+      options: [{ value: '', label: 'مفيش قرى متسجلة تحت النطاق ده' }],
       disabled: true,
-      placeholder: 'لا توجد قرى مسجلة تحت هذا النطاق',
+      placeholder: 'مفيش قرى متسجلة تحت النطاق ده',
     };
   }
   return {
-    options: ownerNodesToOptions(villages, 'بدون تحديد قرية / تجمع'),
+    options: ownerNodesToOptions(villages, 'من غير تحديد قرية / تجمع'),
     disabled: false,
     placeholder: 'اختر القرية / النجع (اختياري)',
   };
@@ -1839,7 +1839,7 @@ function renderHasPetStep(): string {
       <div class="flex-1 flex flex-col items-center justify-center text-center space-y-5 sm:space-y-8 my-auto py-2 sm:py-4 w-full">
         <div>
           <h2 class="text-2xl sm:text-4xl font-extrabold text-[#2d221b] tracking-normal leading-snug font-baloo">
-            هل تمتلك حيواناً أليفاً؟
+            عندك حيوان أليف؟
           </h2>
         </div>
 
@@ -1872,7 +1872,7 @@ function renderHasPetStep(): string {
               isCompletingOnboarding ? 'opacity-70 cursor-wait' : ''
             }"
           >
-            <span>${isCompletingOnboarding ? 'جاري الإنهاء...' : 'لا'}</span>
+            <span>${isCompletingOnboarding ? 'بنخلص...' : 'لا'}</span>
           </button>
         </div>
 
@@ -2465,7 +2465,7 @@ export function attachOnboardingEvents(): void {
       if (isResendingConfirmation) return;
       const targetEmail = (pendingConfirmationEmail || authEmail || '').trim();
       if (!targetEmail) {
-        authErrorMessage = 'يرجى إدخال البريد الإلكتروني لإعادة إرسال رسالة التفعيل.';
+        authErrorMessage = 'اكتب الإيميل الأول عشان نبعتلك رسالة التفعيل تاني.';
         authSuccessMessage = '';
         refreshAuthStep();
         return;
@@ -2479,10 +2479,10 @@ export function attachOnboardingEvents(): void {
       const res = await resendSignUpConfirmationEmail(targetEmail);
       isResendingConfirmation = false;
       if (res.success) {
-        authSuccessMessage = res.message || 'تم إرسال رابط التفعيل إلى بريدك الإلكتروني بنجاح.';
+        authSuccessMessage = res.message || 'بعتنالك رابط التفعيل على إيميلك بنجاح.';
         authErrorMessage = '';
       } else {
-        authErrorMessage = res.errorMessage || 'تعذر إعادة إرسال رابط التفعيل حاليًا.';
+        authErrorMessage = res.errorMessage || 'ماقدرناش نبعت رابط التفعيل دلوقتي.';
         authSuccessMessage = '';
       }
       refreshAuthStep();
@@ -2493,7 +2493,7 @@ export function attachOnboardingEvents(): void {
     authContinueBtn.addEventListener('click', async () => {
       if (isContinuingAuth || isAuthSubmitting || isGoogleSubmitting) return;
       if (!state.isSupabaseAuthenticated() || state.isSupabasePasswordRecovery()) {
-        authErrorMessage = 'يرجى تسجيل الدخول بحساب مؤكد أولاً للمتابعة.';
+        authErrorMessage = 'سجّل دخولك بحساب متأكد الأول عشان تكمل.';
         refreshAuthStep();
         return;
       }
@@ -2503,7 +2503,7 @@ export function attachOnboardingEvents(): void {
       authSuccessMessage = '';
       authContinueBtn.disabled = true;
       authContinueBtn.classList.add('opacity-70', 'cursor-wait');
-      authContinueBtn.textContent = 'جاري المتابعة...';
+      authContinueBtn.textContent = 'بنكمل...';
 
       try {
         const res = await state.continueAuthenticatedFromAuthMethod();
@@ -2511,12 +2511,12 @@ export function attachOnboardingEvents(): void {
         if (!res.success) {
           authErrorMessage =
             res.errorMessage ||
-            'تعذر تحميل بيانات الحساب من قاعدة البيانات. يرجى المحاولة مرة أخرى.';
+            'ماقدرناش نحمّل بيانات الحساب من قاعدة البيانات. جرب تاني.';
           refreshAuthStep();
         }
       } catch {
         isContinuingAuth = false;
-        authErrorMessage = 'تعذر متابعة التسجيل حاليًا. يرجى المحاولة مرة أخرى.';
+        authErrorMessage = 'ماقدرناش نكمل التسجيل دلوقتي. جرب تاني.';
         refreshAuthStep();
       }
     });
@@ -2535,7 +2535,7 @@ export function attachOnboardingEvents(): void {
       if (authMode === 'signup') {
         const checked = Boolean(termsCheckbox?.checked && isTermsAccepted);
         if (!checked) {
-          authErrorMessage = 'يرجى الموافقة على شروط الاستخدام وسياسة الخصوصية أولاً لإنشاء الحساب.';
+          authErrorMessage = 'لازم توافق على شروط الاستخدام وسياسة الخصوصية الأول عشان تعمل الحساب.';
           refreshAuthStep();
           return;
         }
@@ -2543,7 +2543,7 @@ export function attachOnboardingEvents(): void {
 
       if (state.isPreviewOnboardingMode()) {
         authErrorMessage =
-          'أنت الآن في وضع المعاينة. لاختبار المصادقة الحقيقية، افتح التطبيق بدون ?preview=onboarding.';
+          'أنت دلوقتي في وضع المعاينة. عشان تجرب التسجيل الحقيقي، افتح التطبيق من غير ?preview=onboarding.';
         refreshAuthStep();
         return;
       }
@@ -2562,7 +2562,7 @@ export function attachOnboardingEvents(): void {
 
           if (!res.success) {
             isAuthSubmitting = false;
-            authErrorMessage = res.errorMessage || 'تعذر إنشاء الحساب. يرجى المحاولة مرة أخرى.';
+            authErrorMessage = res.errorMessage || 'ماقدرناش نعمل الحساب. جرب تاني.';
             if (res.errorCode === 'user_already_exists') {
               pendingConfirmationEmail = '';
             }
@@ -2575,7 +2575,7 @@ export function attachOnboardingEvents(): void {
             pendingConfirmationEmail = authEmail;
             authSuccessMessage =
               res.message ||
-              'تم إنشاء الحساب! يرجى تأكيد بريدك الإلكتروني عبر الرابط المرسل إليك قبل المتابعة.';
+              'تم إنشاء الحساب! أكّد إيميلك من الرابط اللي اتبعتلك قبل ما تكمل.';
             authErrorMessage = '';
             refreshAuthStep();
             return;
@@ -2588,7 +2588,7 @@ export function attachOnboardingEvents(): void {
           isAuthSubmitting = false;
           if (!syncRes.success) {
             authErrorMessage =
-              syncRes.errorMessage || 'تم إنشاء الحساب لكن تعذر تحميل ملف الحساب. يرجى المحاولة مجددًا.';
+              syncRes.errorMessage || 'الحساب اتعمل بس ماقدرناش نحمّل ملف الحساب. جرب تاني.';
             refreshAuthStep();
             return;
           }
@@ -2603,7 +2603,7 @@ export function attachOnboardingEvents(): void {
 
         if (!res.success || !res.session) {
           isAuthSubmitting = false;
-          authErrorMessage = res.errorMessage || 'تعذر تسجيل الدخول. يرجى التحقق من البيانات.';
+          authErrorMessage = res.errorMessage || 'ماقدرناش نسجّل الدخول. اتأكد من البيانات.';
           if (res.needsEmailConfirmation || res.errorCode === 'email_not_confirmed') {
             pendingConfirmationEmail = authEmail;
           }
@@ -2618,13 +2618,13 @@ export function attachOnboardingEvents(): void {
         isAuthSubmitting = false;
         if (!syncRes.success) {
           authErrorMessage =
-            syncRes.errorMessage || 'تم تسجيل الدخول لكن تعذر تحميل بيانات الحساب. يرجى المحاولة مجددًا.';
+            syncRes.errorMessage || 'تم تسجيل الدخول بس ماقدرناش نحمّل بيانات الحساب. جرب تاني.';
           refreshAuthStep();
           return;
         }
       } catch {
         isAuthSubmitting = false;
-        authErrorMessage = 'حدث خطأ غير متوقع أثناء المصادقة. يرجى المحاولة مرة أخرى.';
+        authErrorMessage = 'حصل خطأ غير متوقع وقت تسجيل الدخول. جرب تاني.';
         refreshAuthStep();
       }
     });
@@ -2655,9 +2655,9 @@ export function attachOnboardingEvents(): void {
         startRecoveryCooldown(RECOVERY_OTP_COOLDOWN_SECONDS);
         authSuccessMessage =
           res.message ||
-          'إذا كان البريد الإلكتروني مسجلًا لدينا، فقد تم إرسال رمز تحقق مكون من 6 أرقام إليه.';
+          'لو الإيميل ده متسجل عندنا، بعتنالك عليه رمز تحقق من 6 أرقام.';
       } else {
-        authErrorMessage = res.errorMessage || 'تعذر إرسال رمز استعادة كلمة المرور.';
+        authErrorMessage = res.errorMessage || 'ماقدرناش نبعت رمز استعادة كلمة المرور.';
       }
       refreshAuthStep();
     });
@@ -2683,7 +2683,7 @@ export function attachOnboardingEvents(): void {
       authSuccessMessage = '';
 
       if (!/^\d{6}$/.test(cleaned)) {
-        authErrorMessage = 'يرجى إدخال رمز التحقق المكون من 6 أرقام.';
+        authErrorMessage = 'اكتب رمز التحقق المكون من 6 أرقام.';
         refreshAuthStep();
         return;
       }
@@ -2700,7 +2700,7 @@ export function attachOnboardingEvents(): void {
       if (!res.success || !res.session) {
         authErrorMessage =
           res.errorMessage ||
-          'رمز التحقق غير صحيح أو منتهي الصلاحية. يرجى التأكد من الأرقام أو طلب رمز جديد.';
+          'رمز التحقق غلط أو انتهت صلاحيته. اتأكد من الأرقام أو اطلب رمز جديد.';
         refreshAuthStep();
         return;
       }
@@ -2711,7 +2711,7 @@ export function attachOnboardingEvents(): void {
       authNewPassword = '';
       authConfirmPassword = '';
       authSuccessMessage =
-        res.message || 'تم التحقق من الرمز بنجاح. يمكنك الآن تعيين كلمة المرور الجديدة.';
+        res.message || 'اتأكدنا من الرمز بنجاح. تقدر دلوقتي تكتب كلمة السر الجديدة.';
       await state.handleDirectSupabaseAuthSuccess(res.session, {
         isPasswordRecovery: true,
       });
@@ -2731,7 +2731,7 @@ export function attachOnboardingEvents(): void {
       if (res.success) {
         startRecoveryCooldown(RECOVERY_OTP_COOLDOWN_SECONDS);
         authSuccessMessage =
-          res.message || 'تم إرسال رمز تحقق جديد مكون من 6 أرقام إلى بريدك الإلكتروني.';
+          res.message || 'بعتنالك رمز تحقق جديد من 6 أرقام على إيميلك.';
       } else {
         if (
           res.errorCode === 'over_email_send_rate_limit' ||
@@ -2739,7 +2739,7 @@ export function attachOnboardingEvents(): void {
         ) {
           startRecoveryCooldown(RECOVERY_OTP_COOLDOWN_SECONDS);
         }
-        authErrorMessage = res.errorMessage || 'تعذر إعادة إرسال رمز التحقق حاليًا.';
+        authErrorMessage = res.errorMessage || 'ماقدرناش نبعت رمز التحقق تاني دلوقتي.';
       }
       refreshAuthStep();
     });
@@ -2790,7 +2790,7 @@ export function attachOnboardingEvents(): void {
       if (isUpdatingPassword) return;
 
       if (!state.isSupabasePasswordRecovery() || !state.isSupabaseAuthenticated()) {
-        authErrorMessage = 'يرجى التحقق من رمز الاستعادة المكون من 6 أرقام أولًا قبل تعيين كلمة المرور.';
+        authErrorMessage = 'اتأكد من رمز الاستعادة المكون من 6 أرقام الأول قبل ما تغيّر كلمة المرور.';
         authSuccessMessage = '';
         refreshAuthStep();
         return;
@@ -2802,12 +2802,12 @@ export function attachOnboardingEvents(): void {
       authSuccessMessage = '';
 
       if (authNewPassword.length < 6) {
-        authErrorMessage = 'كلمة المرور الجديدة يجب أن تتكون من 6 أحرف على الأقل.';
+        authErrorMessage = 'كلمة المرور الجديدة لازم تكون 6 حروف أو أرقام على الأقل.';
         refreshAuthStep();
         return;
       }
       if (authNewPassword !== authConfirmPassword) {
-        authErrorMessage = 'كلمتا المرور غير متطابقتين. يرجى التأكد وإعادة الإدخال.';
+        authErrorMessage = 'كلمتين السر مش زي بعض. اتأكد واكتبهم تاني.';
         refreshAuthStep();
         return;
       }
@@ -2818,7 +2818,7 @@ export function attachOnboardingEvents(): void {
       const res = await updateSupabasePassword(authNewPassword);
       isUpdatingPassword = false;
       if (!res.success) {
-        authErrorMessage = res.errorMessage || 'تعذر تحديث كلمة المرور حاليًا.';
+        authErrorMessage = res.errorMessage || 'ماقدرناش نحدّث كلمة المرور دلوقتي.';
         refreshAuthStep();
         return;
       }
@@ -2851,7 +2851,7 @@ export function attachOnboardingEvents(): void {
       if (authMode === 'signup') {
         const checked = Boolean(termsCheckbox?.checked && isTermsAccepted);
         if (!checked) {
-          authErrorMessage = 'يرجى الموافقة على شروط الاستخدام وسياسة الخصوصية أولاً لإنشاء الحساب.';
+          authErrorMessage = 'لازم توافق على شروط الاستخدام وسياسة الخصوصية الأول عشان تعمل الحساب.';
           refreshAuthStep();
           return;
         }
@@ -2861,7 +2861,7 @@ export function attachOnboardingEvents(): void {
 
       if (state.isPreviewOnboardingMode()) {
         authErrorMessage =
-          'أنت الآن في وضع المعاينة. لاختبار تسجيل الدخول عبر Google، افتح التطبيق بدون ?preview=onboarding.';
+          'أنت دلوقتي في وضع المعاينة. عشان تجرب الدخول بـ Google، افتح التطبيق من غير ?preview=onboarding.';
         refreshAuthStep();
         return;
       }
@@ -2883,7 +2883,7 @@ export function attachOnboardingEvents(): void {
                 isGoogleSubmitting = false;
                 if (!authErrorMessage && !state.getSupabaseAuthError()) {
                   authErrorMessage =
-                    'تم إغلاق متصفح Google قبل إتمام تسجيل الدخول. يمكنك المحاولة مرة أخرى.';
+                    'متصفح Google اتقفل قبل ما تكمل تسجيل الدخول. تقدر تجرب تاني.';
                 }
                 refreshAuthStep();
               }
@@ -2894,7 +2894,7 @@ export function attachOnboardingEvents(): void {
         if (!res.success) {
           isGoogleSubmitting = false;
           authErrorMessage =
-            res.errorMessage || 'تعذر إتمام تسجيل الدخول عبر Google. يرجى المحاولة مرة أخرى.';
+            res.errorMessage || 'ماقدرناش نكمل تسجيل الدخول عبر Google. جرب تاني.';
           refreshAuthStep();
           return;
         }
@@ -2907,14 +2907,14 @@ export function attachOnboardingEvents(): void {
           if (!syncRes.success) {
             authErrorMessage =
               syncRes.errorMessage ||
-              'تم تسجيل الدخول عبر Google لكن تعذر تحميل بيانات الحساب. يرجى المحاولة مجددًا.';
+              'سجلت دخول عبر Google بس ماقدرناش نحمّل بيانات الحساب. جرب تاني.';
             refreshAuthStep();
           }
           return;
         }
       } catch {
         isGoogleSubmitting = false;
-        authErrorMessage = 'تعذر إتمام تسجيل الدخول عبر Google. يرجى المحاولة مرة أخرى.';
+        authErrorMessage = 'ماقدرناش نكمل تسجيل الدخول عبر Google. جرب تاني.';
         refreshAuthStep();
       }
     });
@@ -3088,7 +3088,7 @@ function attachOwnerDetailsFormEvents(
         ownerNodesToOptions(nextCities),
         '',
         nextCities.length === 0,
-        nextCities.length > 0 ? 'اختر المدينة أو الحي' : 'لا توجد مدن مسجلة'
+        nextCities.length > 0 ? 'اختر المدينة أو الحي' : 'مفيش مدن متسجلة'
       );
       const resetVillages = getOwnerVillageMeta('');
       ownerVillageSelect?.setOptions(
@@ -3120,7 +3120,7 @@ function attachOwnerDetailsFormEvents(
         ownerNodesToOptions(nextMarkazes),
         '',
         nextMarkazes.length === 0,
-        nextMarkazes.length > 0 ? 'اختر المركز أو القسم' : 'لا توجد مراكز مسجلة'
+        nextMarkazes.length > 0 ? 'اختر المركز أو القسم' : 'مفيش مراكز متسجلة'
       );
       ownerCitySelect?.setOptions([], '', true, 'اختر المركز أولاً');
       const resetVillages = getOwnerVillageMeta('');
@@ -3151,11 +3151,11 @@ function attachOwnerDetailsFormEvents(
       const errors: string[] = [];
 
       if (name.length < 2) {
-        errors.push('• يرجى كتابة الاسم الكامل (حرفين على الأقل).');
+        errors.push('• اكتب الاسم بالكامل (حرفين على الأقل).');
         ownerNameInput?.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
       }
       if (!phoneCheck.isValid) {
-        errors.push(`• ${phoneCheck.error || 'رقم الهاتف المصري غير صحيح.'}`);
+        errors.push(`• ${phoneCheck.error || 'رقم الموبايل المصري مش مظبوط.'}`);
         ownerPhoneWrapper?.classList.add('ring-2', 'ring-rose-400');
         if (ownerPhoneHint) {
           ownerPhoneHint.textContent = phoneCheck.error || '';
@@ -3163,23 +3163,23 @@ function attachOwnerDetailsFormEvents(
         }
       }
       if (!formState.gender) {
-        errors.push('• يرجى اختيار الجنس (ذكر أو أنثى).');
+        errors.push('• اختار الجنس (ذكر أو أنثى).');
         ownerGenderGroup?.classList.add('ring-2', 'ring-rose-400', 'p-1');
       }
       if (!govIdVal) {
-        errors.push('• يرجى اختيار المحافظة.');
+        errors.push('• اختار المحافظة.');
         document
           .getElementById('owner-governorate-select-trigger')
           ?.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
       }
       if (!markazIdVal) {
-        errors.push('• يرجى اختيار المركز أو القسم.');
+        errors.push('• اختار المركز أو القسم.');
         document
           .getElementById('owner-markaz-select-trigger')
           ?.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
       }
       if (!cityIdVal) {
-        errors.push('• يرجى اختيار المدينة أو الحي.');
+        errors.push('• اختار المدينة أو الحي.');
         document
           .getElementById('owner-city-select-trigger')
           ?.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
@@ -3209,7 +3209,7 @@ function attachOwnerDetailsFormEvents(
       if (ownerSubmitBtn) {
         ownerSubmitBtn.disabled = true;
         ownerSubmitBtn.classList.add('opacity-70', 'cursor-wait');
-        ownerSubmitBtn.innerHTML = '<span>جاري حفظ البيانات...</span>';
+        ownerSubmitBtn.innerHTML = '<span>بنحفظ البيانات...</span>';
       }
 
       try {
@@ -3232,14 +3232,14 @@ function attachOwnerDetailsFormEvents(
         if (result && !result.success) {
           if (ownerFormError) {
             ownerFormError.textContent =
-              result.errorMessage || 'تعذر حفظ البيانات. يرجى المحاولة مرة أخرى.';
+              result.errorMessage || 'ماقدرناش نحفظ البيانات. جرب تاني.';
             ownerFormError.classList.remove('hidden');
             ownerFormError.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           }
         }
       } catch {
         if (ownerFormError) {
-          ownerFormError.textContent = 'حدث خطأ أثناء حفظ البيانات. يرجى المحاولة مرة أخرى.';
+          ownerFormError.textContent = 'حصل خطأ وقت حفظ البيانات. جرب تاني.';
           ownerFormError.classList.remove('hidden');
         }
       } finally {
@@ -3307,7 +3307,7 @@ function attachRemainingOnboardingEvents(): void {
         clearOnboardingDraftStorage();
       } else {
         hasPetErrorMessage =
-          res.errorMessage || 'تعذر إتمام التسجيل حاليًا. يرجى المحاولة مرة أخرى.';
+          res.errorMessage || 'ماقدرناش نكمل التسجيل دلوقتي. جرب تاني.';
         state.setOnboardingStep('has_pet');
       }
     });
@@ -3525,7 +3525,7 @@ function attachRemainingOnboardingEvents(): void {
       }
       photosGroup?.classList.remove('ring-2', 'ring-rose-400', 'p-1');
     } catch {
-      petPhotoSlotErrors[slot] = 'تعذر قراءة الصورة المختارة. يمكنك إعادة المحاولة أو اختيار صورة أخرى.';
+      petPhotoSlotErrors[slot] = 'ماقدرناش نقرا الصورة دي. تقدر تجرب تاني أو تختار صورة غيرها.';
     } finally {
       uploadingPetPhotoSlots[slot] = false;
       petPhotoUploadProgress[slot] = 0;
@@ -3698,7 +3698,7 @@ function attachRemainingOnboardingEvents(): void {
       if (isCompletingOnboarding) return;
       if (uploadingPetPhotoSlots.some(Boolean)) {
         if (petFormError) {
-          petFormError.textContent = 'جاري تجهيز الصور المختارة، يرجى الانتظار لحين اكتمال التحميل.';
+          petFormError.textContent = 'بنجهز الصور المختارة، استنى لحظة لحد ما التحميل يخلص.';
           petFormError.classList.remove('hidden');
           petFormError.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
@@ -3719,23 +3719,23 @@ function attachRemainingOnboardingEvents(): void {
       const errors: string[] = [];
 
       if (!selectedPetSpecies) {
-        errors.push('• يرجى اختيار نوع الأليف (قطة أو كلب).');
+        errors.push('• اختار نوع الأليف (قطة أو كلب).');
         speciesGroup?.classList.add('ring-2', 'ring-rose-400', 'p-1');
       }
       if (validPhotos.length === 0) {
-        errors.push('• يرجى إضافة صورة واحدة على الأقل للأليف.');
+        errors.push('• أضف صورة واحدة على الأقل للأليف.');
         photosGroup?.classList.add('ring-2', 'ring-rose-400', 'p-1');
       }
       if (!name) {
-        errors.push('• يرجى كتابة اسم الأليف.');
+        errors.push('• اكتب اسم الأليف.');
         petNameInput?.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
       }
       if (!color) {
-        errors.push('• يرجى كتابة لون الأليف.');
+        errors.push('• اكتب لون الأليف.');
         petColorInput?.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
       }
       if (!breed) {
-        errors.push('• يرجى اختيار سلالة الأليف.');
+        errors.push('• اختار سلالة الأليف.');
         breedSelect?.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
       }
       if (
@@ -3748,19 +3748,19 @@ function attachRemainingOnboardingEvents(): void {
         ageMonths > 11 ||
         ageYears + ageMonths === 0
       ) {
-        errors.push('• يرجى إدخال عمر صحيح للأليف (سنوات من 0-25 أو أشهر من 1-11).');
+        errors.push('• اكتب عمر صح للأليف (سنين من 0-25 أو شهور من 1-11).');
         petAgeGroup?.classList.add('ring-2', 'ring-rose-400');
       }
       if (!selectedPetGender) {
-        errors.push('• يرجى اختيار جنس الأليف (ذكر أو أنثى).');
+        errors.push('• اختار جنس الأليف (ذكر أو أنثى).');
         petGenderGroup?.classList.add('ring-2', 'ring-rose-400', 'p-1');
       }
       if (!selectedVaccination) {
-        errors.push('• يرجى تحديد حالة التطعيم (مطعم أو غير مطعم).');
+        errors.push('• حدد حالة التطعيم (مطعم أو مش مطعم).');
         petVaxGroup?.classList.add('ring-2', 'ring-rose-400', 'p-1');
       }
       if (selectedTraits.size < 3 || selectedTraits.size > 6) {
-        errors.push('• يرجى اختيار من 3 إلى 6 صفات شخصية للأليف.');
+        errors.push('• اختار من 3 لـ 6 صفات شخصية للأليف.');
         petTraitsGroup?.classList.add('ring-2', 'ring-rose-400', 'p-2');
       }
 
@@ -3783,7 +3783,7 @@ function attachRemainingOnboardingEvents(): void {
       if (petSubmitBtn) {
         petSubmitBtn.disabled = true;
         petSubmitBtn.classList.add('opacity-70', 'cursor-wait');
-        petSubmitBtn.innerHTML = '<span>جاري حفظ الأليف وإتمام التسجيل...</span>';
+        petSubmitBtn.innerHTML = '<span>بنحفظ بيانات الأليف وبنكمّل التسجيل...</span>';
       }
 
       try {
@@ -3819,7 +3819,7 @@ function attachRemainingOnboardingEvents(): void {
           if (!savePetRes.success) {
             if (petFormError) {
               petFormError.textContent =
-                savePetRes.errorMessage || 'تعذر حفظ بيانات الأليف. يرجى المحاولة مرة أخرى.';
+                savePetRes.errorMessage || 'ماقدرناش نحفظ بيانات الأليف. جرب تاني.';
               petFormError.classList.remove('hidden');
               petFormError.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             }
@@ -3833,7 +3833,7 @@ function attachRemainingOnboardingEvents(): void {
           clearOnboardingDraftStorage();
         } else if (petFormError) {
           petFormError.textContent =
-            res.errorMessage || 'تعذر تأكيد إتمام التسجيل حاليًا. يرجى المحاولة مرة أخرى.';
+            res.errorMessage || 'ماقدرناش نأكد إتمام التسجيل دلوقتي. جرب تاني.';
           petFormError.classList.remove('hidden');
           petFormError.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }

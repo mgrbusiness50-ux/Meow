@@ -487,11 +487,12 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     expect(afterCooldownSubmit.success).toBe(true);
   });
 
-  it('6. Triggers logo meow audio and paw trail exclusively on [data-meow-logo] click without blocking header navigation', async () => {
+  it('6. Plays soft meow audio on [data-meow-logo] click without paw prints, ignores UI elements, and spawns paw trail only on empty space', async () => {
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => false,
     }));
 
+    const createdAudios: HTMLAudioElement[] = [];
     const playSpy = vi.fn().mockResolvedValue(undefined);
     const origCreateElement = document.createElement.bind(document);
     vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
@@ -501,6 +502,7 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
           configurable: true,
           value: playSpy,
         });
+        createdAudios.push(el as HTMLAudioElement);
       }
       return el;
     }) as typeof document.createElement);
@@ -515,28 +517,60 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     state.setCurrentTab('adoption', { silent: true });
     const host = document.createElement('div');
     host.innerHTML = renderHeader();
+
+    const emptyBackdrop = document.createElement('div');
+    emptyBackdrop.id = 'empty-backdrop-space';
+
     const otherBtn = document.createElement('button');
     otherBtn.id = 'normal-unrelated-btn';
     otherBtn.type = 'button';
-    host.appendChild(otherBtn);
+
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+
+    const petCard = document.createElement('div');
+    petCard.className = 'pet-card';
+    petCard.textContent = 'كارت أليف';
+
+    const chatBubble = document.createElement('div');
+    chatBubble.className = 'meow-bubble-out';
+    chatBubble.textContent = 'رسالة';
+
+    const moreDropdown = document.createElement('div');
+    moreDropdown.className = 'meow-more-dropdown';
+    moreDropdown.textContent = 'قائمة';
+
+    host.append(emptyBackdrop, otherBtn, textInput, petCard, chatBubble, moreDropdown);
     document.body.appendChild(host);
 
     attachHeaderEvents();
     setupGlobalInteractions();
 
-    // Unrelated button click must NOT trigger sound or paw trail
-    otherBtn.click();
+    // Interactive and content elements must NOT trigger audio or paw trail
+    [otherBtn, textInput, petCard, chatBubble, moreDropdown].forEach((el) => {
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 80, clientY: 90 }));
+    });
     expect(playSpy).not.toHaveBeenCalled();
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
 
-    // Logo click triggers audio, paw trail, AND preserves header navigation
+    // Logo click triggers soft audio AND header navigation, with ZERO paw prints
     const logoContainer = document.getElementById('header-logo-container');
     expect(logoContainer?.hasAttribute('data-meow-logo')).toBe(true);
-    logoContainer?.click();
+    logoContainer?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 60, clientY: 40 }));
 
     expect(playSpy).toHaveBeenCalledTimes(1);
-    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(1);
+    expect(createdAudios[0]?.volume).toBeLessThanOrEqual(0.3);
+    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
     expect(state.getCurrentTab()).toBe('mating');
+
+    // Empty-space click spawns paw trail without playing audio, and cleans up after 620ms
+    emptyBackdrop.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 120, clientY: 220 }));
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(1);
+
+    vi.advanceTimersByTime(200);
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 160, clientY: 260 }));
+    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(2);
 
     vi.advanceTimersByTime(650);
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);

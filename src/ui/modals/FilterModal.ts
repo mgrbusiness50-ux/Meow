@@ -102,15 +102,15 @@ function getVillageOptionsForFilter(cityId: string): {
     return {
       options: [{ value: '', label: 'كل القرى والتجمعات' }],
       disabled: true,
-      placeholder: 'اختر المدينة / الحي أولاً',
+      placeholder: 'اختار المدينة / الحي الأول',
     };
   }
   const villages = getVillagesForCity(cityId);
   if (villages.length === 0) {
     return {
-      options: [{ value: '', label: 'لا توجد قرى مسجلة تحت هذا النطاق' }],
+      options: [{ value: '', label: 'مفيش قرى متسجلة تحت النطاق ده' }],
       disabled: true,
-      placeholder: 'لا توجد قرى مسجلة تحت هذا النطاق',
+      placeholder: 'مفيش قرى متسجلة تحت النطاق ده',
     };
   }
   return {
@@ -216,7 +216,7 @@ export function renderFilterModal(): string {
                         ${
                           activeRefPet
                             ? `تحليل: ${escapeHtml(activeRefPet.name)} (${activeRefPet.gender === 'male' ? 'ذكر' : 'أنثى'} • ${escapeHtml(activeRefPet.breed)})`
-                            : 'أضف بيانات أليفك أولاً لتشغيل الترشيح'
+                            : 'ضيف بيانات أليفك الأول عشان نرشحلك الأنسب'
                         }
                       </span>
                     </div>
@@ -277,7 +277,7 @@ export function renderFilterModal(): string {
                     class="hidden rounded-2xl bg-[#FFF9E9] border border-[#e67e22]/35 px-3 py-2 text-xs font-bold text-[#786555] flex items-center gap-2"
                   >
                     <span class="w-3.5 h-3.5 rounded-full border-2 border-[#e67e22] border-t-transparent animate-spin shrink-0"></span>
-                    <span>جاري تحليل بيانات أليفك وتجهيز أنسب الفلاتر...</span>
+                    <span>بنحلل بيانات أليفك وبنجهز أنسب الفلاتر...</span>
                   </div>
 
                   <div
@@ -285,7 +285,7 @@ export function renderFilterModal(): string {
                     class="${isRecommendedActive ? '' : 'hidden'} rounded-2xl bg-[#ecfdf5] border border-[#10b981]/30 px-3 py-2 text-[11px] font-bold text-[#065f46] leading-relaxed"
                   >
                     <i class="fa-solid fa-circle-check ml-1 text-[#059669]"></i>
-                    <span>تم تعبئة الفلتر تلقائياً بأفضل معايير التوافق — يمكنك تعديل أي خانة يدوياً ثم الضغط على <strong>«تطبيق الفلترة»</strong>.</span>
+                    <span>عبّينا لك الفلتر تلقائيًا بأفضل اختيارات متوافقة — تقدر تعدّل أي خانة بإيدك وبعدين تدوس على <strong>«تطبيق الفلترة»</strong>.</span>
                   </div>
                 </div>
               `
@@ -360,7 +360,7 @@ export function renderFilterModal(): string {
                 options: getBreedOptions(selectedSpecies, false, filters.breed || ''),
                 value: filters.breed || '',
                 placeholder: 'الكل',
-                searchPlaceholder: 'ابحث عن السلالة...',
+                searchPlaceholder: 'دوّر على السلالة...',
                 textAlignClass: 'text-right',
               })}
             </div>
@@ -372,7 +372,7 @@ export function renderFilterModal(): string {
                 options: getBreedOptions(selectedSpecies, true, filters.hybridBreed || ''),
                 value: filters.hybridBreed || '',
                 placeholder: 'الكل',
-                searchPlaceholder: 'ابحث عن السلالة الهجينة...',
+                searchPlaceholder: 'دوّر على السلالة الهجينة...',
                 textAlignClass: 'text-right',
               })}
             </div>
@@ -506,7 +506,7 @@ export function renderFilterModal(): string {
               class="hidden rounded-2xl bg-[#fff5ea] border border-[#e67e22]/30 px-3 py-1.5 text-[11px] font-bold text-[#786555] flex items-center gap-2"
             >
               <span class="w-3 h-3 rounded-full border-2 border-[#e67e22] border-t-transparent animate-spin shrink-0"></span>
-              <span>جاري تحميل المناطق التابعة...</span>
+              <span>بنحمّل المناطق التابعة...</span>
             </div>
 
             <!-- الصف 1: المحافظة + المركز / القسم -->
@@ -518,7 +518,7 @@ export function renderFilterModal(): string {
                   options: govOptions,
                   value: selectedGovId,
                   placeholder: 'كل المحافظات (27)',
-                  searchPlaceholder: 'ابحث عن المحافظة...',
+                  searchPlaceholder: 'دوّر على المحافظة...',
                 })}
               </div>
 
@@ -528,8 +528,8 @@ export function renderFilterModal(): string {
                   id: 'filter-markaz-select',
                   options: markazOptions,
                   value: selectedMarkazId,
-                  placeholder: selectedGovId ? 'كل المراكز والأقسام' : 'اختر المحافظة أولاً',
-                  searchPlaceholder: 'ابحث عن المركز أو القسم...',
+                  placeholder: selectedGovId ? 'كل المراكز والأقسام' : 'اختار المحافظة الأول',
+                  searchPlaceholder: 'دوّر على المركز أو القسم...',
                   disabled: !selectedGovId,
                 })}
               </div>
@@ -543,8 +543,8 @@ export function renderFilterModal(): string {
                   id: 'filter-city-select',
                   options: cityOptions,
                   value: selectedCityId,
-                  placeholder: selectedMarkazId ? 'كل المدن والأحياء' : 'اختر المركز أولاً',
-                  searchPlaceholder: 'ابحث عن المدينة أو الحي...',
+                  placeholder: selectedMarkazId ? 'كل المدن والأحياء' : 'اختار المركز الأول',
+                  searchPlaceholder: 'دوّر على المدينة أو الحي...',
                   disabled: !selectedMarkazId,
                 })}
               </div>
@@ -556,7 +556,7 @@ export function renderFilterModal(): string {
                   options: villageMeta.options,
                   value: selectedVillageId,
                   placeholder: villageMeta.placeholder,
-                  searchPlaceholder: 'ابحث عن القرية أو التجمع...',
+                  searchPlaceholder: 'دوّر على القرية أو التجمع...',
                   disabled: villageMeta.disabled,
                 })}
               </div>
@@ -676,7 +676,7 @@ export function attachFilterModalEvents(onApply?: () => void): void {
     options: getBreedOptions(tempSpecies, false, currentFilters.breed || ''),
     value: currentFilters.breed || '',
     placeholder: 'الكل',
-    searchPlaceholder: 'ابحث عن السلالة...',
+    searchPlaceholder: 'دوّر على السلالة...',
   });
 
   const hybridSelectCtrl: SearchableSelectController | null = attachSearchableSelect({
@@ -684,7 +684,7 @@ export function attachFilterModalEvents(onApply?: () => void): void {
     options: getBreedOptions(tempSpecies, true, currentFilters.hybridBreed || ''),
     value: currentFilters.hybridBreed || '',
     placeholder: 'الكل',
-    searchPlaceholder: 'ابحث عن السلالة الهجينة...',
+    searchPlaceholder: 'دوّر على السلالة الهجينة...',
   });
 
   // Resolve initial 4-level Egypt hierarchy IDs
@@ -724,7 +724,7 @@ export function attachFilterModalEvents(onApply?: () => void): void {
     options: initialVillageMeta.options,
     value: initialVillageId,
     placeholder: initialVillageMeta.placeholder,
-    searchPlaceholder: 'ابحث عن القرية أو التجمع...',
+    searchPlaceholder: 'دوّر على القرية أو التجمع...',
     disabled: initialVillageMeta.disabled,
   });
 
@@ -732,8 +732,8 @@ export function attachFilterModalEvents(onApply?: () => void): void {
     id: 'filter-city-select',
     options: getCityOptionsForFilter(initialMarkazId),
     value: initialCityId,
-    placeholder: initialMarkazId ? 'كل المدن والأحياء' : 'اختر المركز أولاً',
-    searchPlaceholder: 'ابحث عن المدينة أو الحي...',
+    placeholder: initialMarkazId ? 'كل المدن والأحياء' : 'اختار المركز الأول',
+    searchPlaceholder: 'دوّر على المدينة أو الحي...',
     disabled: !initialMarkazId,
     onChange: (newCityId) => {
       flashLocationLoading();
@@ -751,8 +751,8 @@ export function attachFilterModalEvents(onApply?: () => void): void {
     id: 'filter-markaz-select',
     options: getMarkazOptionsForFilter(initialGovId),
     value: initialMarkazId,
-    placeholder: initialGovId ? 'كل المراكز والأقسام' : 'اختر المحافظة أولاً',
-    searchPlaceholder: 'ابحث عن المركز أو القسم...',
+    placeholder: initialGovId ? 'كل المراكز والأقسام' : 'اختار المحافظة الأول',
+    searchPlaceholder: 'دوّر على المركز أو القسم...',
     disabled: !initialGovId,
     onChange: (newMarkazId) => {
       flashLocationLoading();
@@ -760,7 +760,7 @@ export function attachFilterModalEvents(onApply?: () => void): void {
         getCityOptionsForFilter(newMarkazId),
         '',
         !newMarkazId,
-        newMarkazId ? 'كل المدن والأحياء' : 'اختر المركز أولاً'
+        newMarkazId ? 'كل المدن والأحياء' : 'اختار المركز الأول'
       );
       const resetVillages = getVillageOptionsForFilter('');
       villageSelectCtrl?.setOptions(
@@ -777,20 +777,20 @@ export function attachFilterModalEvents(onApply?: () => void): void {
     options: nodesToOptions(getGovernorates(), 'كل المحافظات (27)'),
     value: initialGovId,
     placeholder: 'كل المحافظات (27)',
-    searchPlaceholder: 'ابحث عن المحافظة...',
+    searchPlaceholder: 'دوّر على المحافظة...',
     onChange: (newGovId) => {
       flashLocationLoading();
       markazSelectCtrl?.setOptions(
         getMarkazOptionsForFilter(newGovId),
         '',
         !newGovId,
-        newGovId ? 'كل المراكز والأقسام' : 'اختر المحافظة أولاً'
+        newGovId ? 'كل المراكز والأقسام' : 'اختار المحافظة الأول'
       );
       citySelectCtrl?.setOptions(
         getCityOptionsForFilter(''),
         '',
         true,
-        'اختر المركز أولاً'
+        'اختار المركز الأول'
       );
       const resetVillages = getVillageOptionsForFilter('');
       villageSelectCtrl?.setOptions(
@@ -855,7 +855,7 @@ export function attachFilterModalEvents(onApply?: () => void): void {
         ageRangeErrorEl.textContent = '';
         ageRangeErrorEl.classList.add('hidden');
       } else {
-        ageRangeErrorEl.textContent = result.errorMessage || 'نطاق العمر غير صحيح.';
+        ageRangeErrorEl.textContent = result.errorMessage || 'نطاق العمر مش صح.';
         ageRangeErrorEl.classList.remove('hidden');
       }
     }
@@ -948,13 +948,13 @@ export function attachFilterModalEvents(onApply?: () => void): void {
         getMarkazOptionsForFilter(govId),
         markazId,
         !govId,
-        govId ? 'كل المراكز والأقسام' : 'اختر المحافظة أولاً'
+        govId ? 'كل المراكز والأقسام' : 'اختار المحافظة الأول'
       );
       citySelectCtrl?.setOptions(
         getCityOptionsForFilter(markazId),
         cityId,
         !markazId,
-        markazId ? 'كل المدن والأحياء' : 'اختر المركز أولاً'
+        markazId ? 'كل المدن والأحياء' : 'اختار المركز الأول'
       );
       villageSelectCtrl?.setOptions(
         nextVillages.options,
@@ -1018,9 +1018,9 @@ export function attachFilterModalEvents(onApply?: () => void): void {
         sortBy: 'newest' as const,
       };
       if (currentTab === 'mating') {
-        state.applyMatingFiltersWithLoading(emptyFilters, 'جاري إعادة ضبط الفلترة...');
+        state.applyMatingFiltersWithLoading(emptyFilters, 'بنرجّع الفلترة زي الأول...');
       } else {
-        state.applyAdoptionFiltersWithLoading(emptyFilters, 'جاري إعادة ضبط الفلترة...');
+        state.applyAdoptionFiltersWithLoading(emptyFilters, 'بنرجّع الفلترة زي الأول...');
       }
       close();
     });
@@ -1087,11 +1087,11 @@ export function attachFilterModalEvents(onApply?: () => void): void {
         state.applyMatingFiltersWithLoading(
           updated,
           draftRecommendedMatch
-            ? 'جاري ترتيب النتائج من الأكثر توافقاً للأقل...'
-            : 'جاري البحث وتصفية نتائج التزاوج...'
+            ? 'بنرتب النتائج من الأكثر توافقًا للأقل...'
+            : 'بندوّر وبنفلتر نتائج التزاوج...'
         );
       } else {
-        state.applyAdoptionFiltersWithLoading(updated, 'جاري البحث وتصفية نتائج التبني...');
+        state.applyAdoptionFiltersWithLoading(updated, 'بندوّر وبنفلتر نتائج التبني...');
       }
       if (onApply) onApply();
     });

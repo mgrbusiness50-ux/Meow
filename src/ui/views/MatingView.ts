@@ -24,7 +24,7 @@ export function renderMatingView(): string {
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="text-lg text-brand-orange shrink-0">💡</span>
               <p class="m-0 font-bold text-xs sm:text-sm leading-normal">
-                <strong class="text-brand-orange font-black">نصيحة Meow:</strong> نوصيك باختيار الفلاتر المناسبة لتجربة تزاوج ناجحة ومريحة لحيوانك الأليف!
+                <strong class="text-brand-orange font-black">نصيحة Meow:</strong> اختار الفلاتر المناسبة عشان تلاقي تجربة تزاوج ناجحة ومريحة لأليفك!
               </p>
             </div>
             <button
@@ -84,12 +84,12 @@ export function renderMatingView(): string {
           `
           : matchSummary.hasFilters && !matchSummary.hasExactMatch && pets.length > 0
           ? `
-            <div id="mating-ranked-fallback-notice" class="bg-[#fff5ea] border border-[#e67e22]/45 rounded-2xl px-4 py-2.5 text-right font-baloo">
+              <div id="mating-ranked-fallback-notice" class="bg-[#fff5ea] border border-[#e67e22]/45 rounded-2xl px-4 py-2.5 text-right font-baloo">
               <p class="text-xs font-black text-[#1a1612] m-0">
-                عرض النتائج المتاحة من الأكثر توافقاً مع اختيارك إلى الأقل
+                دي أقرب النتائج المتاحة حسب اختيارك، مرتبة من الأنسب للأقل
               </p>
               <p class="text-[11px] font-bold text-[#786555] m-0">
-                لم يتوفر تطابق كامل لكل الشروط، لذا رتبنا لك أقرب الحالات الصالحة للتزاوج
+                ملقيناش تطابق لكل الشروط بالظبط، فرتبنالك أقرب الحالات المناسبة للتزاوج
               </p>
             </div>
           `
@@ -101,7 +101,7 @@ export function renderMatingView(): string {
           ? `
             <div id="mating-loading-indicator" class="bg-[#fff5ea] border border-[#e67e22]/40 rounded-2xl px-4 py-2.5 flex items-center gap-2.5 text-xs font-black text-[#786555] font-baloo shadow-sm animate-fade-in">
               <span class="w-4 h-4 rounded-full border-2 border-[#e67e22] border-t-transparent animate-spin shrink-0"></span>
-              <span>${escapeHtml(loadingState.label || 'جاري تحميل النتائج...')}</span>
+              <span>${escapeHtml(loadingState.label || 'بنحمّل النتائج...')}</span>
             </div>
           `
           : ''
@@ -115,7 +115,7 @@ export function renderMatingView(): string {
             <div id="mating-initial-loading-state" class="space-y-3" aria-busy="true">
               <div class="bg-[#fff5ea] dark:bg-[#27201B] border border-brand-peachBorder/70 dark:border-warm-darkBorder rounded-2xl px-4 py-3 flex items-center justify-center gap-2.5 text-xs font-black text-brand-dark dark:text-white font-baloo shadow-sm">
                 <span class="w-4 h-4 rounded-full border-2 border-brand-orange border-t-transparent animate-spin shrink-0"></span>
-                <span>جاري تحميل الحيوانات المتاحة للتزاوج...</span>
+                <span>بنحمّل الحيوانات المتاحة للتزاوج...</span>
               </div>
               <div class="grid grid-cols-2 gap-3 sm:gap-4">
                 ${[0, 1, 2, 3]
@@ -138,7 +138,7 @@ export function renderMatingView(): string {
               ? `
               <div id="mating-load-error-state" class="bg-white/90 dark:bg-[#27201B] border border-rose-200 dark:border-warm-darkBorder rounded-3xl p-7 text-center space-y-3 shadow-card">
                 <span class="text-3xl block">⚠️</span>
-                <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">تعذر تحميل بيانات التزاوج</h3>
+                <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">معرفناش نحمّل بيانات التزاوج</h3>
                 <p class="text-xs font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto leading-relaxed">
                   ${escapeHtml(workspaceLoad.error)}
                 </p>
@@ -147,16 +147,16 @@ export function renderMatingView(): string {
                   type="button"
                   class="h-10 px-5 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white text-xs sm:text-sm font-black shadow-soft transition cursor-pointer active:scale-95 font-baloo"
                 >
-                  إعادة المحاولة
+                  جرّب تاني
                 </button>
               </div>
               `
               : `
               <div id="mating-empty-state" class="bg-white/80 dark:bg-[#27201B]/80 border border-brand-peachBorder/70 dark:border-warm-darkBorder rounded-3xl p-8 text-center space-y-3">
                 <span class="text-4xl block">🐾</span>
-                <h3 class="text-base font-black text-brand-dark dark:text-white">لا توجد حيوانات صالحة للتزاوج بهذا النوع أو الجنس حالياً</h3>
+                <h3 class="text-base font-black text-brand-dark dark:text-white">مفيش حيوانات متاحة للتزاوج بالنوع أو الجنس ده دلوقتي</h3>
                 <p class="text-xs text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto">
-                  لم يتوفر حالياً حيوان من نفس النوع أو الجنس المطلوب للتزاوج الصحيح.
+                  مفيش حاليًا حيوان من نفس النوع أو الجنس المطلوب للتزاوج.
                 </p>
               </div>
               `

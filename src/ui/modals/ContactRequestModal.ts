@@ -25,10 +25,10 @@ export function renderContactRequestModal(targetPet: Pet | null): string {
           <div class="flex items-center gap-2 min-w-0">
             <span class="text-xl shrink-0">${isMating ? '❤️' : '🏠'}</span>
             <h3 class="text-base font-black text-brand-dark truncate">
-              ${isMating ? 'إرسال طلب تزاوج' : 'إرسال طلب تبني'} إلى ${escapeHtml(targetPet.ownerName)}
+              ${isMating ? 'ابعت طلب تزاوج' : 'ابعت طلب تبني'} لـ ${escapeHtml(targetPet.ownerName)}
             </h3>
           </div>
-          <button id="close-contact-request-btn" type="button" aria-label="إغلاق" class="w-10 h-10 rounded-full bg-brand-peachBorder/40 hover:bg-brand-peachBorder text-brand-dark flex items-center justify-center cursor-pointer transition text-sm active:scale-90 shrink-0">
+          <button id="close-contact-request-btn" type="button" aria-label="اقفل" class="w-10 h-10 rounded-full bg-brand-peachBorder/40 hover:bg-brand-peachBorder text-brand-dark flex items-center justify-center cursor-pointer transition text-sm active:scale-90 shrink-0">
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
@@ -45,7 +45,7 @@ export function renderContactRequestModal(targetPet: Pet | null): string {
                     تبني جماعي (${targetPet.groupCount || targetPet.groupMembers?.length || 2} حيوانات): ${(targetPet.groupMembers || []).map((m) => escapeHtml(m.name)).join('، ')}
                   </span>
                   <span class="text-[10px] font-bold text-brand-subtleGray block truncate">
-                    ${targetPet.mustAdoptTogether ? '⚠️ يُشترط تبنيهم معاً' : '✅ متاح منفرداً أو معاً'} • 📍 ${escapeHtml(targetPet.area)}، ${escapeHtml(targetPet.city)}
+                    ${targetPet.mustAdoptTogether ? '⚠️ لازم يتبنّوا سوا' : '✅ متاح لوحده أو معاهم'} • 📍 ${escapeHtml(targetPet.area)}، ${escapeHtml(targetPet.city)}
                   </span>
                 `
                 : `<span class="text-xs font-semibold text-brand-subtleGray block">${escapeHtml(targetPet.breed)} • ${escapeHtml(targetPet.area)}</span>`
@@ -64,17 +64,17 @@ export function renderContactRequestModal(targetPet: Pet | null): string {
                 <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold leading-relaxed space-y-1">
                   <div class="flex items-center gap-1.5 font-black">
                     <i class="fa-solid fa-circle-exclamation text-rose-600"></i>
-                    <span>لا يوجد حيوان متاح للتزاوج في حسابك</span>
+                    <span>مفيش حيوان متاح للتزاوج في حسابك</span>
                   </div>
                   <p class="m-0">
-                    يجب أن يكون لديك حيوان بحالة «للتزاوج» في حسابك أولاً قبل إرسال طلب تزاوج. يمكنك إضافة أليف جديد أو تغيير حالته من ملفك الشخصي.
+                    لازم يكون عندك حيوان بحالة «للتزاوج» في حسابك الأول قبل ما تبعت طلب تزاوج. تقدر تضيف أليف جديد أو تغيّر حالته من بروفايلك.
                   </p>
                 </div>
               `
               : `
                 <div class="space-y-1">
                   <label for="select-user-mating-pet" class="block text-xs font-black text-brand-dark">
-                    اختر حيوانك الأليف المقترح للتزاوج:
+                    اختار أليفك المرشح للتزاوج:
                   </label>
                   <select
                     id="select-user-mating-pet"
@@ -96,7 +96,7 @@ export function renderContactRequestModal(targetPet: Pet | null): string {
         <!-- Message Field -->
         <div class="space-y-1">
           <label for="contact-request-message" class="block text-xs font-black text-brand-dark">
-            ${isMating ? 'رسالتك لصاحب القطة (التطعيمات، البيئة، الموعد المقترح):' : 'نبذة عن بيئة منزلك وتجربتك في رعاية الحيوانات:'}
+            ${isMating ? 'رسالتك لصاحب الأليف (التطعيمات، البيت، الميعاد المقترح):' : 'احكي لنا شوية عن بيتك وتجربتك في تربية الحيوانات:'}
           </label>
           <textarea
             id="contact-request-message"
@@ -104,8 +104,8 @@ export function renderContactRequestModal(targetPet: Pet | null): string {
             class="w-full bg-white border border-brand-peachBorder rounded-2xl p-3 text-xs font-semibold text-brand-dark placeholder-brand-subtleGray focus:outline-none focus:border-brand-orange shadow-sm leading-relaxed"
             placeholder="${
               isMating
-                ? 'السلام عليكم، يسعدني التنسيق معكم بخصوص تزاوج أليفي مع أليفكم الجميل، جميع الفحوصات واللقاحات سارية...'
-                : 'السلام عليكم، أود تقديم طلب لتبني هذا الأليف الرائع، لدينا منزل آمن وتجربة سابقة في العناية بالحيوانات...'
+                ? 'السلام عليكم، حابب أنسّق معاكم تزاوج أليفي مع أليفكم الجميل، كل الفحوصات والتطعيمات تمام...'
+                : 'السلام عليكم، حابب أقدّم طلب تبني للأليف الجميل ده، عندنا بيت أمان وخبرة في تربية الحيوانات...'
             }"
           ></textarea>
         </div>
@@ -119,7 +119,7 @@ export function renderContactRequestModal(targetPet: Pet | null): string {
             <span>نظام التواصل الآمن:</span>
           </div>
           <p class="m-0 leading-normal font-semibold">
-            سيصل طلبك إلى الطرف الآخر للموافقة، وبمجرد قبوله سيتم فتح محادثة فورية وتبادل معلومات الاتصال المباشر وفق إعدادات الخصوصية.
+            طلبك هيوصل للطرف التاني عشان يوافق عليه، وأول ما يوافق هتتفتح بينكم محادثة فورية وتقدروا تتبادلوا بيانات التواصل حسب إعدادات الخصوصية.
           </p>
         </div>
 
@@ -134,7 +134,7 @@ export function renderContactRequestModal(targetPet: Pet | null): string {
             ${missingMatingPet ? 'disabled' : ''}
             class="h-11 px-6 rounded-full bg-brand-orange text-white font-black text-xs sm:text-sm shadow-soft hover:bg-brand-orange/95 transition active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
           >
-            <span id="submit-contact-request-label">إرسال الطلب الآن ✈️</span>
+            <span id="submit-contact-request-label">ابعت الطلب دلوقتي ✈️</span>
           </button>
         </div>
 
@@ -191,21 +191,21 @@ export function attachContactRequestModalEvents(targetPet: Pet | null): void {
         messageTextarea && messageTextarea.value.trim()
           ? messageTextarea.value.trim()
           : targetPet.status === 'mating'
-          ? 'السلام عليكم، أود التواصل للتنسيق بخصوص تزاوج قطتي مع قطكم الجميل. التحاليل والتطعيمات سليمة.'
-          : 'السلام عليكم، أود تقديم طلب رسمي لتبني القطة وتوفير أفضل بيئة معيشية لها.';
+          ? 'السلام عليكم، حابب أتواصل معاكم عشان ننسّق تزاوج أليفي مع أليفكم الجميل. التحاليل والتطعيمات تمام.'
+          : 'السلام عليكم، حابب أقدّم طلب لتبني الأليف ده وأوفّر له أحسن بيت.';
 
       const selectedUserPetId = petSelect ? petSelect.value : undefined;
 
       submitBtn.disabled = true;
-      if (submitLabel) submitLabel.textContent = 'جاري إرسال الطلب...';
+      if (submitLabel) submitLabel.textContent = 'بنبعت الطلب...';
 
       const res = await state.sendContactRequestAsync(targetPet, message, selectedUserPetId);
 
       if (!res.success) {
         submitBtn.disabled = false;
-        if (submitLabel) submitLabel.textContent = 'إرسال الطلب الآن ✈️';
+        if (submitLabel) submitLabel.textContent = 'ابعت الطلب دلوقتي ✈️';
         if (errorBox) {
-          errorBox.textContent = res.errorMessage || 'تعذر إرسال الطلب. حاول مرة أخرى.';
+          errorBox.textContent = res.errorMessage || 'معرفناش نبعت الطلب، جرب تاني.';
           errorBox.classList.remove('hidden');
         }
         return;
@@ -214,7 +214,7 @@ export function attachContactRequestModalEvents(targetPet: Pet | null): void {
       state.setSelectedPetForRequest(null);
       state.setChatSubTab('requests');
       state.setCurrentTab('chat');
-      showMobileToast('تم إرسال طلب التواصل بنجاح', 'success', 1800);
+      showMobileToast('اتّبعت طلب التواصل بنجاح', 'success', 1800);
     });
   }
 }

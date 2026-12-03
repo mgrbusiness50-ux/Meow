@@ -69,74 +69,9 @@ let contextMenuState: {
 let activeContextMenuKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 const knownConvMsgCountMap = new Map<string, number>();
 
-// Calm low-contrast WhatsApp-style line-art pattern: cats, dogs, pet food, cat toys & supplies
-const ASYMMETRIC_PAW_SVG = encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
-    <!-- وجه قطة بخطوط رفيعة -->
-    <g transform="translate(26,22) rotate(-12)" fill="none" stroke="#B46934" stroke-opacity="0.06" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M6 12 L8 4 L13 9 H19 L24 4 L26 12 C28 15 27 21 16 23 C5 21 4 15 6 12 Z"/>
-      <circle cx="12" cy="14" r="0.9"/><circle cx="20" cy="14" r="0.9"/>
-      <path d="M14.5 17 L16 18.2 L17.5 17"/>
-      <path d="M2 14.5 H7 M2 17 H7 M25 14.5 H30 M25 17 H30"/>
-    </g>
-
-    <!-- وجه كلب لطيف بخطوط رفيعة -->
-    <g transform="translate(184,22) rotate(14)" fill="none" stroke="#E67E22" stroke-opacity="0.055" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M9 10 C6 10 4 14 5 18 C6 20 8 19 8.5 17"/>
-      <path d="M23 10 C26 10 28 14 27 18 C26 20 24 19 23.5 17"/>
-      <path d="M9 10 C11 7 21 7 23 10 L23 18 C23 22 19 24 16 24 C13 24 9 22 9 18 Z"/>
-      <ellipse cx="16" cy="17.5" rx="2" ry="1.3"/>
-      <path d="M14 20.5 Q16 22 18 20.5"/>
-    </g>
-
-    <!-- كرة خيط صوف لعبة للقطط -->
-    <g transform="translate(260,82) rotate(10)" fill="none" stroke="#B46934" stroke-opacity="0.06" stroke-width="1.25" stroke-linecap="round">
-      <circle cx="13" cy="13" r="10"/>
-      <path d="M5 10 C10 8 16 9 21 14 M4 16 C10 15 16 17 20 20 M9 22 C13 18 17 13 20 7 M22 20 C26 22 28 21 30 18"/>
-    </g>
-
-    <!-- عظمة طعام ومستلزمات -->
-    <g transform="translate(108,84) rotate(-18)" fill="none" stroke="#E67E22" stroke-opacity="0.055" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M7 6 A3 3 0 1 1 7 11 L21 11 A3 3 0 1 1 21 6 A3 3 0 1 1 21 11 L21 11 A3 3 0 1 1 21 16 L7 16 A3 3 0 1 1 7 11 A3 3 0 1 1 7 6 Z"/>
-    </g>
-
-    <!-- طبق طعام حيوانات أليفة -->
-    <g transform="translate(142,172) rotate(-7)" fill="none" stroke="#B46934" stroke-opacity="0.06" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-      <ellipse cx="16" cy="10" rx="9" ry="2.4"/>
-      <path d="M7 10 L4 20 C3.7 21.2 4.5 22 6 22 H26 C27.5 22 28.3 21.2 28 20 L25 10"/>
-      <path d="M12 16.5 H20"/>
-    </g>
-
-    <!-- أثر قدم رقيق -->
-    <g transform="translate(46,162) rotate(-22)" fill="none" stroke="#E67E22" stroke-opacity="0.055" stroke-width="1.25">
-      <circle cx="6" cy="8" r="1.8"/><circle cx="11" cy="5.5" r="1.8"/><circle cx="16" cy="6.5" r="1.8"/><circle cx="19.5" cy="10" r="1.6"/>
-      <path d="M13 11.5 C10 11.5 7.8 13.5 7.8 16 C7.8 18.2 9.8 19.6 12.8 19.6 C15.8 19.6 17.8 18.2 17.8 16 C17.8 13.5 16 11.5 13 11.5 Z"/>
-    </g>
-
-    <!-- فأرة لعبة للقطط -->
-    <g transform="translate(226,222) rotate(-20)" fill="none" stroke="#B46934" stroke-opacity="0.06" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
-      <ellipse cx="13" cy="14" rx="8.5" ry="5"/>
-      <circle cx="8.5" cy="8.5" r="2.3"/><circle cx="12.5" cy="8.2" r="2.1"/>
-      <path d="M21.5 14 C25 14 27 11 29.5 12"/>
-    </g>
-
-    <!-- جرس طوق -->
-    <g transform="translate(88,252) rotate(14)" fill="none" stroke="#E67E22" stroke-opacity="0.055" stroke-width="1.25" stroke-linecap="round">
-      <circle cx="12" cy="13" r="7.5"/>
-      <circle cx="12" cy="4" r="2"/>
-      <path d="M7.5 13.5 H16.5"/>
-      <circle cx="12" cy="16.5" r="1.1"/>
-    </g>
-
-    <!-- سمكة لعبة صغيرة -->
-    <g transform="translate(254,154) rotate(22)" fill="none" stroke="#E67E22" stroke-opacity="0.055" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M4 12 C8 7 15 7 19 12 C15 17 8 17 4 12 Z"/>
-      <path d="M19 12 L24 8.5 V15.5 Z"/>
-      <circle cx="9" cy="11.5" r="0.8"/>
-    </g>
-  </svg>`
-);
-const CHAT_PAW_BACKDROP_STYLE = `background-image: url('data:image/svg+xml,${ASYMMETRIC_PAW_SVG}'); background-size: 320px 320px; background-repeat: repeat;`;
+export const CHAT_WALLPAPER_IMAGE_URL =
+  '/assets/aistudio/f8aec97ce8f046ef5a23c6cd6e28ec37_89bbb7ad.jpg';
+const CHAT_PAW_BACKDROP_STYLE = `background-color: #FAF4ED; background-image: linear-gradient(rgba(250, 244, 237, 0.32), rgba(250, 244, 237, 0.32)), url('${CHAT_WALLPAPER_IMAGE_URL}'); background-size: cover; background-position: center; background-repeat: no-repeat;`;
 
 // Audio recording state
 let mediaRecorder: MediaRecorder | null = null;
@@ -297,10 +232,10 @@ function renderChatListBodyHtml(
         </div>
         <h3 class="text-lg font-black font-baloo text-warm-text dark:text-white">محادثات العيادات البيطرية</h3>
         <p class="text-xs sm:text-sm font-bold text-warm-textSec dark:text-[#D1C7BD] max-w-xs mx-auto leading-relaxed">
-          هذا القسم سيكون متاحاً قريباً للتواصل المباشر مع الأطباء البيطريين وحجز الاستشارات والمواعيد.
+          القسم ده هيبقى متاح قريبًا للتواصل المباشر مع الدكاترة البيطريين وحجز الاستشارات والمواعيد.
         </p>
         <span class="inline-block text-xs font-black px-3.5 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200/60">
-          قريباً في التحديث القادم
+          قريبًا في التحديث الجاي
         </span>
       </div>
     `;
@@ -367,9 +302,9 @@ function renderConversationsList(conversations: ReturnType<typeof state.getConve
           </div>
         </div>
 
-        <h2 class="text-lg sm:text-xl font-black text-brand-dark dark:text-white mb-1.5 tracking-tight font-baloo">لا توجد رسائل حتى الآن</h2>
+        <h2 class="text-lg sm:text-xl font-black text-brand-dark dark:text-white mb-1.5 tracking-tight font-baloo">مفيش رسايل لسه</h2>
         <p class="text-xs sm:text-sm font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs leading-relaxed mb-5">
-          ابدأ المحادثة مع أصحاب الحيوانات الأليفة للتبني أو التزاوج وشارك حبك للمياو!
+          ابدأ الكلام مع أصحاب الحيوانات الأليفة للتبني أو التزاوج وشارك حبك للمياو!
         </p>
 
         <button
@@ -378,7 +313,7 @@ function renderConversationsList(conversations: ReturnType<typeof state.getConve
           class="h-11 px-6 rounded-full bg-brand-orange text-white font-black text-sm shadow-soft hover:bg-brand-orangeHover transition-all flex items-center gap-2 cursor-pointer font-baloo active:scale-95"
         >
           <i class="fa-solid fa-magnifying-glass text-xs"></i>
-          <span>استكشف الحيوانات المتاحة</span>
+          <span>استكشف الحيوانات الموجودة</span>
         </button>
       </div>
     `;
@@ -469,7 +404,7 @@ function renderConversationsList(conversations: ReturnType<typeof state.getConve
                             🐾 ${memberNames.length > 0 ? escapeHtml(memberNames.join('، ')) : `${groupCount} حيوانات`}
                           </span>
                           <span class="shrink-0 font-black ${mustAdoptTogether ? 'text-brand-orange' : 'text-emerald-700'}">
-                            ${mustAdoptTogether ? 'معاً فقط' : 'معاً أو منفرد'}
+                            ${mustAdoptTogether ? 'مع بعض بس' : 'مع بعض أو لوحده'}
                           </span>
                         </div>
                         ${
@@ -608,15 +543,15 @@ function renderRequestsList(
           <h3 class="text-base sm:text-lg font-black text-brand-dark dark:text-white font-baloo m-0">
             ${
               requestsDirectionFilter === 'incoming'
-                ? 'لا توجد طلبات واردة حالياً'
+                ? 'مفيش طلبات واردة دلوقتي'
                 : 'لم ترسل أي طلبات تواصل بعد'
             }
           </h3>
           <p class="text-xs sm:text-sm font-bold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto leading-relaxed">
             ${
               requestsDirectionFilter === 'incoming'
-                ? 'عندما يبدي أحد أصحاب الحيوانات اهتمامه بحيوانك، ستظهر هنا طلباته للموافقة أو الرفض.'
-                : 'الطلبات التي ترسلها للتزاوج أو التبني ستظهر هنا لمتابعة حالتها أو سحبها قبل الموافقة.'
+                ? 'لما حد من أصحاب الحيوانات يهتم بحيوانك، طلباته هتظهر هنا عشان توافق أو ترفض.'
+                : 'الطلبات اللي بتبعتها للتزاوج أو التبني هتظهر هنا عشان تتابع حالتها أو تسحبها قبل الموافقة.'
             }
           </p>
         </div>
@@ -625,10 +560,10 @@ function renderRequestsList(
 
     const privacy = state.getRequestsPrivacySummary(activeList);
     const privacyNoticeText = !privacy.hasPublicPhoneRequests
-      ? 'الخصوصية مفعّلة: أرقام الهواتف مخفية افتراضياً وفق إعدادات الحسابات، ويمكنك التواصل بأمان داخل المحادثة.'
+      ? 'الخصوصية شغالة: أرقام الموبايل مخفية افتراضيًا حسب إعدادات الحسابات، وتقدروا تتكلموا بأمان جوا الشات.'
       : !privacy.hasHiddenPhoneRequests
-      ? 'حسب إعدادات الخصوصية الحالية: قد يظهر رقم الهاتف لمن فعّل خيار «إظهار رقم الهاتف في الملف الشخصي» داخل الإعدادات.'
-      : 'احترام إعدادات الخصوصية: يظهر رقم الهاتف فقط للأطراف التي فعّلت إظهاره في الإعدادات، ويبقى مخفياً للبقية.';
+      ? 'حسب إعدادات الخصوصية دلوقتي: ممكن يظهر رقم الموبايل للي فعّل خيار «إظهار رقم الهاتف في الملف الشخصي» في الإعدادات.'
+      : 'احترامًا لإعدادات الخصوصية: رقم الموبايل بيظهر بس للي فعّلوا إظهاره في الإعدادات، وبيفضل مخفي للباقي.';
 
     return `
       <div class="p-3 rounded-2xl bg-brand-orange/10 border border-brand-peachBorder/80 dark:border-warm-darkBorder text-xs font-bold text-brand-dark dark:text-[#EFE6DD] flex items-center gap-2.5 shadow-sm">
@@ -743,7 +678,7 @@ function renderRequestsList(
                             }
                           </div>
                           <p class="text-[11px] font-bold text-brand-subtleGray dark:text-[#A89F91] truncate m-0">
-                            ${isGroupPet ? (previewPet.mustAdoptTogether ? 'معاً فقط' : 'معاً أو منفرداً') : escapeHtml(previewPet.breed)}${reqLocation ? ` • ${escapeHtml(reqLocation)}` : ''}
+                            ${isGroupPet ? (previewPet.mustAdoptTogether ? 'مع بعض بس' : 'مع بعض أو لوحده') : escapeHtml(previewPet.breed)}${reqLocation ? ` • ${escapeHtml(reqLocation)}` : ''}
                           </p>
                         </div>
                       </div>
@@ -1035,7 +970,7 @@ function renderEditMessageBarHtml(): string {
             isSaving ? 'opacity-75 cursor-wait' : 'cursor-pointer'
           } shrink-0 font-baloo"
         >
-          <span>${isSaving ? 'جاري الحفظ...' : 'حفظ'}</span>
+          <span>${isSaving ? 'بنحفظ...' : 'حفظ'}</span>
           <i class="fa-solid ${isSaving ? 'fa-spinner fa-spin' : 'fa-check'} text-[11px]"></i>
         </button>
       </div>
@@ -1094,7 +1029,7 @@ function renderChatMessagesListHtml(
           ? `
             <div id="chat-unread-divider" class="flex items-center justify-center my-3 select-none">
               <span class="px-3.5 py-1 rounded-full bg-brand-orange/15 border border-brand-orange/35 text-[11px] font-black text-brand-orange font-baloo shadow-xs">
-                رسائل غير مقروءة
+                رسائل لسه ما اتقرتش
               </span>
             </div>
           `
@@ -1147,9 +1082,9 @@ function renderChatMessagesListHtml(
 
       const statusIndicatorHtml = isUser
         ? msg.localStatus === 'sending'
-          ? `<span class="text-white/80 text-[11px]" title="جاري الإرسال"><i class="fa-regular fa-clock"></i></span>`
+          ? `<span class="text-white/80 text-[11px]" title="بيتبعِت"><i class="fa-regular fa-clock"></i></span>`
           : msg.localStatus === 'failed'
-            ? `<button ${retryIdAttr} type="button" data-retry-msg-id="${escapeAttr(msg.id)}" class="chat-retry-msg-btn inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black cursor-pointer hover:bg-red-700 transition" title="${escapeAttr(msg.localError || 'فشل الإرسال — اضغط لإعادة المحاولة')}">
+            ? `<button ${retryIdAttr} type="button" data-retry-msg-id="${escapeAttr(msg.id)}" class="chat-retry-msg-btn inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black cursor-pointer hover:bg-red-700 transition" title="${escapeAttr(msg.localError || 'ما اتبعتش — دوس عشان تجرب تاني')}">
                  <i class="fa-solid fa-circle-exclamation"></i>
                  <span>إعادة الإرسال</span>
                </button>`
@@ -1483,7 +1418,7 @@ function renderMediaPreviewModalHtml(): string {
     <div id="chat-media-preview-modal" class="fixed inset-0 z-[92] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in" dir="rtl">
       <div class="bg-[#FFFDF8] dark:bg-[#27201B] w-full max-w-md rounded-t-[30px] sm:rounded-[28px] border-2 border-brand-peachBorder dark:border-warm-darkBorder p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3.5 animate-slide-up">
         <div class="flex items-center justify-between gap-2 pb-2 border-b border-brand-peachBorder/60 dark:border-warm-darkBorder">
-          <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">معاينة المرفق قبل الإرسال</h3>
+          <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">معاينة المرفق قبل ما تبعته</h3>
           <button
             id="cancel-chat-media-preview-btn"
             type="button"
@@ -1538,7 +1473,7 @@ function renderMediaPreviewModalHtml(): string {
           id="chat-media-caption-input"
           type="text"
           value="${escapeAttr(pendingChatAttachment.caption || '')}"
-          placeholder="أضف تعليقاً اختيارياً..."
+          placeholder="أضف تعليق لو حابب..."
           class="w-full h-11 px-4 rounded-2xl bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-sm font-bold text-brand-dark dark:text-white placeholder-brand-subtleGray focus:outline-none focus:border-brand-orange font-baloo"
           autocomplete="off"
         />
@@ -1560,7 +1495,7 @@ function renderMediaPreviewModalHtml(): string {
               pendingChatAttachment.isSending ? 'opacity-75 cursor-wait' : 'cursor-pointer'
             } font-baloo"
           >
-            <span>${pendingChatAttachment.isSending ? 'جاري الإرسال...' : 'إرسال'}</span>
+            <span>${pendingChatAttachment.isSending ? 'بنبعت...' : 'إرسال'}</span>
             <i class="fa-solid ${pendingChatAttachment.isSending ? 'fa-spinner fa-spin' : 'fa-paper-plane'} text-xs"></i>
           </button>
         </div>
@@ -1782,7 +1717,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
                     تبني جماعي (${groupCount} حيوانات)${sharedLocation ? ` • ${escapeHtml(sharedLocation)}` : ''}
                   </p>
                   <p class="text-[10px] font-bold ${mustAdoptTogether ? 'text-brand-orange' : 'text-emerald-700'} truncate m-0">
-                    ${mustAdoptTogether ? 'يُشترط تبني المجموعة كاملة معاً' : 'يمكن تبنيها معاً أو بشكل منفصل'}
+                    ${mustAdoptTogether ? 'لازم يتبنّوا المجموعة كلها مع بعض' : 'ممكن يتبنّوا مع بعض أو لوحدهم'}
                   </p>
                 </div>
               </div>
@@ -2422,7 +2357,7 @@ function updateEditMessageBarInPlace(conv?: Conversation | null): void {
       editingMessageState = {
         ...editingMessageState,
         text: editInput?.value ?? editingMessageState.text,
-        errorMessage: 'لا يمكن حفظ رسالة فارغة.',
+        errorMessage: 'ماينفعش تحفظ رسالة فاضية.',
       };
       updateEditMessageBarInPlace(activeConv);
       document.getElementById('chat-edit-input')?.focus();
@@ -2443,7 +2378,7 @@ function updateEditMessageBarInPlace(conv?: Conversation | null): void {
         editingMessageState = {
           ...editingMessageState,
           isSaving: false,
-          errorMessage: res.errorMessage || 'تعذر تعديل الرسالة، حاول مرة أخرى.',
+          errorMessage: res.errorMessage || 'ماقدرناش نعدل الرسالة، جرب تاني.',
         };
         updateEditMessageBarInPlace(activeConv);
         document.getElementById('chat-edit-input')?.focus();
@@ -2585,7 +2520,7 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
           currentPlayingMsgId = null;
         };
       } else {
-        showMobileToast('المقطع الصوتي غير متاح للتشغيل حاليًا.', 'default');
+        showMobileToast('المقطع الصوتي مش متاح للتشغيل دلوقتي.', 'default');
       }
     });
   });
@@ -3009,7 +2944,7 @@ function attachMediaPreviewModalEvents(): void {
           if (pendingChatAttachment) {
             pendingChatAttachment.isSending = false;
             pendingChatAttachment.errorMessage =
-              res.errorMessage || 'تعذر رفع وإرسال الصورة، جرب تاني.';
+              res.errorMessage || 'ماقدرناش نرفع ونبعت الصورة، جرب تاني.';
           }
           updateMediaPreviewSlotInPlace();
           return;
@@ -3045,7 +2980,7 @@ function attachMediaPreviewModalEvents(): void {
           if (pendingChatAttachment) {
             pendingChatAttachment.isSending = false;
             pendingChatAttachment.errorMessage =
-              res.errorMessage || 'تعذر رفع وإرسال المرفق، جرب تاني.';
+              res.errorMessage || 'ماقدرناش نرفع ونبعت المرفق، جرب تاني.';
           }
           updateMediaPreviewSlotInPlace();
           return;
@@ -3551,7 +3486,7 @@ export function attachChatEvents(): void {
       const validationKind = isImage ? 'image' : isVideo ? 'video' : 'document';
       const check = validateUploadedFile(file, validationKind);
       if (!check.valid) {
-        showMobileToast(check.errorMessage || 'الملف المحدد غير مدعوم أو يتجاوز الحد المسموح.', 'danger');
+        showMobileToast(check.errorMessage || 'الملف ده مش مدعوم أو أكبر من الحجم المسموح.', 'danger');
         filePicker.value = '';
         return;
       }
@@ -3589,7 +3524,7 @@ export function attachChatEvents(): void {
         }
         const safeUrl = sanitizeImageSrc(result, '');
         if (!safeUrl) {
-          showMobileToast('تعذر قراءة الصورة المحددة.', 'danger');
+          showMobileToast('ماقدرناش نقرا الصورة دي.', 'danger');
           filePicker.value = '';
           return;
         }
@@ -3651,7 +3586,7 @@ export function attachChatEvents(): void {
         if (import.meta.env.DEV) {
           sendFallbackVoiceNote();
         } else {
-          showMobileToast('التسجيل الصوتي غير مدعوم على هذا الجهاز حاليًا.', 'danger');
+          showMobileToast('التسجيل الصوتي مش مدعوم على الجهاز ده دلوقتي.', 'danger');
         }
         return;
       }
@@ -3713,17 +3648,17 @@ export function attachChatEvents(): void {
       }
       if (errorName === 'NotAllowedError' || errorName === 'PermissionDeniedError') {
         showMobileToast(
-          'تم رفض إذن الميكروفون. يرجى تفعيل صلاحية الميكروفون من إعدادات التطبيق.',
+          'إذن الميكروفون اترفض. شغّل صلاحية الميكروفون من إعدادات التطبيق.',
           'danger',
           3200
         );
       } else if (errorName === 'NotFoundError' || errorName === 'DevicesNotFoundError') {
-        showMobileToast('لم يتم العثور على ميكروفون متاح على هذا الجهاز.', 'danger', 2800);
+        showMobileToast('مفيش ميكروفون شغال على الجهاز ده.', 'danger', 2800);
       } else if (errorName === 'NotReadableError') {
-        showMobileToast('الميكروفون مستخدم حالياً بواسطة تطبيق آخر.', 'danger', 2800);
+        showMobileToast('الميكروفون مستخدم دلوقتي في تطبيق تاني.', 'danger', 2800);
       } else {
         showMobileToast(
-          'تعذر تشغيل التسجيل الصوتي. يرجى التحقق من إذن الميكروفون في الجهاز.',
+          'ماقدرناش نشغل التسجيل الصوتي. اتأكد من إذن الميكروفون في الجهاز.',
           'danger',
           2800
         );
@@ -3809,7 +3744,7 @@ export function attachChatEvents(): void {
       } else if (import.meta.env.DEV) {
         sendFallbackVoiceNote();
       } else {
-        showMobileToast('لم يتم تسجيل مقطع صوتي صالح للإرسال.', 'danger');
+        showMobileToast('ما اتسجلش مقطع صوتي صالح للإرسال.', 'danger');
       }
       stopRecordingUI();
     });
@@ -3906,8 +3841,8 @@ export function renderDeleteConversationConfirmModal(): string {
         </div>
 
         <p class="text-xs sm:text-sm font-semibold text-brand-dark/90 leading-relaxed">
-          هل أنت متأكد من رغبتك في حذف المحادثة مع <strong class="text-red-600">${escapeHtml(conv.otherUserName)}</strong>؟
-          سيتم حذف جميع الرسائل داخل هذه المحادثة ولا يمكن التراجع عن ذلك.
+          متأكد إنك عايز تمسح المحادثة مع <strong class="text-red-600">${escapeHtml(conv.otherUserName)}</strong>؟
+          كل الرسايل اللي جوا المحادثة دي هتتمسح ومش هتقدر ترجعها تاني.
         </p>
 
         <div class="grid grid-cols-2 gap-3 pt-1">

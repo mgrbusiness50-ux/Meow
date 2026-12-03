@@ -25,7 +25,7 @@ export function validateEgyptianMobile(rawInput: string): EgyptianPhoneValidatio
     return {
       isValid: false,
       normalized: '',
-      error: 'يرجى إدخال رقم الهاتف المصري.',
+      error: 'اكتب رقم الموبايل المصري.',
     };
   }
 
@@ -35,7 +35,7 @@ export function validateEgyptianMobile(rawInput: string): EgyptianPhoneValidatio
     return {
       isValid: false,
       normalized: '',
-      error: 'رقم الهاتف يجب أن يحتوي على أرقام صحيحة فقط.',
+      error: 'رقم الموبايل لازم يكون أرقام صحيحة بس.',
     };
   }
 
@@ -65,7 +65,7 @@ export function validateEgyptianMobile(rawInput: string): EgyptianPhoneValidatio
       isValid: false,
       normalized: '',
       error:
-        'رقم الهاتف المصري غير صحيح. يجب أن يبدأ بـ 010 أو 011 أو 012 أو 015 ويتكون من 11 رقماً (أو +20 متبوعاً بـ 10 أرقام).',
+        'رقم الموبايل المصري مش مظبوط. لازم يبدأ بـ 010 أو 011 أو 012 أو 015 ويكون 11 رقم (أو +20 وبعده 10 أرقام).',
     };
   }
 

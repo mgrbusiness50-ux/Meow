@@ -608,12 +608,12 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     expect(pinned?.textContent).toContain('اتوافق على طلب التواصل');
     expect(document.querySelector('#chat-messages-list [data-msg-id="sys-priv"]')).toBeNull();
 
-    // 7. Calm low-contrast line-art background on messages container (untruncated SVG URL)
+    // 7. Calm wallpaper background on messages container
     const bgStyle = document
       .getElementById('chat-messages-container')
       ?.getAttribute('style') || '';
-    expect(bgStyle).toContain('data:image/svg+xml');
-    expect(bgStyle).toContain('stroke-opacity');
+    expect(bgStyle).toContain('/assets/aistudio/f8aec97ce8f046ef5a23c6cd6e28ec37_89bbb7ad.jpg');
+    expect(bgStyle).toContain('#FAF4ED');
 
     // 10. Stickers drawer keeps button visible and shows Coming Soon ("قريبًا")
     const stickersBtn = document.getElementById('chat-stickers-btn') as HTMLButtonElement;

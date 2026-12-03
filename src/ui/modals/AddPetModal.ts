@@ -406,7 +406,7 @@ function renderSlotInnerMarkup(
         <div class="relative z-10 w-[86%] rounded-xl bg-black/65 backdrop-blur-xs px-2 py-1.5 flex flex-col items-center gap-1 text-center text-white shadow-sm">
           <div class="flex items-center gap-1.5">
             <i class="fa-solid fa-circle-notch fa-spin text-xs text-[#ffb066]"></i>
-            <span class="text-[10px] font-black leading-tight">${pct > 0 ? `${pct}%` : 'جاري التجهيز'}</span>
+            <span class="text-[10px] font-black leading-tight">${pct > 0 ? `${pct}%` : 'بنجهّزها'}</span>
           </div>
           <div class="w-full h-1.5 rounded-full bg-white/25 overflow-hidden">
             <div class="h-full bg-[#e67e22] transition-all duration-150" style="width: ${Math.max(pct, 12)}%;"></div>
@@ -442,7 +442,7 @@ function renderPhotoSlotErrorsMarkup(draft: AddPetModalDraft): string {
           <span class="leading-relaxed">الصورة ${idx + 1}: ${escapeHtml(err)}</span>
           ${
             canRetry
-              ? `<button type="button" data-retry-photo-slot="${idx}" class="retry-modal-photo-btn shrink-0 px-3 py-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] cursor-pointer active:scale-95 transition">إعادة المحاولة</button>`
+              ? `<button type="button" data-retry-photo-slot="${idx}" class="retry-modal-photo-btn shrink-0 px-3 py-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] cursor-pointer active:scale-95 transition">جرب تاني</button>`
               : ''
           }
         </div>
@@ -465,7 +465,7 @@ function renderBreedOptionsHtml(
   if (!species) {
     return includeNoHybridPrefix
       ? `<option value="" selected>بدون هجين</option>`
-      : `<option value="" selected>اختر النوع أولاً</option>`;
+      : `<option value="" selected>اختار النوع الأول</option>`;
   }
 
   const baseBreeds = species === 'dog' ? DOG_BREEDS : CAT_BREEDS;
@@ -484,7 +484,7 @@ function renderBreedOptionsHtml(
   }
 
   return [
-    `<option value="" ${normalizedSelected === '' ? 'selected' : ''}>اختر السلالة</option>`,
+    `<option value="" ${normalizedSelected === '' ? 'selected' : ''}>اختار السلالة</option>`,
     ...breeds.map(
       (breed) =>
         `<option value="${escapeAttr(breed)}" ${breed === normalizedSelected ? 'selected' : ''}>${escapeHtml(breed)}</option>`
@@ -802,7 +802,7 @@ export function renderAddPetModal(petToEdit: Pet | null): string {
               <label class="block text-base font-black text-[#2d221b]">حالة التطعيم</label>
               ${
                 selectedVaccination === 'partial'
-                  ? `<span id="modal-vax-partial-note" class="text-xs font-black px-2.5 py-0.5 rounded-full bg-[#fff5ea] text-[#e67e22] border border-[#e67e22]/30">المسجل حالياً: مطعم جزئياً</span>`
+                  ? `<span id="modal-vax-partial-note" class="text-xs font-black px-2.5 py-0.5 rounded-full bg-[#fff5ea] text-[#e67e22] border border-[#e67e22]/30">المسجّل دلوقتي: مطعم جزئياً</span>`
                   : ''
               }
             </div>
@@ -839,7 +839,7 @@ export function renderAddPetModal(petToEdit: Pet | null): string {
             <div class="flex items-center justify-between gap-2 pb-1 flex-wrap">
               <div class="flex items-center gap-2">
                 <label class="block text-xl font-black text-[#2d221b]">الشخصية</label>
-                <span class="text-xs sm:text-sm font-bold text-[#8a7663] bg-[#fffbf2] border border-[#d6c7b2]/60 px-3 py-1 rounded-full shadow-sm">(اختر 3 إلى 6 صفات)</span>
+                <span class="text-xs sm:text-sm font-bold text-[#8a7663] bg-[#fffbf2] border border-[#d6c7b2]/60 px-3 py-1 rounded-full shadow-sm">(اختار من 3 لـ 6 صفات)</span>
               </div>
               <span
                 id="modal-traits-count-badge"
@@ -1179,7 +1179,7 @@ export function attachAddPetModalEvents(petToEdit: Pet | null): void {
       }
       if (inputEl) inputEl.value = '';
     } catch {
-      const fallbackMsg = 'تعذر قراءة الصورة المختارة. يمكنك إعادة المحاولة أو اختيار صورة أخرى.';
+      const fallbackMsg = 'معرفناش نقرأ الصورة دي. تقدر تجرب تاني أو تختار صورة غيرها.';
       draft.slotErrors[slot] = fallbackMsg;
       showMobileToast(fallbackMsg, 'danger', 2400);
     } finally {
@@ -1355,7 +1355,7 @@ export function attachAddPetModalEvents(petToEdit: Pet | null): void {
       if (isSubmittingPet || draft.isSaving) return;
 
       if (draft.loadingSlots.some(Boolean)) {
-        const msg = 'جاري تجهيز الصور المختارة، يرجى الانتظار لحين اكتمال التحميل.';
+        const msg = 'بنجهّز الصور اللي اخترتها، استنى لحظة لحد ما التحميل يخلص.';
         draft.formSaveError = msg;
         if (formError) {
           formError.textContent = msg;
@@ -1380,23 +1380,23 @@ export function attachAddPetModalEvents(petToEdit: Pet | null): void {
       const errors: string[] = [];
 
       if (!currentSpecies) {
-        errors.push('• يرجى اختيار نوع الأليف (قطة أو كلب).');
+        errors.push('• اختار نوع الأليف الأول (قطة أو كلب).');
         speciesGroup?.classList.add('ring-2', 'ring-[#e67e22]', 'p-1');
       }
       if (validPhotos.length === 0) {
-        errors.push('• يرجى إضافة صورة واحدة على الأقل للأليف.');
+        errors.push('• ضيف صورة واحدة على الأقل للأليف.');
         photosGroup?.classList.add('ring-2', 'ring-[#e67e22]', 'p-1');
       }
       if (!name) {
-        errors.push('• يرجى كتابة اسم الأليف.');
+        errors.push('• اكتب اسم الأليف.');
         petNameInput?.classList.add('border-[#e67e22]', 'ring-2', 'ring-[#e67e22]/40');
       }
       if (!color) {
-        errors.push('• يرجى كتابة لون الأليف.');
+        errors.push('• اكتب لون الأليف.');
         petColorInput?.classList.add('border-[#e67e22]', 'ring-2', 'ring-[#e67e22]/40');
       }
       if (!breed) {
-        errors.push('• يرجى اختيار سلالة الأليف.');
+        errors.push('• اختار سلالة الأليف.');
         breedSelect?.classList.add('border-[#e67e22]', 'ring-2', 'ring-[#e67e22]/40');
       }
       if (
@@ -1409,19 +1409,19 @@ export function attachAddPetModalEvents(petToEdit: Pet | null): void {
         ageMonths > 11 ||
         ageYears + ageMonths === 0
       ) {
-        errors.push('• يرجى إدخال عمر صحيح للأليف (سنوات من 0-25 أو أشهر من 1-11).');
+        errors.push('• اكتب عمر صح للأليف (سنين من 0-25 أو شهور من 1-11).');
         petAgeGroup?.classList.add('ring-2', 'ring-[#e67e22]');
       }
       if (!currentGender) {
-        errors.push('• يرجى اختيار جنس الأليف (ذكر أو أنثى).');
+        errors.push('• اختار جنس الأليف (ذكر أو أنثى).');
         petGenderGroup?.classList.add('ring-2', 'ring-[#e67e22]', 'p-1');
       }
       if (!currentVaccination) {
-        errors.push('• يرجى تحديد حالة التطعيم (مطعم أو غير مطعم).');
+        errors.push('• حدد حالة التطعيم (مطعم أو غير مطعم).');
         petVaxGroup?.classList.add('ring-2', 'ring-[#e67e22]', 'p-1');
       }
       if (selectedTraits.size < 3 || selectedTraits.size > 6) {
-        errors.push('• يرجى اختيار من 3 إلى 6 صفات شخصية للأليف.');
+        errors.push('• اختار من 3 لـ 6 صفات شخصية للأليف.');
         petTraitsGroup?.classList.add('ring-2', 'ring-[#e67e22]', 'p-2');
       }
 
@@ -1454,7 +1454,7 @@ export function attachAddPetModalEvents(petToEdit: Pet | null): void {
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.classList.add('opacity-70', 'cursor-wait');
-        submitBtn.innerHTML = '<span>جاري حفظ البيانات...</span>';
+        submitBtn.innerHTML = '<span>بنحفظ البيانات...</span>';
       }
 
       try {
@@ -1503,7 +1503,7 @@ export function attachAddPetModalEvents(petToEdit: Pet | null): void {
             });
 
         if (!res.success) {
-          const msg = res.errorMessage || 'تعذر حفظ بيانات الأليف في قاعدة البيانات';
+          const msg = res.errorMessage || 'معرفناش نحفظ بيانات الأليف دلوقتي';
           draft.formSaveError = msg;
           if (formError) {
             formError.textContent = msg;
@@ -1513,7 +1513,7 @@ export function attachAddPetModalEvents(petToEdit: Pet | null): void {
           showMobileToast(msg, 'danger', 2600);
         } else {
           resetAddPetModalDraft();
-          showMobileToast(petToEdit ? 'تم حفظ تعديلات الأليف' : 'تم إضافة الأليف بنجاح', 'success', 1800);
+          showMobileToast(petToEdit ? 'اتحفظت تعديلات الأليف' : 'تمت إضافة الأليف بنجاح', 'success', 1800);
         }
       } finally {
         isSubmittingPet = false;

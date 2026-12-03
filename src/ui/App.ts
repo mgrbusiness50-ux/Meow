@@ -910,7 +910,7 @@ export class MeowApp {
                   <button
                     id="apk-update-dismiss-x-btn"
                     type="button"
-                    aria-label="إغلاق نافذة التحديث"
+                    aria-label="اقفل نافذة التحديث"
                     class="w-10 h-10 rounded-full bg-white border-2 border-[#f2d0a9] text-[#5D4037] flex items-center justify-center hover:border-[#e67e22] hover:text-[#e67e22] transition cursor-pointer active:scale-90 shrink-0"
                   >
                     <i class="fa-solid fa-xmark"></i>
@@ -942,10 +942,10 @@ export class MeowApp {
           }
 
           <div class="p-3.5 rounded-2xl bg-[#fff5ea] border border-[#f2d0a9] text-[11px] font-bold text-[#786555] space-y-1 leading-relaxed">
-            <p class="font-black text-[#1a1612] m-0">خطوات التحديث الآمن دون فقدان البيانات:</p>
-            <p class="m-0">1. اضغط «تحميل التحديث الآن» لتنزيل ملف Meow الرسمي.</p>
-            <p class="m-0">2. افتح الملف من إشعارات المتصفح واضغط «تحديث / Update».</p>
-            <p class="m-0">3. لا تحذف التطبيق الحالي حتى تبقى جلستك وبياناتك محفوظة.</p>
+            <p class="font-black text-[#1a1612] m-0">خطوات التحديث الآمن من غير ما تخسر بياناتك:</p>
+            <p class="m-0">1. دوس «نزّل التحديث دلوقتي» عشان تحمّل ملف Meow الرسمي.</p>
+            <p class="m-0">2. افتح الملف من إشعارات الموبايل ودوس «تحديث / Update».</p>
+            <p class="m-0">3. متمسحش التطبيق الحالي عشان تفضل جلستك وبياناتك محفوظة.</p>
           </div>
 
           <div class="flex flex-col gap-2 pt-1">
@@ -960,12 +960,12 @@ export class MeowApp {
                     class="w-full h-12 rounded-2xl bg-[#e67e22] hover:bg-[#d35400] text-white text-sm font-black flex items-center justify-center gap-2 shadow-soft transition active:scale-95 no-underline"
                   >
                     <i class="fa-solid fa-download"></i>
-                    <span>تحميل التحديث الآن (APK)</span>
+                    <span>نزّل التحديث دلوقتي (APK)</span>
                   </a>
                 `
                 : `
                   <div class="w-full py-3 px-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold text-center">
-                    رابط التحميل غير متوفر حالياً. يرجى المحاولة لاحقاً.
+                    لينك التحميل مش متاح دلوقتي، جرب تاني بعد شوية.
                   </div>
                 `
             }
@@ -978,7 +978,7 @@ export class MeowApp {
                     type="button"
                     class="w-full h-11 rounded-2xl bg-white border-2 border-[#f2d0a9] text-[#5D4037] hover:bg-[#fff5ea] text-xs font-black transition cursor-pointer active:scale-95"
                   >
-                    تذكيري لاحقاً
+                    فكّرني بعدين
                   </button>
                 `
             }
@@ -1068,8 +1068,8 @@ export class MeowApp {
                 <p class="text-xs font-black text-[#1a1612] dark:text-white m-0 leading-snug">
                   ${
                     isStaged
-                      ? `تم تنزيل وتجهيز التحديث (v${escapeHtml(versionLabel)}). سيُفعّل عند إعادة فتح التطبيق أو وضع التطبيق في الخلفية.`
-                      : `يتوفر تحديث متوافق (v${escapeHtml(versionLabel)}) يمكن تطبيقه مباشرة دون تنزيل APK جديد.`
+                      ? `تم تنزيل وتجهيز التحديث (v${escapeHtml(versionLabel)}). هيتفعّل أول ما تفتح التطبيق تاني أو تسيبه في الخلفية.`
+                      : `في تحديث متوافق (v${escapeHtml(versionLabel)}) تقدر تطبّقه على طول من غير ما تنزّل APK جديد.`
                   }
                 </p>
                 ${
@@ -1082,7 +1082,7 @@ export class MeowApp {
             <button
               id="ota-notice-dismiss-x-btn"
               type="button"
-              aria-label="إغلاق إشعار التحديث"
+              aria-label="اقفل إشعار التحديث"
               class="w-8 h-8 rounded-full bg-white border border-[#f2d0a9] text-[#5D4037] flex items-center justify-center hover:border-[#e67e22] hover:text-[#e67e22] transition cursor-pointer active:scale-90 shrink-0"
             >
               <i class="fa-solid fa-xmark text-xs"></i>
@@ -1112,7 +1112,7 @@ export class MeowApp {
                     class="flex-1 h-10 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-soft transition cursor-pointer active:scale-95"
                   >
                     <i class="fa-solid fa-rotate"></i>
-                    <span>إعادة التشغيل الآن</span>
+                    <span>أعد التشغيل دلوقتي</span>
                   </button>
                 `
                 : `
@@ -1127,10 +1127,10 @@ export class MeowApp {
                     <i class="fa-solid ${updateState.isApplyingOta ? 'fa-spinner fa-spin' : 'fa-download'}"></i>
                     <span>${
                       updateState.isApplyingOta
-                        ? 'جاري تنزيل التحديث...'
+                        ? 'بننزّل التحديث...'
                         : hasError
-                        ? 'إعادة المحاولة'
-                        : 'تنزيل وتجهيز التحديث'
+                        ? 'جرب تاني'
+                        : 'نزّل وجهّز التحديث'
                     }</span>
                   </button>
                 `
@@ -1140,7 +1140,7 @@ export class MeowApp {
               type="button"
               class="h-10 px-3.5 rounded-2xl bg-white border border-[#f2d0a9] text-[#5D4037] hover:bg-[#fff5ea] text-xs font-black transition cursor-pointer active:scale-95 shrink-0"
             >
-              ${isStaged ? 'لاحقًا' : 'تجاهل'}
+              ${isStaged ? 'بعدين' : 'تجاهل'}
             </button>
           </div>
         </div>

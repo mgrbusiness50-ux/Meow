@@ -129,11 +129,12 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     document.body.appendChild(host);
     attachChatEvents();
 
-    const stickersToggle = document.getElementById('chat-stickers-toggle-btn');
+    const stickersToggle = document.getElementById('chat-stickers-btn');
     stickersToggle?.click();
 
     const drawer = document.getElementById('chat-stickers-drawer');
     expect(drawer).not.toBeNull();
+    expect(drawer?.classList.contains('hidden')).toBe(false);
     expect(drawer?.textContent).toContain('قريبًا');
     expect(drawer?.textContent).not.toContain('نعمل على تجهيز مكتبة ملصقات');
     expect(drawer?.textContent).not.toContain('الملصقات قريبًا ✨');
@@ -193,6 +194,9 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     const messagesList = wrapper.querySelector('#chat-messages-list');
 
     expect(scrollContainer).not.toBeNull();
+    expect(scrollContainer?.getAttribute('style')).toContain(
+      '/assets/aistudio/f8aec97ce8f046ef5a23c6cd6e28ec37_89bbb7ad.jpg'
+    );
     expect(notice).not.toBeNull();
     expect(messagesList).not.toBeNull();
     expect(scrollContainer?.contains(notice!)).toBe(true);
@@ -684,6 +688,25 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     attachProfileSubModalEvents();
 
     expect(subHost.textContent).toContain('إعدادات الحساب');
+    const drawerDeleteBtn = document.getElementById(
+      'drawer-delete-account-coming-soon-btn'
+    ) as HTMLButtonElement | null;
+    const settingsDeleteBtn = document.getElementById(
+      'settings-delete-account-coming-soon-btn'
+    ) as HTMLButtonElement | null;
+
+    expect(drawerDeleteBtn).not.toBeNull();
+    expect(drawerDeleteBtn?.disabled).toBe(true);
+    expect(drawerDeleteBtn?.getAttribute('aria-disabled')).toBe('true');
+    expect(drawerDeleteBtn?.textContent).toContain('حذف الحساب');
+    expect(drawerDeleteBtn?.textContent).toContain('قريبًا');
+
+    expect(settingsDeleteBtn).not.toBeNull();
+    expect(settingsDeleteBtn?.disabled).toBe(true);
+    expect(settingsDeleteBtn?.getAttribute('aria-disabled')).toBe('true');
+    expect(settingsDeleteBtn?.textContent).toContain('حذف الحساب');
+    expect(settingsDeleteBtn?.textContent).toContain('قريبًا');
+
     expect(document.getElementById('open-delete-account-modal-btn')).toBeNull();
     expect(document.getElementById('delete-account-confirm-backdrop')).toBeNull();
   });

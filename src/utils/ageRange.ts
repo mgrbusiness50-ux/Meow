@@ -30,7 +30,7 @@ export function validateAgeRange(
   ) {
     return {
       valid: false,
-      errorMessage: 'يرجى اختيار عمر بداية صحيح بين أقل من سنة و25 سنة.',
+      errorMessage: 'اختار عمر بداية مظبوط بين أقل من سنة و25 سنة.',
     };
   }
   if (
@@ -39,13 +39,13 @@ export function validateAgeRange(
   ) {
     return {
       valid: false,
-      errorMessage: 'يرجى اختيار عمر نهاية صحيح بين أقل من سنة و25 سنة.',
+      errorMessage: 'اختار عمر نهاية مظبوط بين أقل من سنة و25 سنة.',
     };
   }
   if (hasMin && hasMax && minAgeYears! > maxAgeYears!) {
     return {
       valid: false,
-      errorMessage: 'لا يمكن أن يكون العمر «من» أكبر من العمر «إلى».',
+      errorMessage: 'مينفعش العمر «من» يكون أكبر من العمر «إلى».',
     };
   }
   return { valid: true };

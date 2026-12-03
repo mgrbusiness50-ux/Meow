@@ -59,7 +59,7 @@ function renderNotificationsHeaderInnerHtml(unreadCount: number): string {
               : ''
           }
         </div>
-        <p class="text-[11px] font-bold text-brand-subtleGray m-0 truncate">اسحب الإشعار يميناً أو يساراً لحذفه أو اضغط ×</p>
+        <p class="text-[11px] font-bold text-brand-subtleGray m-0 truncate">اسحب الإشعار يمين أو شمال عشان تمسحه أو دوس ×</p>
       </div>
     </div>
 
@@ -96,9 +96,9 @@ function renderNotificationsListItemsHtml(notifications: AppNotification[]): str
         <div class="w-16 h-16 rounded-full bg-brand-orange/15 text-brand-orange flex items-center justify-center mx-auto text-2xl">
           <i class="fa-regular fa-bell"></i>
         </div>
-        <h3 class="text-base font-black font-baloo text-brand-dark m-0">لا توجد إشعارات حالياً</h3>
+        <h3 class="text-base font-black font-baloo text-brand-dark m-0">مفيش إشعارات دلوقتي</h3>
         <p class="text-xs font-bold text-brand-subtleGray m-0 leading-relaxed">
-          ستظهر هنا تنبيهات طلبات التزاوج والتبني والرسائل الجديدة فور وصولها.
+          هنا هتظهر تنبيهات طلبات التزاوج والتبني والرسايل الجديدة أول ما توصل.
         </p>
       </div>
     `;
@@ -215,7 +215,7 @@ export function renderNotificationsModal(): string {
               <div class="shrink-0 mx-4 mt-3 p-3.5 rounded-[26px] bg-white border-2 border-brand-orange/35 flex items-center justify-between gap-3 shadow-sm">
                 <div class="min-w-0">
                   <p class="text-xs font-black text-brand-dark font-baloo m-0">تفعيل تنبيهات الجهاز</p>
-                  <p class="text-[11px] font-bold text-brand-subtleGray m-0 mt-0.5">اسمح بالإشعارات لتصلك تنبيهات الموافقة والرسائل فوراً.</p>
+                  <p class="text-[11px] font-bold text-brand-subtleGray m-0 mt-0.5">اسمح بالإشعارات عشان توصلك تنبيهات الموافقة والرسايل على طول.</p>
                 </div>
                 <button
                   id="enable-browser-notifications-btn"
@@ -325,7 +325,7 @@ function bindNotificationListItemEvents(): void {
             if (ok) {
               itemEl.remove();
               syncNotificationsModalInPlace();
-              showMobileToast('تم حذف الإشعار');
+              showMobileToast('اتمسح الإشعار');
             }
           }, 150);
         }, 155);
@@ -333,7 +333,7 @@ function bindNotificationListItemEvents(): void {
         const ok = state.dismissNotification(id, { silent: true });
         if (ok) {
           syncNotificationsModalInPlace();
-          showMobileToast('تم حذف الإشعار');
+          showMobileToast('اتمسح الإشعار');
         }
       }
     });
@@ -353,7 +353,7 @@ function bindNotificationListItemEvents(): void {
         if (ok) {
           itemEl.remove();
           syncNotificationsModalInPlace();
-          showMobileToast('تم حذف الإشعار');
+          showMobileToast('اتمسح الإشعار');
         }
       },
     });

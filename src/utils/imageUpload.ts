@@ -47,7 +47,7 @@ function readFileAsDataUrl(
     reader.onprogress = (ev) => {
       if (ev.lengthComputable && ev.total > 0) {
         const pct = Math.min(58, Math.max(15, Math.round(15 + (ev.loaded / ev.total) * 43)));
-        onProgress?.(pct, 'جاري قراءة الصورة...');
+        onProgress?.(pct, 'بنقرأ الصورة...');
       }
     };
     reader.onload = () => {
@@ -155,28 +155,28 @@ export async function processImageFileForUpload(
   options: ImageUploadProcessOptions = {}
 ): Promise<ImageUploadResult> {
   const onProgress = options.onProgress;
-  onProgress?.(12, 'جاري فحص الصورة...');
+  onProgress?.(12, 'بنفحص الصورة...');
 
   const validation = validateUploadedFile(file, 'image');
   if (!validation.valid || !file) {
     return {
       success: false,
-      errorMessage: validation.errorMessage || 'ملف الصورة غير مدعوم أو يتجاوز الحد المسموح.',
+      errorMessage: validation.errorMessage || 'ملف الصورة مش مدعوم أو حجمه أكبر من المسموح.',
     };
   }
 
-  onProgress?.(22, 'جاري قراءة الصورة...');
+  onProgress?.(22, 'بنقرأ الصورة...');
   let rawDataUrl = '';
   try {
     rawDataUrl = await readFileAsDataUrl(file, onProgress);
   } catch {
     return {
       success: false,
-      errorMessage: 'تعذر قراءة الصورة من الهاتف. يرجى المحاولة مرة أخرى أو اختيار صورة أخرى.',
+      errorMessage: 'معرفناش نقرأ الصورة من الموبايل، جرب تاني أو اختار صورة غيرها.',
     };
   }
 
-  onProgress?.(64, 'جاري ضغط وتجهيز الصورة...');
+  onProgress?.(64, 'بنضغط ونجهّز الصورة...');
   // Some Android WebView content:// picks return data:application/octet-stream;base64,...
   // Normalize unknown base64 prefix to image mime guess before canvas decoding if needed.
   if (rawDataUrl.startsWith('data:application/octet-stream;base64,')) {
@@ -205,29 +205,29 @@ export async function processImageFileForUpload(
     if (compressed) {
       const safeCompressed = sanitizeImageSrc(compressed, '');
       if (safeCompressed) {
-        onProgress?.(100, 'تم تجهيز الصورة');
+        onProgress?.(100, 'جهّزنا الصورة');
         return { success: true, dataUrl: safeCompressed };
       }
     }
   }
 
-  onProgress?.(90, 'جاري التحقق النهائي...');
+  onProgress?.(90, 'بنتأكد من الصورة...');
   const safeRaw = sanitizeImageSrc(rawDataUrl, '');
   if (!safeRaw) {
     return {
       success: false,
       errorMessage:
-        'تعذر معالجة صيغة هذه الصورة. يرجى اختيار صورة بصيغة JPG أو PNG أو WEBP.',
+        'معرفناش نعالج صيغة الصورة دي، اختار صورة JPG أو PNG أو WEBP.',
     };
   }
 
   if (safeRaw.length > MAX_STORED_DATA_URL_CHARS * 2) {
     return {
       success: false,
-      errorMessage: 'حجم الصورة كبير جداً بعد المعالجة. يرجى اختيار صورة أصغر.',
+      errorMessage: 'حجم الصورة كبير أوي بعد المعالجة، اختار صورة أصغر.',
     };
   }
 
-  onProgress?.(100, 'تم تجهيز الصورة');
+  onProgress?.(100, 'جهّزنا الصورة');
   return { success: true, dataUrl: safeRaw };
 }

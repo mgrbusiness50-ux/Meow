@@ -145,10 +145,10 @@ function renderSavedPetsBody(
         </div>
         <h3 class="text-lg font-black text-brand-dark dark:text-white">قسم عيادات المحفوظات مقفول حالياً</h3>
         <p class="text-xs sm:text-sm font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto leading-relaxed">
-          هذا القسم مخصص لحفظ العيادات البيطرية والمستشفيات المفضلة لديك وسيتوفر فور تدشين شبكة العيادات في التحديث القادم.
+          القسم ده معمول عشان تحفظ فيه العيادات البيطرية والمستشفيات المفضلة ليك، وهيفتح أول ما شبكة العيادات تشتغل في التحديث الجاي.
         </p>
         <span class="inline-block px-3.5 py-1 rounded-full bg-amber-500/15 text-amber-500 text-xs font-black">
-          مقفول • قريباً
+          مقفول • قريبًا
         </span>
       </div>
     `;
@@ -158,12 +158,12 @@ function renderSavedPetsBody(
       <div class="w-14 h-14 rounded-2xl bg-amber-500/15 border-2 border-amber-500/30 text-amber-500 flex items-center justify-center mx-auto text-xl shadow-soft">
         <i class="fa-solid fa-lock"></i>
       </div>
-      <h3 class="text-lg font-black text-brand-dark dark:text-white">قسم متجر المحفوظات مقفول حالياً</h3>
+      <h3 class="text-lg font-black text-brand-dark dark:text-white">قسم متجر المحفوظات مقفول حاليًا</h3>
       <p class="text-xs sm:text-sm font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto leading-relaxed">
-        هذا القسم مخصص لحفظ المنتجات ومستلزمات الحيوانات الأليفة المفضلة لديك وسيتوفر فور إطلاق متجر Meow الرسمي.
+        القسم ده معمول عشان تحفظ فيه المنتجات ومستلزمات أليفك المفضلة، وهيفتح أول ما متجر Meow الرسمي يشتغل.
       </p>
       <span class="inline-block px-3.5 py-1 rounded-full bg-amber-500/15 text-amber-500 text-xs font-black">
-        مقفول • قريباً
+        مقفول • قريبًا
       </span>
     </div>
   `;
@@ -176,16 +176,16 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
         <div class="w-14 h-14 rounded-2xl bg-red-500/15 border-2 border-red-500/30 text-red-500 flex items-center justify-center mx-auto text-xl shadow-soft">
           <i class="fa-regular fa-heart"></i>
         </div>
-        <h3 class="text-lg font-black text-brand-dark dark:text-white">لا توجد حيوانات محفوظة في قسم ${type === 'mating' ? 'التزاوج' : 'التبني'}</h3>
+        <h3 class="text-lg font-black text-brand-dark dark:text-white">مفيش حيوانات محفوظة في قسم ${type === 'mating' ? 'التزاوج' : 'التبني'}</h3>
         <p class="text-xs sm:text-sm font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto leading-relaxed">
-          اضغط على علامة القلب ❤️ الموجودة على أي بطاقة حيوان لحفظها والرجوع إليها بسهولة في أي وقت!
+          دوس على علامة القلب ❤️ اللي على أي كارت حيوان عشان تحفظه وترجعله بسهولة في أي وقت!
         </p>
         <button
           type="button"
           id="go-browse-saved-btn"
           class="h-10 px-5 rounded-full bg-brand-orange text-white text-xs sm:text-sm font-black shadow-soft hover:bg-brand-orangeHover transition-all cursor-pointer font-baloo active:scale-95"
         >
-          تصفح ${type === 'mating' ? 'حيوانات التزاوج' : 'حيوانات التبني'} الآن
+          شوف ${type === 'mating' ? 'حيوانات التزاوج' : 'حيوانات التبني'} دلوقتي
         </button>
       </div>
     `;

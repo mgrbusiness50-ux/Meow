@@ -693,14 +693,14 @@ a[role="button"]:not(.no-active-scale):active,
   box-shadow: 0 0 0 2px rgba(230, 126, 34, 0.55);
 }
 
-/* Crisp short paw print animation triggered exclusively on Meow logo clicks */
+/* Calm short paw print animation triggered on empty-space taps/clicks */
 @keyframes meow-paw-step-pop {
   0% {
     opacity: 0;
     transform: translate(-50%, -50%) scale(0.55) rotate(var(--paw-rot, -10deg));
   }
   28% {
-    opacity: 0.9;
+    opacity: 0.52;
     transform: translate(var(--paw-x, 0px), var(--paw-y, -10px)) scale(1) rotate(var(--paw-rot, -10deg));
   }
   100% {

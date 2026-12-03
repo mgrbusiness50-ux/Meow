@@ -23,7 +23,7 @@ export function renderAdoptionView(): string {
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="text-lg text-brand-orange shrink-0">💡</span>
               <p class="m-0 font-bold text-xs sm:text-sm leading-normal">
-                <strong class="text-brand-orange font-black">نصيحة Meow:</strong> التبني مسؤولية جميلة، تواصل مع صاحب الأليف وتعرّف على احتياجاته!
+                <strong class="text-brand-orange font-black">نصيحة Meow:</strong> التبني مسؤولية جميلة، تواصل مع صاحب الأليف واعرف احتياجاته كويس!
               </p>
             </div>
             <button
@@ -105,7 +105,7 @@ export function renderAdoptionView(): string {
             type="text"
             id="adoption-search-input"
             value="${escapeAttr(filters.breed || '')}"
-            placeholder="ابحث بالسلالة أو المدينة أو المحافظة..."
+            placeholder="دوّر بالسلالة أو المدينة أو المحافظة..."
             class="w-full bg-white dark:bg-[#27201B] border border-brand-peachBorder dark:border-warm-darkBorder rounded-2xl py-2 px-3 pr-8 text-xs sm:text-sm font-bold text-brand-dark dark:text-white placeholder-brand-subtleGray focus:outline-none focus:border-brand-orange shadow-sm font-baloo"
           />
           <i class="fa-solid fa-magnifying-glass absolute right-2.5 top-3 text-xs text-brand-subtleGray"></i>
@@ -117,10 +117,10 @@ export function renderAdoptionView(): string {
           ? `
             <div id="adoption-ranked-fallback-notice" class="bg-[#fff5ea] border border-[#e67e22]/45 rounded-2xl px-4 py-2.5 text-right font-baloo">
               <p class="text-xs font-black text-[#1a1612] m-0">
-                عرض حالات التبني المتاحة من الأقرب لفلترك والموقع الجغرافي إلى الأقل
+                دي أقرب حالات التبني المتاحة لفلترك والموقع الجغرافي
               </p>
               <p class="text-[11px] font-bold text-[#786555] m-0">
-                لم يتوفر تطابق كامل لكل الخيارات المحددة، لذلك تظهر أقرب الحالات المناسبة أولاً
+                ملقيناش تطابق لكل الاختيارات بالظبط، فرتبنالك أقرب الحالات المناسبة في الأول
               </p>
             </div>
           `
@@ -132,7 +132,7 @@ export function renderAdoptionView(): string {
           ? `
             <div id="adoption-loading-indicator" class="bg-[#fff5ea] border border-[#e67e22]/40 rounded-2xl px-4 py-2.5 flex items-center gap-2.5 text-xs font-black text-[#786555] font-baloo shadow-sm animate-fade-in">
               <span class="w-4 h-4 rounded-full border-2 border-[#e67e22] border-t-transparent animate-spin shrink-0"></span>
-              <span>${escapeHtml(loadingState.label || 'جاري تحميل حالات التبني...')}</span>
+              <span>${escapeHtml(loadingState.label || 'بنحمّل حالات التبني...')}</span>
             </div>
           `
           : ''
@@ -146,7 +146,7 @@ export function renderAdoptionView(): string {
             <div id="adoption-initial-loading-state" class="space-y-3" aria-busy="true">
               <div class="bg-[#fff5ea] dark:bg-[#27201B] border border-brand-peachBorder/70 dark:border-warm-darkBorder rounded-2xl px-4 py-3 flex items-center justify-center gap-2.5 text-xs font-black text-brand-dark dark:text-white font-baloo shadow-sm">
                 <span class="w-4 h-4 rounded-full border-2 border-brand-orange border-t-transparent animate-spin shrink-0"></span>
-                <span>جاري تحميل حالات التبني...</span>
+                <span>بنحمّل حالات التبني...</span>
               </div>
               <div class="grid grid-cols-2 gap-3 sm:gap-4">
                 ${[0, 1, 2, 3]
@@ -169,7 +169,7 @@ export function renderAdoptionView(): string {
               ? `
               <div id="adoption-load-error-state" class="bg-white/90 dark:bg-[#27201B] border border-rose-200 dark:border-warm-darkBorder rounded-3xl p-7 text-center shadow-card space-y-3">
                 <span class="text-3xl block">⚠️</span>
-                <h4 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">تعذر تحميل حالات التبني</h4>
+                <h4 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">معرفناش نحمّل حالات التبني</h4>
                 <p class="text-xs font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto leading-relaxed">
                   ${escapeHtml(workspaceLoad.error)}
                 </p>
@@ -178,7 +178,7 @@ export function renderAdoptionView(): string {
                   type="button"
                   class="h-10 px-5 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white text-xs sm:text-sm font-black shadow-soft transition cursor-pointer active:scale-95 font-baloo"
                 >
-                  إعادة المحاولة
+                  جرّب تاني
                 </button>
               </div>
               `
@@ -187,9 +187,9 @@ export function renderAdoptionView(): string {
                 <div class="w-16 h-16 rounded-full bg-brand-orange/15 text-brand-orange flex items-center justify-center mx-auto text-2xl">
                   <i class="fa-solid fa-shield-cat"></i>
                 </div>
-                <h4 class="text-base font-black text-brand-dark dark:text-white">لا توجد حالات تبني مطابقة</h4>
+                <h4 class="text-base font-black text-brand-dark dark:text-white">مفيش حالات تبني مطابقة دلوقتي</h4>
                 <p class="text-xs font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto">
-                  جرب تغيير نوع التبني (فردي / مجموعة) أو تصفح كل الحالات المتاحة.
+                  جرّب تغيّر نوع التبني (فردي / مجموعة) أو شوف كل الحالات المتاحة.
                 </p>
               </div>
               `
@@ -657,7 +657,7 @@ export function attachAdoptionEvents(): void {
           }
         }
       }
-      state.applyAdoptionFiltersWithLoading({ adoptionType: type }, 'جاري تحديث حالات التبني...');
+      state.applyAdoptionFiltersWithLoading({ adoptionType: type }, 'بنحدّث حالات التبني...');
     });
   });
 

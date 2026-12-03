@@ -185,7 +185,7 @@ export function renderGroupAdoptionModal(): string {
 
             <div class="p-3.5 rounded-2xl bg-[#fffefc] border border-[#d6c7b2] space-y-2.5">
               <p class="text-xs sm:text-sm font-black text-[#1a1612] m-0">
-                سيتم نشر ${allInvolvedPets.length} إعلانات تبنٍ منفصلة (إعلان مستقل لكل حيوان):
+                هيتنشر ${allInvolvedPets.length} إعلانات تبني منفصلة (إعلان لوحده لكل حيوان):
               </p>
               <ul class="space-y-1.5 m-0 p-0 list-none">
                 ${allInvolvedPets
@@ -200,7 +200,7 @@ export function renderGroupAdoptionModal(): string {
                   .join('')}
               </ul>
               <p class="text-[11px] font-bold text-[#786555] m-0">
-                سيظهر كل حيوان في بطاقة مستقلة داخل قسم التبني دون ربطه بإعلان جماعي.
+                كل حيوان هيظهر في كارت لوحده في قسم التبني من غير ما يتربط بإعلان جماعي.
               </p>
             </div>
 
@@ -251,7 +251,7 @@ export function renderGroupAdoptionModal(): string {
           </div>
 
           <p class="text-xs sm:text-sm font-bold text-[#2d221b] leading-relaxed m-0">
-            لديك حيوان معروض للتبني بالفعل (${escapeHtml(existingNames || 'مسجل للتبني')}). اختر طريقة نشر
+            عندك حيوان معروض للتبني بالفعل (${escapeHtml(existingNames || 'متسجل للتبني')}). اختار طريقة نشر
             <span class="text-[#e67e22] font-black">«${escapeHtml(pendingChoicePet.name)}»</span>:
           </p>
 
@@ -297,7 +297,7 @@ export function renderGroupAdoptionModal(): string {
               </div>
               <div class="min-w-0">
                 <div class="text-sm sm:text-base font-black text-[#e67e22]">الاثنان معاً</div>
-                <div class="text-[11px] font-bold text-[#786555]">نشر إعلان جماعي للمجموعة + إعلان مستقل لكل حيوان في نفس الوقت</div>
+                <div class="text-[11px] font-bold text-[#786555]">ننشر إعلان جماعي للمجموعة + إعلان لوحده لكل حيوان في نفس الوقت</div>
               </div>
             </button>
           </div>
@@ -343,7 +343,7 @@ export function renderGroupAdoptionModal(): string {
                 </div>
                 <div>
                   <h3 class="text-base sm:text-lg font-black text-[#1a1612] m-0">تأكيد إنشاء الإعلانات</h3>
-                  <p class="text-xs font-bold text-[#786555] m-0">مراجعة ملخص الإعلانات قبل النشر النهائي</p>
+                  <p class="text-xs font-bold text-[#786555] m-0">راجع ملخص الإعلانات قبل النشر النهائي</p>
                 </div>
               </div>
               <button
@@ -360,7 +360,7 @@ export function renderGroupAdoptionModal(): string {
           <div id="group-editor-scroll" class="p-5 overflow-y-auto overscroll-contain space-y-4 flex-1 text-right">
             <div class="p-4 rounded-3xl bg-[#fffefc] border-2 border-[#d6c7b2] space-y-3">
               <div class="flex items-center justify-between gap-2">
-                <span class="text-sm font-black text-[#1a1612]">ملخص الإعلانات التي سيتم إنشاؤها:</span>
+                <span class="text-sm font-black text-[#1a1612]">ملخص الإعلانات اللي هتتنشر:</span>
                 <span class="px-2.5 py-0.5 rounded-full bg-[#fff5ea] text-[#e67e22] border border-[#e67e22]/30 text-xs font-black">
                   ${totalAdsCount} ${totalAdsCount === 1 ? 'إعلان' : 'إعلانات'}
                 </span>
@@ -374,7 +374,7 @@ export function renderGroupAdoptionModal(): string {
                 </div>
                 <p class="text-[11px] font-bold text-[#786555] m-0">
                   يضم ${selectedPets.length} حيوانات • ${totalPhotos} صور • ${
-                    draft.mustAdoptTogether ? 'يُشترط التبني معاً' : 'يمكن التبني منفرداً أو معاً'
+                    draft.mustAdoptTogether ? 'لازم يتبنّوا سوا' : 'ممكن التبني لوحده أو سوا'
                   }
                 </p>
               </div>
@@ -402,7 +402,7 @@ export function renderGroupAdoptionModal(): string {
                   `
                   : `
                     <p class="text-xs font-bold text-[#786555] m-0">
-                      لن يتم نشر إعلانات منفصلة — سيظهر الإعلان الجماعي فقط في قسم التبني.
+                      مش هيتنشر إعلانات منفصلة — الإعلان الجماعي بس اللي هيظهر في قسم التبني.
                     </p>
                   `
               }
@@ -445,7 +445,7 @@ export function renderGroupAdoptionModal(): string {
               </div>
               <div class="min-w-0">
                 <h3 class="text-base sm:text-lg font-black text-[#1a1612] m-0 truncate">إعداد إعلان التبني الجماعي</h3>
-                <p class="text-xs font-bold text-[#786555] m-0">صور منفصلة لكل حيوان أولاً، ثم صور جماعية اختيارية</p>
+                <p class="text-xs font-bold text-[#786555] m-0">صور منفصلة لكل حيوان الأول، وبعدها صور جماعية اختياري</p>
               </div>
             </div>
             <button
@@ -496,7 +496,7 @@ export function renderGroupAdoptionModal(): string {
           <!-- 1. Select Pets to Link Together -->
           <div class="space-y-2">
             <div class="flex items-center justify-between">
-              <label class="text-sm sm:text-base font-black text-[#2d221b]">1. اختر الحيوانات في المجموعة (2 فأكثر)</label>
+              <label class="text-sm sm:text-base font-black text-[#2d221b]">1. اختار الحيوانات في المجموعة (2 أو أكتر)</label>
               <span class="text-xs font-black px-2.5 py-0.5 rounded-full bg-[#fff5ea] text-[#e67e22] border border-[#e67e22]/30">
                 المختار: ${selectedPets.length}
               </span>
@@ -556,7 +556,7 @@ export function renderGroupAdoptionModal(): string {
           <!-- 2. Per-Pet Individual Photos (Mandatory separate photos first) -->
           <div class="space-y-3">
             <label class="block text-sm sm:text-base font-black text-[#2d221b]">
-              2. الصور المنفصلة لكل حيوان (تظهر أولاً لإبراز هوية كل أليف)
+              2. الصور المنفصلة لكل حيوان (بتظهر الأول عشان تبرز كل أليف)
             </label>
 
             ${selectedPets
@@ -611,7 +611,7 @@ export function renderGroupAdoptionModal(): string {
                             ? `
                               <div class="aspect-square rounded-2xl border-2 border-dashed border-[#e67e22] bg-[#fffbf2] flex flex-col items-center justify-center gap-1 text-[#e67e22]">
                                 <i class="fa-solid fa-circle-notch fa-spin text-base"></i>
-                                <span class="text-[10px] font-bold">جاري الرفع...</span>
+                                <span class="text-[10px] font-bold">بنرفع الصورة...</span>
                               </div>
                             `
                             : `
@@ -672,7 +672,7 @@ export function renderGroupAdoptionModal(): string {
                     ? `
                       <div class="aspect-square rounded-2xl border-2 border-dashed border-brand-orange/65 bg-[#fffbf2] flex flex-col items-center justify-center gap-1 text-brand-orange">
                         <i class="fa-solid fa-circle-notch fa-spin text-base"></i>
-                        <span class="text-[10px] font-bold">جاري الرفع...</span>
+                        <span class="text-[10px] font-bold">بنرفع الصورة...</span>
                       </div>
                     `
                     : `
@@ -700,7 +700,7 @@ export function renderGroupAdoptionModal(): string {
                     : 'border-[#d6c7b2] bg-[#fffefc] text-[#786555]'
                 }"
               >
-                يُشترط تبنيهم معاً
+                لازم يتبنّوا سوا
               </button>
               <button
                 type="button"
@@ -711,7 +711,7 @@ export function renderGroupAdoptionModal(): string {
                     : 'border-[#d6c7b2] bg-[#fffefc] text-[#786555]'
                 }"
               >
-                يمكن التبني منفرداً أو معاً
+                ممكن التبني لوحده أو سوا
               </button>
             </div>
 
@@ -720,7 +720,7 @@ export function renderGroupAdoptionModal(): string {
               <textarea
                 id="group-adoption-reason-input"
                 rows="2"
-                placeholder="مثال: مترابطون جداً ويفضل بقاؤهم معاً..."
+                placeholder="مثال: متعودين على بعض أوي والأفضل يفضلوا سوا..."
                 class="w-full p-3.5 bg-[#fffefc] border-2 border-[#d6c7b2] rounded-[22px] text-xs sm:text-sm font-bold text-[#1a1612] focus:outline-none focus:border-[#e67e22]"
               >${escapeHtml(draft.adoptionReason)}</textarea>
             </div>
@@ -733,7 +733,7 @@ export function renderGroupAdoptionModal(): string {
                   <p class="m-0">${escapeHtml(draft.validationMessage)}</p>
                   ${
                     pendingRetryUpload
-                      ? `<button type="button" id="retry-group-photo-upload-btn" class="px-3.5 py-1.5 rounded-full bg-[#e67e22] hover:bg-[#ea580c] text-white text-[11px] font-black cursor-pointer active:scale-95 transition">إعادة محاولة رفع الصورة</button>`
+                      ? `<button type="button" id="retry-group-photo-upload-btn" class="px-3.5 py-1.5 rounded-full bg-[#e67e22] hover:bg-[#ea580c] text-white text-[11px] font-black cursor-pointer active:scale-95 transition">جرب ترفع الصورة تاني</button>`
                       : ''
                   }
                 </div>
@@ -947,7 +947,7 @@ export function attachGroupAdoptionModalEvents(): void {
       if (!petId) return;
       if (draft.selectedPetIds.includes(petId)) {
         if (draft.selectedPetIds.length <= 2) {
-          draft.validationMessage = 'يجب أن تضم المجموعة حيوانين على الأقل.';
+          draft.validationMessage = 'المجموعة لازم تضم حيوانين على الأقل.';
           rerenderEditorOnly();
           return;
         }
@@ -961,7 +961,7 @@ export function attachGroupAdoptionModalEvents(): void {
           draft.memberPhotosByPetId[petId] = (draft.memberPhotosByPetId[petId] || []).slice(0, 1);
         }
         if (getTotalDraftPhotoCount() >= 10) {
-          draft.validationMessage = 'تم الوصول للحد الأقصى 10 صور. احذف صورة أولاً لإضافة حيوان آخر.';
+          draft.validationMessage = 'وصلنا للحد الأقصى 10 صور. امسح صورة الأول عشان تضيف حيوان تاني.';
           rerenderEditorOnly();
           return;
         }
@@ -1124,12 +1124,12 @@ export function attachGroupAdoptionModalEvents(): void {
       }
       const total = getTotalDraftPhotoCount();
       if (draft.selectedPetIds.length < 2) {
-        draft.validationMessage = 'يجب اختيار حيوانين على الأقل للتبني الجماعي.';
+        draft.validationMessage = 'لازم تختار حيوانين على الأقل للتبني الجماعي.';
         rerenderEditorOnly();
         return;
       }
       if (total < 3 || total > 10) {
-        draft.validationMessage = 'يجب أن يتراوح إجمالي الصور بين 3 و 10 صور.';
+        draft.validationMessage = 'إجمالي الصور لازم يكون بين 3 و10 صور.';
         rerenderEditorOnly();
         return;
       }

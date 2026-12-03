@@ -1689,7 +1689,7 @@ class AppStateManager {
         this.loadedSupabaseUserId = null;
         this.supabaseAccountBundle = res.bundle ?? null;
         this.supabaseAuthError =
-          res.errorMessage || 'تعذر تحميل بيانات الحساب من قاعدة البيانات.';
+          res.errorMessage || 'ماقدرناش نحمّل بيانات الحساب من قاعدة البيانات.';
         const sessionUser = opts?.session?.user ?? this.supabaseSession?.user ?? null;
         const resolvedName = extractGoogleRealName(sessionUser);
         this.user = {
@@ -1998,7 +1998,7 @@ class AppStateManager {
         if (!res.success || !res.data || this.supabaseAuthUserId !== userId) {
           if (this.supabaseAuthUserId === userId) {
             this.workspaceLoadError =
-              res.errorMessage || 'تعذر تحميل البيانات من الخادم حالياً.';
+              res.errorMessage || 'ماقدرناش نحمّل البيانات من السيرفر دلوقتي.';
             this.hasCompletedInitialWorkspaceLoad = true;
             this.notify();
           }
@@ -2098,7 +2098,7 @@ class AppStateManager {
         return true;
       } catch (err) {
         console.warn('Workspace hydration skipped:', err);
-        this.workspaceLoadError = 'تعذر تحميل البيانات من الخادم حالياً.';
+        this.workspaceLoadError = 'ماقدرناش نحمّل البيانات من السيرفر دلوقتي.';
         this.hasCompletedInitialWorkspaceLoad = true;
         this.notify();
         return false;
@@ -2545,7 +2545,7 @@ class AppStateManager {
             this.activeSupabaseAuthVersion += 1;
             this.clearLocalSupabaseSessionState({
               errorMessage:
-                sessionRes.errorMessage ?? 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى.',
+                sessionRes.errorMessage ?? 'الجلسة خلصت، سجّل دخولك تاني.',
               markReady: true,
               preserveOnboardingSubstep: false,
             });
@@ -2861,7 +2861,7 @@ class AppStateManager {
       return {
         success: false,
         bundle: null,
-        errorMessage: 'لا توجد جلسة مصادقة نشطة حاليًا.',
+        errorMessage: 'مفيش جلسة دخول شغالة دلوقتي.',
       };
     }
     return this.loadSupabaseAccountForUser(this.supabaseAuthUserId, {
@@ -2886,7 +2886,7 @@ class AppStateManager {
       return {
         success: false,
         bundle: null,
-        errorMessage: 'لم يتم استلام جلسة مستخدم صالحة من Supabase.',
+        errorMessage: 'ما استلمناش جلسة مستخدم صالحة من Supabase.',
       };
     }
 
@@ -2965,7 +2965,7 @@ class AppStateManager {
     if (this.isSupabasePasswordRecoveryState || isSupabasePasswordRecoveryActive()) {
       return {
         success: false,
-        errorMessage: 'يرجى استكمال تعيين كلمة المرور الجديدة أولًا للمتابعة.',
+        errorMessage: 'كمّل تعيين كلمة المرور الجديدة الأول عشان تقدر تتابع.',
       };
     }
 
@@ -2977,7 +2977,7 @@ class AppStateManager {
         return {
           success: false,
           errorMessage:
-            sessionRes.errorMessage || 'يرجى تسجيل الدخول بحساب مؤكد أولًا للمتابعة.',
+            sessionRes.errorMessage || 'سجّل دخولك بحساب متأكد الأول عشان تتابع.',
         };
       }
       session = sessionRes.session;
@@ -3001,7 +3001,7 @@ class AppStateManager {
           errorMessage:
             loadRes.errorMessage ||
             this.supabaseAuthError ||
-            'تعذر تحميل بيانات الحساب من قاعدة البيانات. يرجى المحاولة مرة أخرى.',
+            'ماقدرناش نحمّل بيانات الحساب من قاعدة البيانات. جرب تاني.',
         };
       }
     }
@@ -3096,7 +3096,7 @@ class AppStateManager {
         this.isSupabaseProfileLoading = false;
         this.pendingSplashAdvance = false;
         this.supabaseAuthError =
-          cbRes.errorMessage || 'تعذر التحقق من رابط المصادقة. يرجى طلب رابط جديد.';
+          cbRes.errorMessage || 'ماقدرناش نتأكد من رابط الدخول. اطلب رابط جديد.';
         if (!this.isOnboardingPreviewSession && !this.isSupabaseAuthenticated()) {
           this.clearSplashTimers();
           this.splashTransitionLocked = true;
@@ -3208,7 +3208,7 @@ class AppStateManager {
     try {
       const result = await signOutFromSupabase();
       if (!result.success) {
-        this.supabaseAuthError = result.errorMessage ?? 'تعذر تسجيل الخروج حاليًا.';
+        this.supabaseAuthError = result.errorMessage ?? 'ماقدرناش نسجّل خروجك دلوقتي.';
         this.notify();
         return result;
       }
@@ -3775,7 +3775,7 @@ class AppStateManager {
     if (!this.isSupabaseAuthenticated() || !this.supabaseAuthUserId) {
       return {
         success: false,
-        errorMessage: 'يرجى تسجيل الدخول بحساب مؤكد أولاً قبل حفظ بيانات المالك.',
+        errorMessage: 'سجّل دخولك بحساب متأكد الأول قبل ما تحفظ بيانات المالك.',
       };
     }
 
@@ -3821,9 +3821,9 @@ class AppStateManager {
       return {
         success: false,
         errorMessage: isOfflineErr
-          ? 'تعذر الاتصال بالإنترنت. تم الاحتفاظ ببياناتك ولن تضيع، أعد المحاولة عند استقرار الاتصال.'
+          ? 'مفيش اتصال بالإنترنت. احتفظنا ببياناتك ومش هتضيع، جرب تاني لما النت يرجع.'
           : writeRes?.errorMessage ||
-            'تعذر حفظ بيانات المالك في قاعدة البيانات. يرجى المحاولة مرة أخرى.',
+            'ماقدرناش نحفظ بيانات المالك في قاعدة البيانات. جرب تاني.',
       };
     }
 
@@ -3871,14 +3871,14 @@ class AppStateManager {
     if (!this.isSupabaseAuthenticated() || !this.supabaseAuthUserId) {
       return {
         success: false,
-        errorMessage: 'يرجى تسجيل الدخول أولاً قبل إتمام التسجيل.',
+        errorMessage: 'سجّل دخولك الأول قبل ما تكمل التسجيل.',
       };
     }
 
     if (!this.ownerDetailsCompleted) {
       return {
         success: false,
-        errorMessage: 'يرجى استكمال وحفظ بيانات المالك أولاً قبل المتابعة.',
+        errorMessage: 'كمّل واحفظ بيانات المالك الأول قبل ما تكمل.',
       };
     }
 
@@ -3888,7 +3888,7 @@ class AppStateManager {
         success: false,
         errorMessage:
           res?.errorMessage ||
-          'تعذر تأكيد إتمام التسجيل في قاعدة البيانات. يرجى المحاولة مرة أخرى.',
+          'ماقدرناش نأكد إتمام التسجيل في قاعدة البيانات. جرب تاني.',
       };
     }
 
@@ -4314,7 +4314,7 @@ class AppStateManager {
           if (this.isOtaStagedForRestart && this.stagedOtaVersion === result.otaUpdate.version) {
             this.updateActionFeedback = {
               kind: 'success',
-              message: `تم تنزيل وتجهيز التحديث (${this.stagedOtaVersion}) تلقائيًا. سيُفعّل عند إعادة فتح التطبيق أو يمكنك التفعيل الآن.`,
+              message: `التحديث (${this.stagedOtaVersion}) نزل وجهز تلقائيًا. هيتفعل لما تقفل التطبيق وتفتحه، أو تقدر تفعله دلوقتي.`,
             };
           } else if (!this.updateActionFeedback) {
             this.updateActionFeedback = {
@@ -4372,7 +4372,7 @@ class AppStateManager {
         this.autoStagedAttemptedVersions.delete(attemptKey);
         this.updateActionFeedback = {
           kind: 'success',
-          message: `تم تنزيل وتجهيز التحديث (${targetVer}) بنجاح. سيُفعّل تلقائيًا عند إعادة فتح التطبيق أو العودة إليه، أو يمكنك إعادة التشغيل الآن.`,
+          message: `التحديث (${targetVer}) نزل وجهز بنجاح. هيتفعل تلقائيًا لما تقفل التطبيق وترجع تفتحه، أو تقدر تعيد التشغيل دلوقتي.`,
         };
         return true;
       }
@@ -4382,7 +4382,7 @@ class AppStateManager {
       } else {
         this.updateActionFeedback = {
           kind: 'error',
-          message: res.errorMessage || 'تعذر تنزيل التحديث الهوائي. تأكد من الاتصال وحاول لاحقًا.',
+          message: res.errorMessage || 'ماقدرناش نحمّل التحديث الهوائي. اتأكد من النت وجرب بعدين.',
         };
       }
       return false;
@@ -4395,7 +4395,7 @@ class AppStateManager {
           message:
             err instanceof Error
               ? err.message
-              : 'تعذر تنزيل التحديث الهوائي. تأكد من الاتصال وحاول لاحقًا.',
+              : 'ماقدرناش نحمّل التحديث الهوائي. اتأكد من النت وجرب بعدين.',
         };
       }
       return false;
@@ -4418,7 +4418,7 @@ class AppStateManager {
     if (!res.success) {
       this.updateActionFeedback = {
         kind: 'error',
-        message: res.errorMessage || 'تعذر إعادة تشغيل التطبيق لتفعيل التحديث.',
+        message: res.errorMessage || 'ماقدرناش نعيد تشغيل التطبيق لتفعيل التحديث.',
       };
       this.notify();
     }
@@ -4791,8 +4791,8 @@ class AppStateManager {
     const msg =
       label ||
       (sanitized.recommendedMatchEnabled
-        ? 'جاري تحليل التوافق وترتيب أنسب الأليفات...'
-        : 'جاري تطبيق الفلترة والبحث...');
+        ? 'بنحلل التوافق وبنرتب أنسب الأليفات...'
+        : 'بنطبّق الفلتر وبندوّر...');
     this.runWithFilteringLoading(msg, () => {
       this.matingFilters = { ...this.matingFilters, ...sanitized };
       if (sanitized.recommendedMatchEnabled !== undefined) {
@@ -4813,7 +4813,7 @@ class AppStateManager {
 
   public applyAdoptionFiltersWithLoading(filters: Partial<FilterState>, label?: string): void {
     const sanitized = sanitizeIncomingAgeRangeFilters(this.adoptionFilters, filters);
-    const msg = label || 'جاري البحث وتصفية حالات التبني...';
+    const msg = label || 'بندوّر وبنرتب حالات التبني...';
     this.runWithFilteringLoading(msg, () => {
       this.adoptionFilters = { ...this.adoptionFilters, ...sanitized };
     });
@@ -7145,7 +7145,7 @@ class AppStateManager {
         // Keep AddPetModal open & draft untouched so user never loses entered fields/photos
         return {
           success: false,
-          errorMessage: res.errorMessage || 'تعذر حفظ بيانات الأليف في قاعدة البيانات.',
+          errorMessage: res.errorMessage || 'ماقدرناش نحفظ بيانات الأليف في قاعدة البيانات.',
         };
       }
       const finalPet = res.data ? { ...candidate, ...res.data } : candidate;
@@ -7578,7 +7578,7 @@ class AppStateManager {
         success: false,
         errorMessage:
           writeRes?.errorMessage ||
-          'تعذر حفظ تعديلات بيانات المالك في قاعدة البيانات. يرجى المحاولة مرة أخرى.',
+          'ماقدرناش نحفظ تعديلات بيانات المالك في قاعدة البيانات. جرب تاني.',
       };
     }
 
@@ -7660,10 +7660,10 @@ class AppStateManager {
     const googleAvatar = this.getGoogleAccountAvatarUrl();
 
     if (this.canSyncToSupabase()) {
-      if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت، تعذر حفظ الصورة الجديدة.')) {
+      if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت، ماقدرناش نحفظ الصورة الجديدة.')) {
         return {
           success: false,
-          errorMessage: 'لا يوجد اتصال بالإنترنت، تعذر حفظ الصورة الجديدة.',
+          errorMessage: 'لا يوجد اتصال بالإنترنت، ماقدرناش نحفظ الصورة الجديدة.',
         };
       }
 
@@ -7676,7 +7676,7 @@ class AppStateManager {
           source: trimmed,
         });
         if (!uploaded.uploaded) {
-          const errMsg = uploaded.errorMessage || 'تعذر رفع صورة الملف الشخصي إلى السيرفر.';
+          const errMsg = uploaded.errorMessage || 'ماقدرناش نرفع صورة البروفايل للسيرفر.';
           this.pushActionFeedback(errMsg, 'error');
           this.notify();
           return { success: false, errorMessage: errMsg };
@@ -7694,7 +7694,7 @@ class AppStateManager {
       });
       if (!res.success || !res.bundle) {
         const errMsg =
-          res.errorMessage || 'تعذر حفظ صورة الملف الشخصي، تم الإبقاء على صورتك الحالية.';
+          res.errorMessage || 'ماقدرناش نحفظ صورة البروفايل، وخلّينا صورتك الحالية زي ما هي.';
         this.pushActionFeedback(errMsg, 'error');
         this.notify();
         return { success: false, errorMessage: errMsg };
@@ -7730,7 +7730,7 @@ class AppStateManager {
   }> {
     const googleAvatar = this.getGoogleAccountAvatarUrl();
     if (!googleAvatar) {
-      const msg = 'لا توجد صورة مرتبطة بحساب Google لاستعادتها.';
+      const msg = 'مفيش صورة مرتبطة بحساب Google عشان نرجّعها.';
       this.pushActionFeedback(msg, 'error');
       this.notify();
       return { success: false, errorMessage: msg };
@@ -7818,7 +7818,7 @@ class AppStateManager {
     selectedUserPetId?: string
   ): Promise<{ success: boolean; request?: ContactRequest; errorMessage?: string }> {
     if (this.isUserBlocked(targetPet.ownerId)) {
-      return { success: false, errorMessage: 'تعذر إرسال الطلب لأن هذا الحساب محظور.' };
+      return { success: false, errorMessage: 'ماينفعش تبعت الطلب عشان الحساب ده محظور.' };
     }
     const isMating = targetPet.status !== 'adoption';
     const userPet = isMating
@@ -7829,7 +7829,7 @@ class AppStateManager {
     if (isMating && !userPet) {
       return {
         success: false,
-        errorMessage: 'يجب إضافة أو تفعيل أليف «للتزاوج» أولاً قبل إرسال طلب تزاوج.',
+        errorMessage: 'لازم تضيف أو تشغّل أليف «للتزاوج» الأول قبل ما تبعت طلب تزاوج.',
       };
     }
 
@@ -7882,7 +7882,7 @@ class AppStateManager {
           success: false,
           errorMessage: isNetworkOrOfflineError(res.errorMessage)
             ? 'لا يوجد اتصال بالإنترنت'
-            : res.errorMessage || 'تعذر إرسال طلب التواصل. حاول مرة أخرى.',
+            : res.errorMessage || 'ماقدرناش نبعت طلب التواصل. جرب تاني.',
         };
       }
       this.contactRequests.unshift(newRequest);
@@ -8521,7 +8521,7 @@ class AppStateManager {
             targetMsg.localStatus = 'failed';
             targetMsg.localError = isNetworkOrOfflineError(res.errorMessage)
               ? 'لا يوجد اتصال بالإنترنت'
-              : res.errorMessage || 'فشل إرسال الرسالة، اضغط لإعادة المحاولة.';
+              : res.errorMessage || 'ما اتبعتتش الرسالة، دوس عشان تجرب تاني.';
           }
           this.notify();
         });
@@ -8603,7 +8603,7 @@ class AppStateManager {
   }): Promise<{ success: boolean; errorMessage?: string }> {
     const conv = this.conversations.find((c) => c.id === params.conversationId);
     if (!conv || this.isUserBlocked(conv.otherUserId)) {
-      return { success: false, errorMessage: 'المحادثة غير متاحة حاليًا.' };
+      return { success: false, errorMessage: 'المحادثة مش متاحة دلوقتي.' };
     }
     if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return {
@@ -8655,7 +8655,7 @@ class AppStateManager {
       if (!uploadRes.success || !uploadRes.storagePath) {
         return {
           success: false,
-          errorMessage: uploadRes.errorMessage || 'فشل رفع الصورة، جرب تاني.',
+          errorMessage: uploadRes.errorMessage || 'ماقدرناش نرفع الصورة، جرب تاني.',
         };
       }
 
@@ -8695,7 +8695,7 @@ class AppStateManager {
   }): Promise<{ success: boolean; errorMessage?: string }> {
     const conv = this.conversations.find((c) => c.id === params.conversationId);
     if (!conv || this.isUserBlocked(conv.otherUserId)) {
-      return { success: false, errorMessage: 'المحادثة غير متاحة حاليًا.' };
+      return { success: false, errorMessage: 'المحادثة مش متاحة دلوقتي.' };
     }
     if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return {
@@ -8709,7 +8709,7 @@ class AppStateManager {
     if (!check.valid) {
       return {
         success: false,
-        errorMessage: check.errorMessage || 'الملف المحدد غير مدعوم.',
+        errorMessage: check.errorMessage || 'الملف ده مش مدعوم.',
       };
     }
 
@@ -8734,7 +8734,7 @@ class AppStateManager {
       if (!uploadRes.success || !uploadRes.storagePath) {
         return {
           success: false,
-          errorMessage: uploadRes.errorMessage || 'فشل رفع الملف، جرب تاني.',
+          errorMessage: uploadRes.errorMessage || 'ماقدرناش نرفع الملف، جرب تاني.',
         };
       }
 
@@ -8775,13 +8775,13 @@ class AppStateManager {
   }): Promise<{ success: boolean; errorMessage?: string }> {
     const conv = this.conversations.find((c) => c.id === params.conversationId);
     if (!conv || this.isUserBlocked(conv.otherUserId)) {
-      return { success: false, errorMessage: 'المحادثة غير متاحة حاليًا.' };
+      return { success: false, errorMessage: 'المحادثة مش متاحة دلوقتي.' };
     }
     if (!params.audioBlob || params.audioBlob.size <= 0) {
-      return { success: false, errorMessage: 'لم يتم تسجيل مقطع صوتي صالح للإرسال.' };
+      return { success: false, errorMessage: 'ما اتسجلش مقطع صوتي صالح للإرسال.' };
     }
     if (params.audioBlob.size > 10 * 1024 * 1024) {
-      return { success: false, errorMessage: 'حجم الرسالة الصوتية يتجاوز الحد المسموح (10 ميجابايت).' };
+      return { success: false, errorMessage: 'حجم الرسالة الصوتية أكبر من المسموح (10 ميجابايت).' };
     }
 
     if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
@@ -8801,7 +8801,7 @@ class AppStateManager {
         mimeType: params.mimeType || params.audioBlob.type || 'audio/webm',
       });
       if (!uploadRes.success || !uploadRes.storagePath) {
-        const errMsg = uploadRes.errorMessage || 'تعذر رفع الرسالة الصوتية، جرب تاني.';
+        const errMsg = uploadRes.errorMessage || 'ماقدرناش نرفع الرسالة الصوتية، جرب تاني.';
         this.pushActionFeedback(errMsg, 'error');
         this.notify();
         return { success: false, errorMessage: errMsg };
@@ -8872,7 +8872,7 @@ class AppStateManager {
         this.persistOfflineSnapshotForCurrentUser();
       } else {
         targetMsg.localStatus = 'failed';
-        targetMsg.localError = res.errorMessage || 'فشل إرسال الرسالة، جرب تاني.';
+        targetMsg.localError = res.errorMessage || 'ما اتبعتتش الرسالة، جرب تاني.';
       }
       this.notify();
       return;
@@ -8897,11 +8897,11 @@ class AppStateManager {
       msg.deletedAt ||
       (msg.type && msg.type !== 'text')
     ) {
-      return { success: false, errorMessage: 'يمكن تعديل رسائلك النصية غير المحذوفة فقط.' };
+      return { success: false, errorMessage: 'تقدر تعدّل رسائلك النصية اللي مش ممسوحة بس.' };
     }
 
     if (msg.localStatus === 'sending') {
-      const sendingErr = 'انتظر لحظة حتى يكتمل إرسال الرسالة ثم عدّلها.';
+      const sendingErr = 'استنى لحظة لحد ما الرسالة تتبعت وبعدين عدّلها.';
       this.pushActionFeedback(sendingErr, 'error');
       this.notify();
       return { success: false, errorMessage: sendingErr };
@@ -8909,10 +8909,10 @@ class AppStateManager {
 
     const trimmed = (nextText || '').trim();
     if (!trimmed) {
-      return { success: false, errorMessage: 'لا يمكن حفظ رسالة فارغة.' };
+      return { success: false, errorMessage: 'ماينفعش تحفظ رسالة فاضية.' };
     }
     if (trimmed.length > 4000) {
-      return { success: false, errorMessage: 'نص الرسالة طويل جداً (الحد الأقصى 4000 حرف).' };
+      return { success: false, errorMessage: 'نص الرسالة طويل أوي (أقصى حد 4000 حرف).' };
     }
 
     if ((msg.text || '').trim() === trimmed) {
@@ -8933,7 +8933,7 @@ class AppStateManager {
       const res = await editMessageInSupabase(msg.id, actorId, trimmed);
       if (!res.success) {
         this.pushActionFeedback(
-          res.errorMessage || 'تعذر تعديل الرسالة على السيرفر.',
+          res.errorMessage || 'ماقدرناش نعدّل الرسالة على السيرفر.',
           'error'
         );
         this.notify();
@@ -8968,7 +8968,7 @@ class AppStateManager {
     }
 
     if (msg.localStatus === 'sending') {
-      const sendingErr = 'انتظر لحظة حتى يكتمل إرسال الرسالة ثم امسحها.';
+      const sendingErr = 'استنى لحظة لحد ما الرسالة تتبعت وبعدين امسحها.';
       this.pushActionFeedback(sendingErr, 'error');
       this.notify();
       return { success: false, errorMessage: sendingErr };
@@ -8987,7 +8987,7 @@ class AppStateManager {
       const res = await softDeleteMessageInSupabase(msg.id, actorId);
       if (!res.success) {
         this.pushActionFeedback(
-          res.errorMessage || 'تعذر مسح الرسالة من السيرفر.',
+          res.errorMessage || 'ماقدرناش نمسح الرسالة من السيرفر.',
           'error'
         );
         this.notify();
@@ -9126,7 +9126,7 @@ class AppStateManager {
   ): Promise<{ success: boolean; sticker?: CustomStickerModel; errorMessage?: string }> {
     const cleanUrl = (imageUrl || '').trim();
     if (!cleanUrl) {
-      return { success: false, errorMessage: 'صورة الملصق غير صالحة.' };
+      return { success: false, errorMessage: 'صورة الملصق مش صالحة.' };
     }
     if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return {
@@ -9148,7 +9148,7 @@ class AppStateManager {
         if (!uploaded.uploaded) {
           return {
             success: false,
-            errorMessage: uploaded.errorMessage || 'تعذر رفع صورة الملصق إلى السيرفر.',
+            errorMessage: uploaded.errorMessage || 'ماقدرناش نرفع صورة الملصق للسيرفر.',
           };
         }
         stickerUrlToSave = uploaded.url;
@@ -9162,7 +9162,7 @@ class AppStateManager {
       if (!res.success || !res.data) {
         return {
           success: false,
-          errorMessage: res.errorMessage || 'تعذر حفظ الملصق المخصص.',
+          errorMessage: res.errorMessage || 'ماقدرناش نحفظ الملصق المخصص.',
         };
       }
       this.customStickers = [res.data, ...this.customStickers.filter((s) => s.id !== res.data!.id)];
@@ -9217,7 +9217,7 @@ class AppStateManager {
     const cleanSubject = (subject || '').trim();
     const cleanMessage = (message || '').trim();
     if (!cleanSubject || !cleanMessage) {
-      return { success: false, errorMessage: 'يرجى كتابة الموضوع وتفاصيل الرسالة أولاً.' };
+      return { success: false, errorMessage: 'اكتب الموضوع وتفاصيل الرسالة الأول.' };
     }
 
     const now = Date.now();
@@ -9229,14 +9229,14 @@ class AppStateManager {
       if (this.lastSupportSubmissionKey === submissionKey && elapsed < 120_000) {
         return {
           success: false,
-          errorMessage: 'تم إرسال نفس الرسالة بالفعل قبل لحظات.',
+          errorMessage: 'انت بعت نفس الرسالة بالفعل من لحظات.',
         };
       }
       if (elapsed < 30_000) {
         const waitSec = Math.ceil((30_000 - elapsed) / 1000);
         return {
           success: false,
-          errorMessage: `يرجى الانتظار ${waitSec} ثانية قبل إرسال رسالة دعم أخرى.`,
+          errorMessage: `استنى شوية — لازم الانتظار ${waitSec} ثانية قبل ما تبعت رسالة دعم تانية.`,
         };
       }
     }
@@ -9246,7 +9246,7 @@ class AppStateManager {
       if (!check.valid) {
         return {
           success: false,
-          errorMessage: check.errorMessage || 'صيغة الصورة المرفقة غير مدعومة.',
+          errorMessage: check.errorMessage || 'صيغة الصورة المرفقة مش مدعومة.',
         };
       }
     }
@@ -9267,7 +9267,7 @@ class AppStateManager {
       if (!this.isSupabaseAuthenticated() || !this.supabaseAuthUserId) {
         return {
           success: false,
-          errorMessage: 'يرجى تسجيل الدخول أولاً لإرسال رسالة إلى فريق الدعم.',
+          errorMessage: 'سجّل دخولك الأول عشان تبعت رسالة لفريق الدعم.',
         };
       }
 
@@ -9280,7 +9280,7 @@ class AppStateManager {
         if (!compressed.success) {
           return {
             success: false,
-            errorMessage: compressed.errorMessage || 'تعذر تجهيز الصورة المرفقة.',
+            errorMessage: compressed.errorMessage || 'ماقدرناش نجهز الصورة المرفقة.',
           };
         }
         const converted = dataUrlToBlob(compressed.dataUrl);
@@ -9295,7 +9295,7 @@ class AppStateManager {
         if (!uploadRes.success || !uploadRes.path) {
           return {
             success: false,
-            errorMessage: uploadRes.errorMessage || 'تعذر رفع صورة المرفق، حاول مرة أخرى.',
+            errorMessage: uploadRes.errorMessage || 'ماقدرناش نرفع صورة المرفق، جرب تاني.',
           };
         }
         attachmentPath = uploadRes.path;
@@ -9314,7 +9314,7 @@ class AppStateManager {
       if (!res.success) {
         return {
           success: false,
-          errorMessage: res.errorMessage || 'تعذر إرسال رسالتك إلى فريق الدعم. حاول مرة أخرى.',
+          errorMessage: res.errorMessage || 'ماقدرناش نبعت رسالتك لفريق الدعم. جرب تاني.',
         };
       }
 

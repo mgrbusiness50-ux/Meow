@@ -140,7 +140,7 @@ const UPLOAD_RULES: Record<
     maxBytes: 10 * 1024 * 1024,
     mimePrefixes: ['audio/'],
     mimeExact: [],
-    labelAr: 'المقطع الصوتي (بحد أقصى 10 ميجابايت)',
+    labelAr: 'الصوت (بحد أقصى 10 ميجابايت)',
   },
   video: {
     maxBytes: 25 * 1024 * 1024,
@@ -174,17 +174,17 @@ export function validateUploadedFile(
   kind: UploadFileKind
 ): { valid: boolean; errorMessage?: string } {
   if (!file) {
-    return { valid: false, errorMessage: 'لم يتم تحديد أي ملف.' };
+    return { valid: false, errorMessage: 'مفيش ملف اتحدد.' };
   }
   const rules = UPLOAD_RULES[kind];
   if (file.size <= 0) {
-    return { valid: false, errorMessage: 'الملف المحدد فارغ أو غير صالح.' };
+    return { valid: false, errorMessage: 'الملف ده فاضي أو مش شغال.' };
   }
   if (file.size > rules.maxBytes) {
     const maxMb = Math.round(rules.maxBytes / (1024 * 1024));
     return {
       valid: false,
-      errorMessage: `حجم الملف يتجاوز الحد المسموح (${maxMb} ميجابايت).`,
+      errorMessage: `حجم الملف أكبر من المسموح (${maxMb} ميجابايت).`,
     };
   }
   const mime = (file.type || '').toLowerCase().trim();
@@ -206,7 +206,7 @@ export function validateUploadedFile(
   if (!mimeAllowed) {
     return {
       valid: false,
-      errorMessage: `صيغة الملف غير مدعومة. الصيغ المسموحة: ${rules.labelAr}.`,
+      errorMessage: `صيغة الملف مش مدعومة. الصيغ المسموحة: ${rules.labelAr}.`,
     };
   }
   return { valid: true };

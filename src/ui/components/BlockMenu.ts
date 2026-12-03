@@ -423,8 +423,8 @@ export function renderBlockConfirmModal(): string {
         </div>
 
         <p class="text-xs sm:text-sm font-semibold text-brand-dark/90 leading-relaxed">
-          هل أنت متأكد من رغبتك في حظر <strong class="text-red-600">${escapeHtml(target.userName)}</strong>؟
-          سيتم منع التواصل بين الحسابين ولن تظهر لك حيوانات أو محادثات هذا الحساب بعد الآن، ويمكنك إلغاء الحظر لاحقاً من الإعدادات.
+          متأكد إنك عايز تحظر <strong class="text-red-600">${escapeHtml(target.userName)}</strong>؟
+          هتتمنع المحادثات بينكم ومش هتظهرلك حيوانات أو محادثات الحساب ده بعد كده، وتقدر تفك الحظر بعدين من الإعدادات.
         </p>
 
         <div class="grid grid-cols-2 gap-3 pt-1">
@@ -547,12 +547,12 @@ export function renderReportModal(): string {
 
         <div class="space-y-1.5">
           <label for="report-details-textarea" class="block text-xs font-black text-brand-dark font-baloo">
-            تفاصيل إضافية (اختياري)
+            تفاصيل زيادة (اختياري)
           </label>
           <textarea
             id="report-details-textarea"
             rows="3"
-            placeholder="اكتب أي تفاصيل تساعد في مراجعة البلاغ..."
+            placeholder="اكتب أي تفاصيل تساعدنا نراجع البلاغ..."
             class="w-full rounded-2xl border-2 border-brand-peachBorder/80 bg-[#FFF9E9]/60 p-3 text-xs sm:text-sm font-semibold text-brand-dark placeholder-brand-subtleGray focus:outline-none focus:border-brand-orange font-baloo resize-none"
           >${escapeHtml(draftReportDetails)}</textarea>
         </div>
@@ -563,7 +563,7 @@ export function renderReportModal(): string {
             type="button"
             class="h-12 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white font-black text-sm shadow-soft transition-all active:scale-95 cursor-pointer font-baloo"
           >
-            إرسال البلاغ
+            ابعت البلاغ
           </button>
           <button
             id="cancel-report-btn"
@@ -653,7 +653,7 @@ export function renderReportSubmittedToast(): string {
         </div>
         <div class="min-w-0">
           <p class="text-xs sm:text-sm font-black text-brand-dark font-baloo m-0">
-            تم استلام بلاغك وحفظه للمراجعة
+            استلمنا بلاغك وهنراجعه في أسرع وقت
           </p>
           <p class="text-[11px] font-bold text-brand-subtleGray m-0 mt-0.5">
             السبب: ${escapeHtml(notice.reasonLabel)} • بخصوص: ${escapeHtml(notice.targetUserName)}
