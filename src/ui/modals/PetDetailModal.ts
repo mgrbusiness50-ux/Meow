@@ -7,7 +7,12 @@ import {
   formatPetLocation,
   formatVaccinationStatus as formatVaccination,
 } from '../../utils/petFormatters.ts';
-import { escapeAttr, escapeHtml, sanitizeImageSrc } from '../../utils/sanitize.ts';
+import {
+  escapeAttr,
+  escapeHtml,
+  SAFE_FALLBACK_AVATAR_SVG,
+  sanitizeImageSrc,
+} from '../../utils/sanitize.ts';
 import { attachHorizontalCarouselSwipe, showMobileToast } from '../../utils/touchGestures.ts';
 import { handleZeroFlashSavePetClick } from '../../utils/savePetDom.ts';
 
@@ -589,6 +594,8 @@ export function renderPetDetailModal(pet: Pet | null): string {
   const isCollectivePhoto = activeItem?.kind === 'collective';
 
   const isUserPet = pet.ownerId === state.getUser().id;
+  const rawOwnerAvatar = (pet.ownerAvatar || (isUserPet ? state.getUser().avatar : '') || '').trim();
+  const safeOwnerAvatarUrl = sanitizeImageSrc(rawOwnerAvatar, SAFE_FALLBACK_AVATAR_SVG);
   const isMating = pet.status === 'mating';
   const isAdoption = pet.status === 'adoption';
   const isSaved = state.isPetSaved(pet.id);
@@ -963,20 +970,30 @@ export function renderPetDetailModal(pet: Pet | null): string {
 
           <!-- 5. Owner Info Card (Displayed once) -->
           <div class="bg-white/90 border border-brand-peachBorder/90 rounded-[32px] p-5 shadow-sm flex items-center justify-between gap-3 text-right">
-            <div class="min-w-0 flex-1">
-              <h4 class="text-lg sm:text-xl font-black font-baloo text-brand-dark truncate m-0">
-                ${escapeHtml(pet.ownerName)}
-              </h4>
-              ${
-                locationText
-                  ? `<p class="text-xs sm:text-sm font-bold text-brand-subtleGray mt-1 m-0">${escapeHtml(locationText)}</p>`
-                  : ''
-              }
-              ${
-                showPhone && pet.ownerPhone
-                  ? `<p class="text-xs sm:text-sm font-bold text-emerald-600 mt-1 font-mono" dir="ltr">${escapeHtml(pet.ownerPhone)}</p>`
-                  : `<p class="text-[11px] font-bold text-brand-subtleGray mt-1 flex items-center gap-1 m-0"><i class="fa-solid fa-shield-halved text-brand-orange text-[10px]"></i><span>رقم الموبايل مخفي حسب إعدادات الخصوصية</span></p>`
-              }
+            <div class="min-w-0 flex-1 flex items-center gap-3">
+              <img
+                id="pet-detail-owner-avatar"
+                src="${escapeAttr(safeOwnerAvatarUrl)}"
+                alt="${escapeAttr(pet.ownerName)}"
+                referrerpolicy="no-referrer"
+                onerror="this.onerror=null;this.src='${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}';"
+                class="w-10 h-10 rounded-full object-cover border-2 border-brand-orange/70 shrink-0 shadow-xs bg-brand-cream"
+              />
+              <div class="min-w-0 flex-1">
+                <h4 class="text-lg sm:text-xl font-black font-baloo text-brand-dark truncate m-0">
+                  ${escapeHtml(pet.ownerName)}
+                </h4>
+                ${
+                  locationText
+                    ? `<p class="text-xs sm:text-sm font-bold text-brand-subtleGray mt-0.5 m-0">${escapeHtml(locationText)}</p>`
+                    : ''
+                }
+                ${
+                  showPhone && pet.ownerPhone
+                    ? `<p class="text-xs sm:text-sm font-bold text-emerald-600 mt-1 font-mono" dir="ltr">${escapeHtml(pet.ownerPhone)}</p>`
+                    : `<p class="text-[11px] font-bold text-brand-subtleGray mt-1 flex items-center gap-1 m-0"><i class="fa-solid fa-shield-halved text-brand-orange text-[10px]"></i><span>رقم الموبايل مخفي حسب إعدادات الخصوصية</span></p>`
+                }
+              </div>
             </div>
 
             <div class="flex items-center gap-1.5 text-xs sm:text-sm font-black font-baloo text-brand-orange bg-[#fff5ea] border border-brand-orange/30 px-4 py-2 rounded-full shrink-0">

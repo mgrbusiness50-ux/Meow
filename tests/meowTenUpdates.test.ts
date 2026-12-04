@@ -764,4 +764,32 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       'https://cdn.example.com/storage/v1/object/public/pet-photos/u1/p1.jpg',
     ]);
   });
+
+  it('PetDetailModal renders small circular owner avatar photo next to owner name in bottom owner card', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const [{ renderPetDetailModal }] = await Promise.all([
+      import('../src/ui/modals/PetDetailModal.ts'),
+    ]);
+
+    const pet = makePet({
+      id: 'pet-owner-avatar-test',
+      ownerId: 'owner-avatar-1',
+      ownerName: 'أحمد حسن',
+      ownerAvatar: 'https://example.com/owner-pic.jpg',
+    });
+
+    const wrap = document.createElement('div');
+    wrap.innerHTML = renderPetDetailModal(pet);
+
+    const ownerAvatarImg = wrap.querySelector('#pet-detail-owner-avatar') as HTMLImageElement | null;
+    expect(ownerAvatarImg).not.toBeNull();
+    expect(ownerAvatarImg?.getAttribute('src')).toBe('https://example.com/owner-pic.jpg');
+    expect(ownerAvatarImg?.className).toContain('w-10');
+    expect(ownerAvatarImg?.className).toContain('h-10');
+    expect(ownerAvatarImg?.className).toContain('rounded-full');
+    expect(ownerAvatarImg?.parentElement?.textContent).toContain('أحمد حسن');
+  });
 });

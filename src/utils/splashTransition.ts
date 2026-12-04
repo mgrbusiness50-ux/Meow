@@ -272,6 +272,9 @@ export function startSplashWinkSequence(options: SplashWinkSequenceOptions): voi
 
     drawSpriteFrame(ctx, sheetImg, 0, cw, ch);
     canvasEl.style.opacity = '1';
+    if (imgEl) {
+      imgEl.style.opacity = '0';
+    }
 
     const animStart = Date.now();
     let lastDrawnFrame = 0;
