@@ -63,6 +63,7 @@ let contextMenuState: {
   canEdit: boolean;
   canCopy: boolean;
   canDelete: boolean;
+  canReport: boolean;
   confirmDelete: boolean;
   x: number;
   y: number;
@@ -2570,6 +2571,7 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     const canCopy = Boolean(targetMsg.text?.trim());
     const canEdit = canEditChatMessage(targetMsg);
     const canDelete = Boolean(targetMsg.isFromUser);
+    const canReport = !targetMsg.isFromUser && targetMsg.senderId !== 'system' && !targetMsg.deletedAt;
 
     const row = scope.querySelector<HTMLElement>(`#chat-messages-list > [data-msg-id="${msgId}"]`);
     const rect = row?.getBoundingClientRect();
@@ -2588,6 +2590,7 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
       canEdit,
       canCopy,
       canDelete,
+      canReport,
       x,
       y,
     });
@@ -2658,9 +2661,10 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
 
 function renderMessageContextMenuHtml(): string {
   if (!contextMenuState) return '';
-  const { canReply, canEdit, canCopy, canDelete, confirmDelete, x, y } = contextMenuState;
+  const { canReply, canEdit, canCopy, canDelete, canReport, confirmDelete, x, y } = contextMenuState;
   const menuW = 172;
-  const actionCount = (canReply ? 1 : 0) + (canEdit ? 1 : 0) + (canCopy ? 1 : 0) + (canDelete ? 1 : 0);
+  const actionCount =
+    (canReply ? 1 : 0) + (canEdit ? 1 : 0) + (canCopy ? 1 : 0) + (canDelete ? 1 : 0) + (canReport ? 1 : 0);
   const menuH = confirmDelete ? 94 : Math.max(52, actionCount * 42 + 12);
   const vw = typeof window !== 'undefined' ? window.innerWidth || 420 : 420;
   const vh = typeof window !== 'undefined' ? window.innerHeight || 760 : 760;
@@ -2756,6 +2760,20 @@ function renderMessageContextMenuHtml(): string {
                 `
                 : ''
             }
+            ${
+              canReport
+                ? `
+                  <button
+                    type="button"
+                    data-context-action="report"
+                    class="w-full h-9 px-3 rounded-xl hover:bg-amber-50 dark:hover:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
+                  >
+                    <span>إبلاغ</span>
+                    <i class="fa-solid fa-flag text-xs"></i>
+                  </button>
+                `
+                : ''
+            }
           `
       }
     </div>
@@ -2781,6 +2799,7 @@ function openMessageContextMenu(
     canEdit: boolean;
     canCopy: boolean;
     canDelete: boolean;
+    canReport: boolean;
     x: number;
     y: number;
   }
@@ -2875,6 +2894,20 @@ function updateMessageContextMenuInPlace(conv: Conversation): void {
         dismissMessageContextMenu();
         if (targetMsg && targetMsg.isFromUser && targetMsg.senderId !== 'system' && !targetMsg.deletedAt) {
           void state.softDeleteMessage(conv.id, msgId);
+        }
+      } else if (action === 'report') {
+        dismissMessageContextMenu();
+        if (targetMsg && !targetMsg.isFromUser && targetMsg.senderId !== 'system' && !targetMsg.deletedAt) {
+          state.setPendingReportTarget({
+            targetUserId: conv.otherUserId,
+            targetUserName: conv.otherUserName,
+            targetUserAvatar: conv.otherUserAvatar || undefined,
+            targetType: 'message',
+            petId: conv.petId || undefined,
+            petName: conv.petName || undefined,
+            conversationId: conv.id,
+            reportedMessageId: targetMsg.id,
+          });
         }
       }
     });

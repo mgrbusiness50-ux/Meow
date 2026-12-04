@@ -1,6 +1,16 @@
 import { state } from '../../state.ts';
-import { PendingBlockTarget, PendingReportTarget, ReportReason } from '../../types.ts';
-import { escapeAttr, escapeHtml } from '../../utils/sanitize.ts';
+import {
+  PendingBlockTarget,
+  PendingReportTarget,
+  ReportReason,
+  ReportTargetType,
+} from '../../types.ts';
+import {
+  escapeAttr,
+  escapeHtml,
+  sanitizeImageSrc,
+  validateUploadedFile,
+} from '../../utils/sanitize.ts';
 
 export interface ThreeDotsMenuOptions {
   userId: string;
@@ -25,8 +35,32 @@ const REPORT_REASONS: { id: ReportReason; label: string }[] = [
   { id: 'other', label: 'سبب آخر' },
 ];
 
+const PET_REPORT_SCOPES: { id: ReportTargetType; label: string }[] = [
+  { id: 'pet', label: 'ملف / إعلان' },
+  { id: 'content', label: 'صور / محتوى' },
+  { id: 'user', label: 'حساب المستخدم' },
+];
+
 let selectedReportReason: ReportReason = 'inappropriate_content';
+let selectedReportScope: ReportTargetType | null = null;
 let draftReportDetails = '';
+let pendingReportAttachmentFile: File | null = null;
+let pendingReportAttachmentPreviewUrl = '';
+
+function clearPendingReportAttachment(): void {
+  if (
+    pendingReportAttachmentPreviewUrl &&
+    pendingReportAttachmentPreviewUrl.startsWith('blob:')
+  ) {
+    try {
+      URL.revokeObjectURL(pendingReportAttachmentPreviewUrl);
+    } catch {
+      // Ignore revoke error
+    }
+  }
+  pendingReportAttachmentFile = null;
+  pendingReportAttachmentPreviewUrl = '';
+}
 
 export function renderThreeDotsMenu(opts: ThreeDotsMenuOptions): string {
   const alignClass = opts.dropdownAlign === 'right' ? 'right-0' : 'left-0';
@@ -355,7 +389,9 @@ export function attachThreeDotsMenuEvents(scope: ParentNode = document): void {
       if (!targetUserId) return;
 
       selectedReportReason = 'inappropriate_content';
+      selectedReportScope = targetType;
       draftReportDetails = '';
+      clearPendingReportAttachment();
 
       const target: PendingReportTarget = {
         targetUserId,
@@ -479,11 +515,22 @@ export function renderReportModal(): string {
   const target = state.getPendingReportTarget();
   if (!target) return '';
 
+  const activeScope: ReportTargetType =
+    selectedReportScope || target.targetType || 'pet';
+  const showPetScopeSelector =
+    target.targetType === 'pet' || target.targetType === 'user' || target.targetType === 'content';
+  const isChatOrMessageReport =
+    target.targetType === 'chat' || target.targetType === 'message';
+
   const contextLabel =
-    target.targetType === 'chat'
+    target.targetType === 'message'
+      ? `رسالة في المحادثة مع ${target.targetUserName}`
+      : target.targetType === 'chat'
       ? `المحادثة مع ${target.targetUserName}`
       : target.targetType === 'request'
       ? `طلب التواصل من ${target.targetUserName}`
+      : target.targetType === 'user'
+      ? `حساب ${target.targetUserName}`
       : target.petName
       ? `ملف ${target.petName} (${target.targetUserName})`
       : target.targetUserName;
@@ -519,6 +566,35 @@ export function renderReportModal(): string {
           </button>
         </div>
 
+        <div id="report-error-msg" class="hidden bg-red-50 border border-red-200 text-red-700 px-3.5 py-2.5 rounded-2xl text-xs font-bold"></div>
+
+        ${
+          showPetScopeSelector
+            ? `
+            <div class="space-y-1.5">
+              <p class="text-xs font-black text-brand-dark font-baloo m-0">البلاغ بخصوص</p>
+              <div class="grid grid-cols-3 gap-1.5">
+                ${PET_REPORT_SCOPES.map(
+                  (sc) => `
+                  <button
+                    type="button"
+                    data-report-scope="${sc.id}"
+                    class="report-scope-option-btn h-9 px-2 rounded-xl border text-[11px] font-black transition cursor-pointer font-baloo ${
+                      activeScope === sc.id
+                        ? 'border-brand-orange bg-[#fff5ea] text-brand-orange'
+                        : 'border-brand-peachBorder/70 bg-white text-brand-dark hover:bg-brand-peachBorder/15'
+                    }"
+                  >
+                    ${sc.label}
+                  </button>
+                `
+                ).join('')}
+              </div>
+            </div>
+            `
+            : ''
+        }
+
         <div class="space-y-2">
           <p class="text-xs font-black text-brand-dark font-baloo m-0">سبب البلاغ</p>
           <div class="space-y-1.5">
@@ -545,6 +621,16 @@ export function renderReportModal(): string {
           </div>
         </div>
 
+        ${
+          isChatOrMessageReport
+            ? `
+            <p class="text-[11px] font-bold text-brand-subtleGray bg-[#FFF9E9]/70 border border-brand-peachBorder/60 rounded-2xl px-3 py-2 m-0 leading-relaxed">
+              لحفظ خصوصيتك: ما بنبعتش رسايل المحادثة تلقائيًا. بنبعت فقط البلاغ واللقطة اللي تختار ترفقها.
+            </p>
+            `
+            : ''
+        }
+
         <div class="space-y-1.5">
           <label for="report-details-textarea" class="block text-xs font-black text-brand-dark font-baloo">
             تفاصيل زيادة (اختياري)
@@ -552,16 +638,62 @@ export function renderReportModal(): string {
           <textarea
             id="report-details-textarea"
             rows="3"
+            maxlength="3000"
             placeholder="اكتب أي تفاصيل تساعدنا نراجع البلاغ..."
             class="w-full rounded-2xl border-2 border-brand-peachBorder/80 bg-[#FFF9E9]/60 p-3 text-xs sm:text-sm font-semibold text-brand-dark placeholder-brand-subtleGray focus:outline-none focus:border-brand-orange font-baloo resize-none"
           >${escapeHtml(draftReportDetails)}</textarea>
+        </div>
+
+        <div class="space-y-2">
+          <input
+            type="file"
+            id="report-attachment-input"
+            accept="image/*"
+            class="hidden"
+          />
+          <div class="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              id="report-attachment-trigger"
+              class="h-10 px-3.5 rounded-2xl bg-white border-2 border-dashed border-brand-peachBorder hover:border-brand-orange text-brand-dark hover:text-brand-orange text-xs font-black flex items-center gap-2 transition cursor-pointer font-baloo"
+            >
+              <i class="fa-regular fa-image text-brand-orange"></i>
+              <span>ترفق لقطة شاشة؟ (اختياري)</span>
+            </button>
+            <span class="text-[11px] font-bold text-brand-subtleGray">لحد 12 ميجابايت</span>
+          </div>
+
+          <div
+            id="report-attachment-preview-box"
+            class="${pendingReportAttachmentPreviewUrl ? 'flex' : 'hidden'} items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-[#FFF9E9]/60 border border-brand-peachBorder shadow-sm"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <img
+                id="report-attachment-preview-img"
+                src="${escapeAttr(sanitizeImageSrc(pendingReportAttachmentPreviewUrl, ''))}"
+                alt="معاينة لقطة الشاشة"
+                class="w-12 h-12 rounded-xl object-cover border border-brand-peachBorder shrink-0"
+              />
+              <span id="report-attachment-file-name" class="text-xs font-bold text-brand-dark truncate">
+                ${escapeHtml(pendingReportAttachmentFile?.name || 'صورة مرفقة')}
+              </span>
+            </div>
+            <button
+              type="button"
+              id="report-attachment-remove-btn"
+              aria-label="إزالة المرفق"
+              class="w-8 h-8 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center text-xs cursor-pointer shrink-0"
+            >
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
         </div>
 
         <div class="grid grid-cols-2 gap-3 pt-1">
           <button
             id="submit-report-btn"
             type="button"
-            class="h-12 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white font-black text-sm shadow-soft transition-all active:scale-95 cursor-pointer font-baloo"
+            class="h-12 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white font-black text-sm shadow-soft transition-all active:scale-95 cursor-pointer font-baloo disabled:opacity-60 disabled:cursor-not-allowed"
           >
             ابعت البلاغ
           </button>
@@ -586,12 +718,26 @@ export function attachReportModalEvents(): void {
   const backdrop = document.getElementById('meow-report-modal-backdrop');
   const closeBtn = document.getElementById('close-report-modal-btn');
   const cancelBtn = document.getElementById('cancel-report-btn');
-  const submitBtn = document.getElementById('submit-report-btn');
+  const submitBtn = document.getElementById('submit-report-btn') as HTMLButtonElement | null;
+  const errorBox = document.getElementById('report-error-msg');
   const detailsInput = document.getElementById('report-details-textarea') as HTMLTextAreaElement | null;
   const reasonBtns = document.querySelectorAll<HTMLButtonElement>('.report-reason-option-btn');
+  const scopeBtns = document.querySelectorAll<HTMLButtonElement>('.report-scope-option-btn');
+  const attachInput = document.getElementById('report-attachment-input') as HTMLInputElement | null;
+  const attachTrigger = document.getElementById('report-attachment-trigger');
+  const attachPreviewBox = document.getElementById('report-attachment-preview-box');
+  const attachPreviewImg = document.getElementById(
+    'report-attachment-preview-img'
+  ) as HTMLImageElement | null;
+  const attachFileName = document.getElementById('report-attachment-file-name');
+  const attachRemoveBtn = document.getElementById('report-attachment-remove-btn');
+
+  selectedReportScope = selectedReportScope || target.targetType || 'pet';
 
   const close = () => {
     draftReportDetails = '';
+    selectedReportScope = null;
+    clearPendingReportAttachment();
     state.setPendingReportTarget(null);
   };
 
@@ -608,6 +754,26 @@ export function attachReportModalEvents(): void {
       draftReportDetails = detailsInput.value;
     });
   }
+
+  scopeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const scope = btn.getAttribute('data-report-scope') as ReportTargetType | null;
+      if (!scope) return;
+      selectedReportScope = scope;
+      const currentTarget = state.getPendingReportTarget();
+      if (currentTarget) {
+        currentTarget.targetType = scope;
+      }
+      scopeBtns.forEach((other) => {
+        const isSel = other.getAttribute('data-report-scope') === scope;
+        other.className = `report-scope-option-btn h-9 px-2 rounded-xl border text-[11px] font-black transition cursor-pointer font-baloo ${
+          isSel
+            ? 'border-brand-orange bg-[#fff5ea] text-brand-orange'
+            : 'border-brand-peachBorder/70 bg-white text-brand-dark hover:bg-brand-peachBorder/15'
+        }`;
+      });
+    });
+  });
 
   reasonBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -631,12 +797,90 @@ export function attachReportModalEvents(): void {
     });
   });
 
+  const syncAttachmentUi = () => {
+    if (!attachPreviewBox) return;
+    if (pendingReportAttachmentFile && (pendingReportAttachmentPreviewUrl || pendingReportAttachmentFile.name)) {
+      attachPreviewBox.classList.remove('hidden');
+      attachPreviewBox.classList.add('flex');
+      if (attachPreviewImg) {
+        attachPreviewImg.src = sanitizeImageSrc(pendingReportAttachmentPreviewUrl, '');
+      }
+      if (attachFileName) {
+        attachFileName.textContent = pendingReportAttachmentFile.name || 'صورة مرفقة';
+      }
+    } else {
+      attachPreviewBox.classList.add('hidden');
+      attachPreviewBox.classList.remove('flex');
+      if (attachPreviewImg) attachPreviewImg.src = '';
+      if (attachInput) attachInput.value = '';
+    }
+  };
+
+  attachTrigger?.addEventListener('click', () => {
+    attachInput?.click();
+  });
+
+  attachRemoveBtn?.addEventListener('click', () => {
+    clearPendingReportAttachment();
+    syncAttachmentUi();
+  });
+
+  attachInput?.addEventListener('change', () => {
+    const file = attachInput.files?.[0];
+    if (!file) return;
+    const check = validateUploadedFile(file, 'image');
+    if (!check.valid) {
+      if (errorBox) {
+        errorBox.textContent = check.errorMessage || 'صيغة الصورة غير مدعومة.';
+        errorBox.classList.remove('hidden');
+      }
+      attachInput.value = '';
+      return;
+    }
+    if (errorBox) {
+      errorBox.classList.add('hidden');
+      errorBox.textContent = '';
+    }
+    clearPendingReportAttachment();
+    pendingReportAttachmentFile = file;
+    pendingReportAttachmentPreviewUrl =
+      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(file)
+        : '';
+    syncAttachmentUi();
+  });
+
   if (submitBtn) {
-    submitBtn.addEventListener('click', () => {
+    submitBtn.addEventListener('click', async () => {
+      if (submitBtn.disabled) return;
       const matched = REPORT_REASONS.find((r) => r.id === selectedReportReason) || REPORT_REASONS[0];
       const details = detailsInput ? detailsInput.value : draftReportDetails;
+
+      if (errorBox) {
+        errorBox.classList.add('hidden');
+        errorBox.textContent = '';
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'بنبعت البلاغ...';
+
+      const res = await state.submitReportAsync(matched.id, matched.label, details, {
+        attachmentFile: pendingReportAttachmentFile,
+      });
+
+      if (!res.success) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'ابعت البلاغ';
+        if (errorBox) {
+          errorBox.textContent = res.errorMessage || 'تعذر إرسال البلاغ، حاول مرة أخرى.';
+          errorBox.classList.remove('hidden');
+        }
+        return;
+      }
+
       draftReportDetails = '';
-      state.submitReport(matched.id, matched.label, details);
+      selectedReportScope = null;
+      clearPendingReportAttachment();
     });
   }
 }
@@ -645,19 +889,52 @@ export function renderReportSubmittedToast(): string {
   const notice = state.getLastSubmittedReportNotice();
   if (!notice) return '';
 
+  const isFailedOrPending = notice.emailSent === false && Boolean(notice.warningMessage);
+  const borderClass = isFailedOrPending ? 'border-amber-200' : 'border-emerald-200';
+  const iconBoxClass = isFailedOrPending
+    ? 'bg-amber-500/15 text-amber-600'
+    : 'bg-emerald-500/15 text-emerald-600';
+  const iconClass = isFailedOrPending ? 'fa-solid fa-inbox' : 'fa-solid fa-circle-check';
+  const headline = isFailedOrPending
+    ? 'اتحفظ بلاغك في قاعدة البيانات'
+    : notice.emailSent === true
+    ? 'استلمنا بلاغك واتبعت إشعار للإدارة بنجاح'
+    : 'استلمنا بلاغك وهنراجعه في أسرع وقت';
+
   return `
-    <div id="meow-report-notice-toast" class="fixed inset-x-4 z-[96] max-w-md mx-auto bg-white border-2 border-emerald-200 rounded-2xl p-4 shadow-xl flex items-start justify-between gap-3 text-right animate-fade-in" style="top: max(1rem, env(safe-area-inset-top));" dir="rtl">
+    <div id="meow-report-notice-toast" class="fixed inset-x-4 z-[96] max-w-md mx-auto bg-white border-2 ${borderClass} rounded-2xl p-4 shadow-xl flex items-start justify-between gap-3 text-right animate-fade-in" style="top: max(1rem, env(safe-area-inset-top));" dir="rtl">
       <div class="flex items-start gap-2.5 min-w-0">
-        <div class="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center shrink-0">
-          <i class="fa-solid fa-circle-check"></i>
+        <div class="w-9 h-9 rounded-xl ${iconBoxClass} flex items-center justify-center shrink-0">
+          <i class="${iconClass}"></i>
         </div>
         <div class="min-w-0">
           <p class="text-xs sm:text-sm font-black text-brand-dark font-baloo m-0">
-            استلمنا بلاغك وهنراجعه في أسرع وقت
+            ${escapeHtml(headline)}
           </p>
           <p class="text-[11px] font-bold text-brand-subtleGray m-0 mt-0.5">
             السبب: ${escapeHtml(notice.reasonLabel)} • بخصوص: ${escapeHtml(notice.targetUserName)}
           </p>
+          ${
+            isFailedOrPending && notice.warningMessage
+              ? `<p class="text-[11px] font-bold text-amber-700 m-0 mt-1">${escapeHtml(notice.warningMessage)}</p>`
+              : ''
+          }
+          ${
+            isFailedOrPending && notice.reportId
+              ? `
+                <button
+                  id="retry-report-email-btn"
+                  type="button"
+                  data-report-id="${escapeAttr(notice.reportId)}"
+                  ${notice.isRetrying ? 'disabled' : ''}
+                  class="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-black cursor-pointer disabled:opacity-60 font-baloo"
+                >
+                  <i class="fa-solid ${notice.isRetrying ? 'fa-spinner fa-spin' : 'fa-rotate-right'}"></i>
+                  <span>${notice.isRetrying ? 'بنحاول نبعت الإشعار...' : 'إعادة إرسال الإشعار'}</span>
+                </button>
+              `
+              : ''
+          }
         </div>
       </div>
       <button
@@ -677,6 +954,16 @@ export function attachReportToastEvents(): void {
   if (btn) {
     btn.addEventListener('click', () => {
       state.dismissReportNotice();
+    });
+  }
+
+  const retryBtn = document.getElementById('retry-report-email-btn') as HTMLButtonElement | null;
+  if (retryBtn) {
+    retryBtn.addEventListener('click', () => {
+      const reportId = retryBtn.getAttribute('data-report-id') || '';
+      if (reportId) {
+        void state.retryPendingAdminNotification('report', reportId);
+      }
     });
   }
 }

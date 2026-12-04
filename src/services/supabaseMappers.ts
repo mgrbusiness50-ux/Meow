@@ -1,4 +1,5 @@
 import {
+  AdminEmailDeliveryStatus,
   AdoptionType,
   AppNotification,
   AppNotificationType,
@@ -261,12 +262,20 @@ export interface DbReportRow {
   pet_id: string | null;
   pet_name: string | null;
   conversation_id: string | null;
+  reported_message_id?: string | null;
+  attachment_path?: string | null;
   reason: ReportReason;
   reason_label: string;
   details: string;
   status: DbReportStatus;
   reviewed_by: string | null;
   admin_notes: string | null;
+  email_notified?: boolean;
+  email_notified_at?: string | null;
+  email_status?: AdminEmailDeliveryStatus;
+  email_attempt_count?: number;
+  email_last_attempt_at?: string | null;
+  email_last_error?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -288,6 +297,10 @@ export interface DbSupportMessageRow {
   replied_at: string | null;
   email_notified: boolean;
   email_notified_at: string | null;
+  email_status?: AdminEmailDeliveryStatus;
+  email_attempt_count?: number;
+  email_last_attempt_at?: string | null;
+  email_last_error?: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;
@@ -307,6 +320,8 @@ export interface SupportMessageModel {
   priority: SupportMessagePriority;
   adminReply?: string;
   repliedAt?: string;
+  emailStatus?: AdminEmailDeliveryStatus;
+  emailNotified?: boolean;
   createdAt: string;
 }
 
@@ -936,6 +951,8 @@ export function mapDbReportToModel(row: DbReportRow): MappedReportRecord {
     petId: row.pet_id || undefined,
     petName: row.pet_name || undefined,
     conversationId: row.conversation_id || undefined,
+    reportedMessageId: row.reported_message_id || undefined,
+    attachmentPath: row.attachment_path || undefined,
     reason: row.reason,
     reasonLabel: row.reason_label,
     details: row.details,
@@ -943,6 +960,10 @@ export function mapDbReportToModel(row: DbReportRow): MappedReportRecord {
     dbStatus: row.status,
     reviewedBy: row.reviewed_by || undefined,
     adminNotes: row.admin_notes || undefined,
+    emailStatus: row.email_status || (row.email_notified ? 'sent' : undefined),
+    emailNotified: typeof row.email_notified === 'boolean' ? row.email_notified : undefined,
+    emailAttemptCount: row.email_attempt_count ?? undefined,
+    emailLastError: row.email_last_error || undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -963,6 +984,8 @@ export function mapDbSupportMessageToModel(row: DbSupportMessageRow): SupportMes
     priority: row.priority,
     adminReply: row.admin_reply || undefined,
     repliedAt: row.replied_at || undefined,
+    emailStatus: row.email_status || (row.email_notified ? 'sent' : undefined),
+    emailNotified: row.email_notified,
     createdAt: row.created_at,
   };
 }

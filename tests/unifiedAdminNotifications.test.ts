@@ -1,0 +1,605 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Conversation } from '../src/types.ts';
+
+const REPORTER_UID = '11111111-1111-4111-8111-111111111111';
+const TARGET_UID = '22222222-2222-4222-8222-222222222222';
+const REPORT_ID = '33333333-3333-4333-8333-333333333333';
+const SUPPORT_ID = '44444444-4444-4444-8444-444444444444';
+const PET_ID = '55555555-5555-4555-8555-555555555555';
+const CONV_ID = '66666666-6666-4666-8666-666666666666';
+const MSG_ID = '77777777-7777-4777-8777-777777777777';
+
+describe('Meow Unified Admin Email Notifications System', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.clear();
+    sessionStorage.clear();
+    document.body.innerHTML = '';
+    Object.defineProperty(window.navigator, 'onLine', {
+      configurable: true,
+      get: () => true,
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.doUnmock('https://esm.sh/@supabase/supabase-js@2.49.1');
+    vi.doUnmock('../src/services/supabaseClient.ts');
+    vi.doUnmock('../src/services/supabaseStorageService.ts');
+    vi.doUnmock('../src/utils/imageUpload.ts');
+    delete (globalThis as { Deno?: unknown }).Deno;
+    document.body.innerHTML = '';
+  });
+
+  it('1. Edge Function delivers support & all report scopes solely to mgrbusiness50@gmail.com with signed private URLs and zero chat leaks', async () => {
+    const queriedTables: string[] = [];
+    const dbUpdates: Array<{ table: string; id: string; payload: Record<string, unknown> }> = [];
+    const signedUrlRequests: Array<{ bucket: string; path: string; expiresIn: number }> = [];
+    const resendCalls: Array<{ subject: string; to: string[]; html: string; reply_to?: string }> = [];
+
+    let activeSupportRow: Record<string, unknown> | null = {
+      id: SUPPORT_ID,
+      user_id: REPORTER_UID,
+      sender_name: 'أحمد علي',
+      sender_email: 'ahmed@example.com',
+      sender_phone: '01012345678',
+      category: 'suggestion',
+      attachment_path: `${REPORTER_UID}/support-screen.png`,
+      subject: 'اقتراح إضافة فلتر جديد',
+      message: 'يا ريت تضيفوا فلتر للون العين.',
+      email_notified: false,
+      email_status: 'pending',
+      email_attempt_count: 0,
+      email_last_attempt_at: null,
+      created_at: '2026-12-04T10:00:00.000Z',
+    };
+
+    let activeReportRow: Record<string, unknown> | null = {
+      id: REPORT_ID,
+      reporter_id: REPORTER_UID,
+      target_user_id: TARGET_UID,
+      target_user_name: 'حساب مخالف',
+      target_type: 'message',
+      pet_id: PET_ID,
+      pet_name: 'لولي',
+      conversation_id: CONV_ID,
+      reported_message_id: MSG_ID,
+      attachment_path: `${REPORTER_UID}/report-proof.jpg`,
+      reason: 'spam_or_harassment',
+      reason_label: 'إزعاج أو رسائل متكررة',
+      details: 'المستخدم بيبعت رسايل سبام كتير.',
+      email_notified: false,
+      email_status: 'pending',
+      email_attempt_count: 0,
+      email_last_attempt_at: null,
+      created_at: '2026-12-04T10:05:00.000Z',
+    };
+
+    (globalThis as { Deno?: unknown }).Deno = {
+      env: {
+        get: (key: string) => {
+          const map: Record<string, string> = {
+            SUPABASE_URL: 'https://proj.supabase.co',
+            SUPABASE_ANON_KEY: 'anon-key',
+            SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+            RESEND_API_KEY: 're_test_secret_12345',
+            EMAIL_FROM: 'Meow <noreply@meow.app>',
+            // Even if stale env var tries old email, Edge Function MUST lock to mgrbusiness50@gmail.com
+            SUPPORT_TO_EMAIL: 'meow.app.support@gmail.com',
+          };
+          return map[key];
+        },
+      },
+      serve: vi.fn(),
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const parsed = JSON.parse(String(init?.body || '{}')) as {
+        subject: string;
+        to: string[];
+        html: string;
+        reply_to?: string;
+      };
+      resendCalls.push(parsed);
+      return new Response(JSON.stringify({ id: 'email_123' }), { status: 200 });
+    });
+
+    vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+      createClient: (_url: string, key: string) => {
+        if (key === 'anon-key') {
+          return {
+            auth: {
+              getUser: async () => ({
+                data: {
+                  user: {
+                    id: REPORTER_UID,
+                    email: 'reporter@example.com',
+                    user_metadata: { full_name: 'سلمى محمد' },
+                  },
+                },
+                error: null,
+              }),
+            },
+          };
+        }
+
+        return {
+          storage: {
+            from: (bucket: string) => ({
+              createSignedUrl: async (path: string, expiresIn: number) => {
+                signedUrlRequests.push({ bucket, path, expiresIn });
+                return {
+                  data: { signedUrl: `https://signed.local/${bucket}/${path}?token=abc` },
+                  error: null,
+                };
+              },
+            }),
+          },
+          from: (table: string) => {
+            queriedTables.push(table);
+            return {
+              select: (_cols: string, opts?: { count?: string; head?: boolean }) => {
+                if (opts?.head) {
+                  const chain = {
+                    eq: () => chain,
+                    gte: async () => ({ count: 0, error: null }),
+                  };
+                  return chain;
+                }
+                return {
+                  eq: (_col: string, val: string) => ({
+                    maybeSingle: async () => {
+                      if (table === 'support_messages') {
+                        return { data: activeSupportRow?.id === val ? activeSupportRow : null, error: null };
+                      }
+                      if (table === 'reports') {
+                        return { data: activeReportRow?.id === val ? activeReportRow : null, error: null };
+                      }
+                      if (table === 'profiles') {
+                        return { data: { name: 'سلمى محمد' }, error: null };
+                      }
+                      if (table === 'user_private_details') {
+                        return { data: { email: 'reporter@example.com' }, error: null };
+                      }
+                      return { data: null, error: null };
+                    },
+                  }),
+                };
+              },
+              update: (payload: Record<string, unknown>) => ({
+                eq: async (_col: string, id: string) => {
+                  dbUpdates.push({ table, id, payload });
+                  if (table === 'support_messages' && activeSupportRow) {
+                    activeSupportRow = { ...activeSupportRow, ...payload };
+                  }
+                  if (table === 'reports' && activeReportRow) {
+                    activeReportRow = { ...activeReportRow, ...payload };
+                  }
+                  return { error: null };
+                },
+              }),
+            };
+          },
+        };
+      },
+    }));
+
+    const { FIXED_ADMIN_EMAIL, handleAdminNotificationRequest } = await import(
+      '../supabase/functions/send-support-email/index.ts'
+    );
+    expect(FIXED_ADMIN_EMAIL).toBe('mgrbusiness50@gmail.com');
+
+    // A) Support suggestion with client attempt to tamper recipient
+    const supRes = await handleAdminNotificationRequest(
+      new Request('https://edge.local/send-support-email', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer user-jwt',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          supportMessageId: SUPPORT_ID,
+          to: 'attacker@evil.com',
+          recipientEmail: 'attacker@evil.com',
+        }),
+      })
+    );
+    expect(supRes.status).toBe(200);
+    const supBody = (await supRes.json()) as Record<string, unknown>;
+    expect(supBody.ok).toBe(true);
+    expect(resendCalls).toHaveLength(1);
+    expect(resendCalls[0].to).toEqual(['mgrbusiness50@gmail.com']);
+    expect(resendCalls[0].html).toContain('اقتراح إضافة فلتر جديد');
+    expect(resendCalls[0].html).toContain(`https://signed.local/support-attachments/${REPORTER_UID}/support-screen.png?token=abc`);
+    expect(signedUrlRequests[0]).toEqual({
+      bucket: 'support-attachments',
+      path: `${REPORTER_UID}/support-screen.png`,
+      expiresIn: 604800,
+    });
+
+    // B) Duplicate call on already sent support ticket is idempotent (no 2nd Resend call)
+    const dupRes = await handleAdminNotificationRequest(
+      new Request('https://edge.local/send-support-email', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer user-jwt', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'support', recordId: SUPPORT_ID }),
+      })
+    );
+    expect(dupRes.status).toBe(200);
+    const dupBody = (await dupRes.json()) as Record<string, unknown>;
+    expect(dupBody.alreadySent).toBe(true);
+    expect(resendCalls).toHaveLength(1);
+
+    // C) Chat/message report delivers metadata + private signed URL without touching public.messages
+    const repRes = await handleAdminNotificationRequest(
+      new Request('https://edge.local/send-support-email', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer user-jwt', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'report', reportId: REPORT_ID }),
+      })
+    );
+    expect(repRes.status).toBe(200);
+    expect(resendCalls).toHaveLength(2);
+    expect(resendCalls[1].to).toEqual(['mgrbusiness50@gmail.com']);
+    expect(resendCalls[1].subject).toContain('بلاغ عن رسالة داخل محادثة');
+    expect(resendCalls[1].html).toContain('سلمى محمد');
+    expect(resendCalls[1].html).toContain('reporter@example.com');
+    expect(resendCalls[1].html).toContain(TARGET_UID);
+    expect(resendCalls[1].html).toContain(CONV_ID);
+    expect(resendCalls[1].html).toContain(MSG_ID);
+    expect(resendCalls[1].html).toContain(`https://signed.local/report-attachments/${REPORTER_UID}/report-proof.jpg?token=abc`);
+    expect(queriedTables).not.toContain('messages');
+    expect(dbUpdates.some((u) => u.table === 'reports' && u.payload.email_status === 'sent' && u.payload.email_notified === true)).toBe(true);
+  });
+
+  it('2. Edge Function records failed status & retry metadata without leaking secrets on Resend failure or missing key', async () => {
+    const dbUpdates: Array<Record<string, unknown>> = [];
+    let currentKey = '';
+
+    (globalThis as { Deno?: unknown }).Deno = {
+      env: {
+        get: (key: string) => {
+          const map: Record<string, string> = {
+            SUPABASE_URL: 'https://proj.supabase.co',
+            SUPABASE_ANON_KEY: 'anon-key',
+            SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+            RESEND_API_KEY: currentKey,
+          };
+          return map[key];
+        },
+      },
+      serve: vi.fn(),
+    };
+
+    const reportRow = {
+      id: REPORT_ID,
+      reporter_id: REPORTER_UID,
+      target_user_id: TARGET_UID,
+      target_user_name: 'حساب مخالف',
+      target_type: 'pet',
+      pet_id: PET_ID,
+      pet_name: 'مشمس',
+      conversation_id: null,
+      reported_message_id: null,
+      attachment_path: null,
+      reason: 'fraud_or_misleading',
+      reason_label: 'احتيال أو معلومات مضللة',
+      details: 'إعلان غير صحيح',
+      email_notified: false,
+      email_status: 'pending',
+      email_attempt_count: 0,
+      email_last_attempt_at: null,
+      created_at: '2026-12-04T10:10:00.000Z',
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('Resend upstream error Bearer re_secret_token_999', { status: 500 })
+    );
+
+    vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+      createClient: (_url: string, key: string) => {
+        if (key === 'anon-key') {
+          return {
+            auth: {
+              getUser: async () => ({
+                data: { user: { id: REPORTER_UID, email: 'user@example.com' } },
+                error: null,
+              }),
+            },
+          };
+        }
+        return {
+          storage: { from: () => ({ createSignedUrl: vi.fn() }) },
+          from: (table: string) => ({
+            select: (_cols: string, opts?: { count?: string; head?: boolean }) => {
+              if (opts?.head) {
+                const chain = { eq: () => chain, gte: async () => ({ count: 0, error: null }) };
+                return chain;
+              }
+              return {
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: table === 'reports' ? { ...reportRow } : table === 'profiles' ? { name: 'كريم' } : null,
+                    error: null,
+                  }),
+                }),
+              };
+            },
+            update: (payload: Record<string, unknown>) => ({
+              eq: async () => {
+                dbUpdates.push(payload);
+                return { error: null };
+              },
+            }),
+          }),
+        };
+      },
+    }));
+
+    const { handleAdminNotificationRequest } = await import(
+      '../supabase/functions/send-support-email/index.ts'
+    );
+
+    // Case A: Missing RESEND_API_KEY -> 503 + records failed status
+    const missingKeyRes = await handleAdminNotificationRequest(
+      new Request('https://edge.local/send-support-email', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer jwt', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'report', reportId: REPORT_ID }),
+      })
+    );
+    expect(missingKeyRes.status).toBe(503);
+    expect(dbUpdates[0].email_status).toBe('failed');
+    expect(dbUpdates[0].email_attempt_count).toBe(1);
+
+    // Case B: Resend HTTP 500 -> 502 + sanitized error (secret redacted)
+    currentKey = 're_real_secret_key';
+    const upstreamErrRes = await handleAdminNotificationRequest(
+      new Request('https://edge.local/send-support-email', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer jwt', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'report', reportId: REPORT_ID }),
+      })
+    );
+    expect(upstreamErrRes.status).toBe(502);
+    expect(dbUpdates[1].email_status).toBe('failed');
+    expect(String(dbUpdates[1].email_last_error)).not.toContain('re_secret_token_999');
+  });
+
+  it('3. ReportModal validates/uploads optional screenshot to private bucket, shows honest delivery toast on email failure, and retries without duplicating DB rows', async () => {
+    const dbInsertCalls: Record<string, unknown>[] = [];
+    const invokeMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: null,
+        error: { message: 'Upstream failure', context: { status: 502 } },
+      })
+      .mockResolvedValueOnce({
+        data: { ok: true, id: REPORT_ID, emailStatus: 'sent' },
+        error: null,
+      });
+
+    const uploadStorageMock = vi.fn().mockResolvedValue({ error: null });
+
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => true,
+      getSupabaseClient: () => ({
+        auth: {
+          onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }),
+          getSession: async () => ({ data: { session: null }, error: null }),
+        },
+        realtime: { setAuth: vi.fn() },
+        storage: {
+          from: () => ({
+            upload: uploadStorageMock,
+          }),
+        },
+        from: () => ({
+          insert: (payload: Record<string, unknown>) => {
+            dbInsertCalls.push(payload);
+            return {
+              select: () => ({
+                single: async () => ({
+                  data: {
+                    ...payload,
+                    id: REPORT_ID,
+                    created_at: '2026-12-04T10:15:00.000Z',
+                    updated_at: '2026-12-04T10:15:00.000Z',
+                  },
+                  error: null,
+                }),
+              }),
+            };
+          },
+        }),
+        functions: { invoke: invokeMock },
+      }),
+    }));
+
+    vi.doMock('../src/utils/imageUpload.ts', () => ({
+      processImageFileForUpload: vi.fn().mockResolvedValue({
+        success: true,
+        dataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+      }),
+    }));
+
+    const [
+      { state },
+      { renderReportModal, attachReportModalEvents, renderReportSubmittedToast, attachReportToastEvents },
+    ] = await Promise.all([
+      import('../src/state.ts'),
+      import('../src/ui/components/BlockMenu.ts'),
+    ]);
+
+    (state as any).supabaseAuthUserId = REPORTER_UID;
+    (state as any).supabaseSession = { user: { id: REPORTER_UID } };
+    (state as any).user = {
+      ...state.getUser(),
+      id: REPORTER_UID,
+      name: 'ياسمين',
+      email: 'yasmin@example.com',
+    };
+
+    state.setPendingReportTarget({
+      targetUserId: TARGET_UID,
+      targetUserName: 'كريم خالد',
+      targetType: 'pet',
+      petId: PET_ID,
+      petName: 'كوكو',
+    });
+
+    const host = document.createElement('div');
+    host.innerHTML = renderReportModal();
+    document.body.appendChild(host);
+    attachReportModalEvents();
+
+    // Reject invalid non-image executable attachment
+    const badFile = new File([new Uint8Array(64)], 'bad.exe', { type: 'application/x-msdownload' });
+    const fileInput = document.getElementById('report-attachment-input') as HTMLInputElement;
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [badFile] });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(document.getElementById('report-error-msg')?.classList.contains('hidden')).toBe(false);
+
+    // Attach valid screenshot image
+    const goodFile = new File([new Uint8Array(128)], 'proof.png', { type: 'image/png' });
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [goodFile] });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(document.getElementById('report-attachment-preview-box')?.classList.contains('hidden')).toBe(false);
+
+    // Select 'content' scope and details, then submit
+    const contentScopeBtn = host.querySelector<HTMLButtonElement>('[data-report-scope="content"]');
+    contentScopeBtn?.click();
+    const detailsBox = document.getElementById('report-details-textarea') as HTMLTextAreaElement;
+    detailsBox.value = 'صورة مخالفة في الإعلان';
+    detailsBox.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.getElementById('submit-report-btn')?.click();
+
+    await vi.waitFor(() => {
+      expect(state.getPendingReportTarget()).toBeNull();
+    });
+
+    expect(uploadStorageMock).toHaveBeenCalledTimes(1);
+    expect(dbInsertCalls).toHaveLength(1);
+    expect(dbInsertCalls[0].target_type).toBe('content');
+    expect(String(dbInsertCalls[0].attachment_path)).toContain(`${REPORTER_UID}/`);
+    expect(invokeMock).toHaveBeenCalledWith('send-support-email', {
+      body: { kind: 'report', recordId: REPORT_ID, reportId: REPORT_ID },
+    });
+
+    // Toast MUST NOT claim email was delivered when invoke failed; must offer retry button
+    const notice = state.getLastSubmittedReportNotice();
+    expect(notice?.emailSent).toBe(false);
+    expect(state.getPendingAdminEmailRetries()).toEqual([{ kind: 'report', recordId: REPORT_ID }]);
+
+    const toastHost = document.createElement('div');
+    toastHost.innerHTML = renderReportSubmittedToast();
+    document.body.appendChild(toastHost);
+    attachReportToastEvents();
+
+    expect(toastHost.textContent).toContain('اتحفظ بلاغك في قاعدة البيانات');
+    expect(toastHost.textContent).not.toContain('اتبعت إشعار للإدارة بنجاح');
+
+    const retryBtn = document.getElementById('retry-report-email-btn') as HTMLButtonElement | null;
+    expect(retryBtn).not.toBeNull();
+    retryBtn?.click();
+
+    await vi.waitFor(() => {
+      expect(state.getLastSubmittedReportNotice()?.emailSent).toBe(true);
+    });
+
+    // Retrying ONLY re-invoked Edge Function — ZERO duplicate DB inserts
+    expect(dbInsertCalls).toHaveLength(1);
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(state.getPendingAdminEmailRetries()).toEqual([]);
+
+    toastHost.innerHTML = renderReportSubmittedToast();
+    expect(toastHost.textContent).toContain('اتبعت إشعار للإدارة بنجاح');
+  });
+
+  it('4. Incoming chat message Report action opens ReportModal cleanly with zero chat transcript leak, and Notify-Me stays excluded', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const [{ state }, { renderChatView, attachChatEvents }, { renderClinicView, attachClinicEvents }, { renderStoreView, attachStoreEvents }] =
+      await Promise.all([
+        import('../src/state.ts'),
+        import('../src/ui/views/ChatView.ts'),
+        import('../src/ui/views/ClinicView.ts'),
+        import('../src/ui/views/StoreView.ts'),
+      ]);
+
+    const conv: Conversation = {
+      id: CONV_ID,
+      requestId: 'req-1',
+      otherUserId: TARGET_UID,
+      otherUserName: 'نادر محسن',
+      otherUserAvatar: '',
+      petId: PET_ID,
+      petName: 'سمسم',
+      petPhoto: '',
+      petType: 'mating',
+      lastMessage: 'رسالة خاصة سرية لا يجب إرسالها تلقائيًا',
+      lastMessageTime: '11:00 ص',
+      unreadCount: 0,
+      ownerPrivacy: 'private',
+      messages: [
+        {
+          id: MSG_ID,
+          conversationId: CONV_ID,
+          senderId: TARGET_UID,
+          senderName: 'نادر محسن',
+          text: 'رسالة خاصة سرية لا يجب إرسالها تلقائيًا',
+          type: 'text',
+          timestamp: '11:00 ص',
+          createdAtMs: 1_700_000_000_000,
+          isFromUser: false,
+          status: 'read',
+          localStatus: 'sent',
+        },
+      ],
+    };
+
+    (state as any).conversations = [conv];
+    state.setActiveConversationId(CONV_ID, { silent: true });
+
+    const chatHost = document.createElement('div');
+    chatHost.innerHTML = renderChatView();
+    document.body.appendChild(chatHost);
+    attachChatEvents();
+
+    const trigger = chatHost.querySelector<HTMLButtonElement>(`.chat-msg-menu-trigger[data-msg-menu-id="${MSG_ID}"]`);
+    expect(trigger).not.toBeNull();
+    trigger?.click();
+
+    const reportMenuBtn = document.querySelector<HTMLButtonElement>('#chat-msg-context-menu [data-context-action="report"]');
+    expect(reportMenuBtn).not.toBeNull();
+    reportMenuBtn?.click();
+
+    const pendingTarget = state.getPendingReportTarget();
+    expect(pendingTarget).not.toBeNull();
+    expect(pendingTarget?.targetType).toBe('message');
+    expect(pendingTarget?.conversationId).toBe(CONV_ID);
+    expect(pendingTarget?.reportedMessageId).toBe(MSG_ID);
+
+    // Ensure "نبّهني لما يفتح" in Clinic & Store does NOT trigger any admin report/support notification
+    const supportSpy = vi.spyOn(state, 'submitSupportMessage');
+    const reportSpy = vi.spyOn(state, 'submitReportAsync');
+
+    const clinicHost = document.createElement('div');
+    clinicHost.innerHTML = renderClinicView();
+    document.body.appendChild(clinicHost);
+    attachClinicEvents();
+    clinicHost.querySelector<HTMLButtonElement>('#clinic-notify-btn')?.click();
+
+    const storeHost = document.createElement('div');
+    storeHost.innerHTML = renderStoreView();
+    document.body.appendChild(storeHost);
+    attachStoreEvents();
+    storeHost.querySelector<HTMLButtonElement>('#store-notify-btn')?.click();
+
+    expect(supportSpy).not.toHaveBeenCalled();
+    expect(reportSpy).not.toHaveBeenCalled();
+  });
+});

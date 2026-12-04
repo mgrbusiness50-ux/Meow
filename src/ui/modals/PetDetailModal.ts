@@ -12,6 +12,7 @@ import {
   escapeHtml,
   SAFE_FALLBACK_AVATAR_SVG,
   sanitizeImageSrc,
+  sanitizeTelUrl,
 } from '../../utils/sanitize.ts';
 import { attachHorizontalCarouselSwipe, showMobileToast } from '../../utils/touchGestures.ts';
 import { handleZeroFlashSavePetClick } from '../../utils/savePetDom.ts';
@@ -968,37 +969,61 @@ export function renderPetDetailModal(pet: Pet | null): string {
                 })
           }
 
-          <!-- 5. Owner Info Card (Displayed once) -->
-          <div class="bg-white/90 border border-brand-peachBorder/90 rounded-[32px] p-5 shadow-sm flex items-center justify-between gap-3 text-right">
-            <div class="min-w-0 flex-1 flex items-center gap-3">
+          <!-- 5. Owner Info Card (Displayed once, full name without truncation, no duplicate location) -->
+          <div
+            id="pet-detail-owner-card"
+            class="bg-white/95 border border-brand-peachBorder/90 rounded-[32px] p-4 sm:p-5 shadow-sm text-right"
+          >
+            <div class="flex items-start gap-3.5 min-w-0">
               <img
                 id="pet-detail-owner-avatar"
                 src="${escapeAttr(safeOwnerAvatarUrl)}"
                 alt="${escapeAttr(pet.ownerName)}"
                 referrerpolicy="no-referrer"
                 onerror="this.onerror=null;this.src='${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}';"
-                class="w-10 h-10 rounded-full object-cover border-2 border-brand-orange/70 shrink-0 shadow-xs bg-brand-cream"
+                class="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover border-2 border-brand-orange/75 shrink-0 shadow-sm bg-brand-cream mt-0.5"
               />
-              <div class="min-w-0 flex-1">
-                <h4 class="text-lg sm:text-xl font-black font-baloo text-brand-dark truncate m-0">
-                  ${escapeHtml(pet.ownerName)}
-                </h4>
-                ${
-                  locationText
-                    ? `<p class="text-xs sm:text-sm font-bold text-brand-subtleGray mt-0.5 m-0">${escapeHtml(locationText)}</p>`
-                    : ''
-                }
+              <div class="min-w-0 flex-1 space-y-2">
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-black text-brand-subtleGray font-baloo">
+                      صاحب الأليف
+                    </span>
+                    <span class="inline-flex items-center gap-1 text-[11px] font-black font-baloo text-brand-orange bg-[#fff5ea] border border-brand-orange/30 px-3 py-0.5 rounded-full shrink-0">
+                      <i class="fa-solid fa-user text-[9px]"></i>
+                      <span>المالك</span>
+                    </span>
+                  </div>
+                  <h4
+                    id="pet-detail-owner-name"
+                    class="text-base sm:text-lg font-black font-baloo text-brand-dark leading-snug break-words whitespace-normal m-0"
+                  >
+                    ${escapeHtml(pet.ownerName)}
+                  </h4>
+                </div>
                 ${
                   showPhone && pet.ownerPhone
-                    ? `<p class="text-xs sm:text-sm font-bold text-emerald-600 mt-1 font-mono" dir="ltr">${escapeHtml(pet.ownerPhone)}</p>`
-                    : `<p class="text-[11px] font-bold text-brand-subtleGray mt-1 flex items-center gap-1 m-0"><i class="fa-solid fa-shield-halved text-brand-orange text-[10px]"></i><span>رقم الموبايل مخفي حسب إعدادات الخصوصية</span></p>`
+                    ? `
+                      <div class="pt-2 border-t border-brand-peachBorder/50 flex items-center gap-2">
+                        <span class="w-6 h-6 rounded-full bg-emerald-500/15 text-emerald-600 flex items-center justify-center text-[11px] shrink-0">
+                          <i class="fa-solid fa-phone"></i>
+                        </span>
+                        <a
+                          id="pet-detail-owner-phone-link"
+                          href="${escapeAttr(sanitizeTelUrl(pet.ownerPhone))}"
+                          class="text-xs sm:text-sm font-black text-emerald-700 hover:text-emerald-800 font-mono m-0 transition-colors"
+                          dir="ltr"
+                        >${escapeHtml(pet.ownerPhone)}</a>
+                      </div>
+                    `
+                    : `
+                      <div class="pt-2 border-t border-brand-peachBorder/50 flex items-center gap-1.5 text-[11px] font-bold text-brand-subtleGray">
+                        <i class="fa-solid fa-shield-halved text-brand-orange text-[11px] shrink-0"></i>
+                        <span>رقم الموبايل مخفي حسب إعدادات الخصوصية</span>
+                      </div>
+                    `
                 }
               </div>
-            </div>
-
-            <div class="flex items-center gap-1.5 text-xs sm:text-sm font-black font-baloo text-brand-orange bg-[#fff5ea] border border-brand-orange/30 px-4 py-2 rounded-full shrink-0">
-              <span>مالك</span>
-              <i class="fa-solid fa-chevron-left text-[10px]"></i>
             </div>
           </div>
 

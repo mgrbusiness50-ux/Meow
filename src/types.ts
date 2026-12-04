@@ -269,19 +269,27 @@ export type ReportReason =
   | 'other';
 
 export type ReportStatus = 'pending_review';
+export type ReportTargetType = 'pet' | 'chat' | 'request' | 'user' | 'content' | 'message';
+export type AdminEmailDeliveryStatus = 'pending' | 'sent' | 'failed';
 
 export interface ReportRecord {
   id: string;
   targetUserId: string;
   targetUserName: string;
-  targetType: 'pet' | 'chat' | 'request';
+  targetType: ReportTargetType;
   petId?: string;
   petName?: string;
   conversationId?: string;
+  reportedMessageId?: string;
+  attachmentPath?: string;
   reason: ReportReason;
   reasonLabel: string;
   details: string;
   status: ReportStatus;
+  emailStatus?: AdminEmailDeliveryStatus;
+  emailNotified?: boolean;
+  emailAttemptCount?: number;
+  emailLastError?: string;
   createdAt: string;
 }
 
@@ -289,10 +297,11 @@ export interface PendingReportTarget {
   targetUserId: string;
   targetUserName: string;
   targetUserAvatar?: string;
-  targetType: 'pet' | 'chat' | 'request';
+  targetType: ReportTargetType;
   petId?: string;
   petName?: string;
   conversationId?: string;
+  reportedMessageId?: string;
 }
 
 export interface FilterState {

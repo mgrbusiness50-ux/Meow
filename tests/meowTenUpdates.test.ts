@@ -764,24 +764,41 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     ]);
   });
 
-  it('PetDetailModal renders small circular owner avatar photo next to owner name in bottom owner card', async () => {
+  it('PetDetailModal renders refined owner card with small circular avatar, full unwrapped owner name, zero duplicate location, and preserved phone/privacy links', async () => {
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => false,
     }));
 
-    const [{ renderPetDetailModal }] = await Promise.all([
+    const [{ state }, { renderPetDetailModal }] = await Promise.all([
+      import('../src/state.ts'),
       import('../src/ui/modals/PetDetailModal.ts'),
     ]);
 
+    const longOwnerName = 'عبد الرحمن محمد إبراهيم عبد الله الإسكندراني الشافعي';
     const pet = makePet({
       id: 'pet-owner-avatar-test',
       ownerId: 'owner-avatar-1',
-      ownerName: 'أحمد حسن',
+      ownerName: longOwnerName,
       ownerAvatar: 'https://example.com/owner-pic.jpg',
+      ownerPhone: '01099887766',
+      governorate: 'القاهرة',
+      city: 'مدينة نصر',
     });
 
     const wrap = document.createElement('div');
     wrap.innerHTML = renderPetDetailModal(pet);
+
+    const ownerCard = wrap.querySelector('#pet-detail-owner-card') as HTMLElement | null;
+    expect(ownerCard).not.toBeNull();
+    expect(ownerCard?.textContent).toContain(longOwnerName);
+    expect(ownerCard?.textContent).not.toContain('مدينة نصر');
+    expect(ownerCard?.textContent).not.toContain('القاهرة');
+
+    const ownerNameEl = wrap.querySelector('#pet-detail-owner-name') as HTMLElement | null;
+    expect(ownerNameEl).not.toBeNull();
+    expect(ownerNameEl?.className).not.toContain('truncate');
+    expect(ownerNameEl?.className).toContain('whitespace-normal');
+    expect(ownerNameEl?.className).toContain('break-words');
 
     const ownerAvatarImg = wrap.querySelector('#pet-detail-owner-avatar') as HTMLImageElement | null;
     expect(ownerAvatarImg).not.toBeNull();
@@ -789,6 +806,17 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     expect(ownerAvatarImg?.className).toContain('w-10');
     expect(ownerAvatarImg?.className).toContain('h-10');
     expect(ownerAvatarImg?.className).toContain('rounded-full');
-    expect(ownerAvatarImg?.parentElement?.textContent).toContain('أحمد حسن');
+    expect(ownerAvatarImg?.parentElement?.textContent).toContain(longOwnerName);
+
+    // Location still appears in main pet profile header
+    expect(wrap.textContent).toContain('مدينة نصر');
+
+    // Verify phone link preserves functionality when revealed
+    vi.spyOn(state, 'canRevealPetPhone').mockReturnValueOnce(true);
+    const wrapWithPhone = document.createElement('div');
+    wrapWithPhone.innerHTML = renderPetDetailModal(pet);
+    const phoneLink = wrapWithPhone.querySelector('#pet-detail-owner-phone-link') as HTMLAnchorElement | null;
+    expect(phoneLink).not.toBeNull();
+    expect(phoneLink?.getAttribute('href')).toBe('tel:01099887766');
   });
 });

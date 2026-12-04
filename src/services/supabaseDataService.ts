@@ -1032,49 +1032,234 @@ export async function syncBlockInSupabase(
   }
 }
 
+export interface AdminEmailNotificationInvokeResult {
+  emailSent: boolean;
+  alreadySent?: boolean;
+  emailStatus: 'sent' | 'failed' | 'pending';
+  retryable: boolean;
+  warningMessage?: string;
+}
+
+async function invokeAdminEmailNotification(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  params: {
+    kind: 'report' | 'support';
+    recordId: string;
+  }
+): Promise<AdminEmailNotificationInvokeResult> {
+  const isReport = params.kind === 'report';
+  const savedLabel = isReport
+    ? 'اتحفظ بلاغك في قاعدة البيانات بنجاح'
+    : 'اتحفظت رسالتك في نظام الدعم بنجاح';
+
+  if (typeof client.functions?.invoke !== 'function') {
+    return {
+      emailSent: false,
+      emailStatus: 'pending',
+      retryable: true,
+      warningMessage: `${savedLabel}، وهيتراجع في أقرب وقت.`,
+    };
+  }
+
+  try {
+    const payload = isReport
+      ? { kind: 'report', recordId: params.recordId, reportId: params.recordId }
+      : { kind: 'support', recordId: params.recordId, supportMessageId: params.recordId };
+
+    const fnRes = await client.functions.invoke('send-support-email', {
+      body: payload,
+    });
+    const fnBody = fnRes.data as {
+      ok?: boolean;
+      alreadySent?: boolean;
+      emailStatus?: string;
+      error?: string;
+    } | null;
+
+    if (!fnRes.error && fnBody?.ok === true) {
+      return {
+        emailSent: true,
+        alreadySent: Boolean(fnBody.alreadySent),
+        emailStatus: 'sent',
+        retryable: false,
+      };
+    }
+
+    const fnStatus = Number(
+      (fnRes.error as { context?: { status?: number }; status?: number } | null)?.context?.status ??
+        (fnRes.error as { status?: number } | null)?.status ??
+        0
+    );
+
+    if (fnStatus === 503 || fnStatus === 404) {
+      return {
+        emailSent: false,
+        emailStatus: 'failed',
+        retryable: true,
+        warningMessage: isReport
+          ? 'اتحفظ بلاغك في قاعدة البيانات، بس إرسال إشعار البريد للإدارة لسه بيتفعل من إعدادات السيرفر.'
+          : 'اتحفظت رسالتك عند فريق الدعم، بس إرسال الإيميل الفوري لسه بيتفعل من إعدادات السيرفر.',
+      };
+    }
+
+    return {
+      emailSent: false,
+      emailStatus: 'failed',
+      retryable: true,
+      warningMessage: `${savedLabel}، لكن تعذر إرسال إشعار البريد حالياً وتقدر تعيد المحاولة.`,
+    };
+  } catch {
+    return {
+      emailSent: false,
+      emailStatus: 'failed',
+      retryable: true,
+      warningMessage: `${savedLabel}، لكن تعذر إرسال إشعار البريد حالياً وتقدر تعيد المحاولة.`,
+    };
+  }
+}
+
+export async function retryAdminEmailNotificationInSupabase(
+  kind: 'report' | 'support',
+  recordId: string
+): Promise<AdminEmailNotificationInvokeResult> {
+  if (!isSupabaseConfigured() || !isValidUuid(recordId)) {
+    return {
+      emailSent: false,
+      emailStatus: 'failed',
+      retryable: true,
+      warningMessage: 'تعذر إعادة إرسال الإشعار حالياً.',
+    };
+  }
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      emailSent: false,
+      emailStatus: 'failed',
+      retryable: true,
+      warningMessage: 'تعذر الاتصال بالخادم لإعادة إرسال الإشعار.',
+    };
+  }
+  return invokeAdminEmailNotification(client, { kind, recordId });
+}
+
+export interface CreateReportActionResult extends ReportRecord {
+  emailSent: boolean;
+  emailStatus: 'sent' | 'failed' | 'pending';
+  warningMessage?: string;
+}
+
 export async function createReportInSupabase(
   reporterId: string,
   report: ReportRecord
-): Promise<SupabaseActionResult<ReportRecord>> {
+): Promise<SupabaseActionResult<CreateReportActionResult>> {
   const client = getSupabaseClient();
   if (!client || !isValidUuid(reporterId) || !isValidUuid(report.targetUserId)) {
     return { success: false, errorMessage: 'بيانات البلاغ غير مكتملة.' };
   }
   try {
     const reportId = isValidUuid(report.id) ? report.id : generateUuid();
-    const { data, error } = await client
+    const basePayload = {
+      id: reportId,
+      reporter_id: reporterId,
+      target_user_id: report.targetUserId,
+      target_user_name: report.targetUserName,
+      target_type: report.targetType,
+      pet_id: report.petId && isValidUuid(report.petId) ? report.petId : null,
+      pet_name: report.petName || null,
+      conversation_id:
+        report.conversationId && isValidUuid(report.conversationId)
+          ? report.conversationId
+          : null,
+      reason: report.reason,
+      reason_label: report.reasonLabel,
+      details: report.details || '',
+      status: 'pending_review',
+      reviewed_by: null,
+      admin_notes: null,
+    };
+
+    const extendedPayload: Record<string, unknown> = {
+      ...basePayload,
+    };
+    if (report.attachmentPath) {
+      extendedPayload.attachment_path = report.attachmentPath;
+    }
+    if (report.reportedMessageId && isValidUuid(report.reportedMessageId)) {
+      extendedPayload.reported_message_id = report.reportedMessageId;
+    }
+
+    let { data, error } = await client
       .from('reports')
-      .insert({
-        id: reportId,
-        reporter_id: reporterId,
-        target_user_id: report.targetUserId,
-        target_user_name: report.targetUserName,
-        target_type: report.targetType,
-        pet_id: report.petId && isValidUuid(report.petId) ? report.petId : null,
-        pet_name: report.petName || null,
-        conversation_id:
-          report.conversationId && isValidUuid(report.conversationId)
-            ? report.conversationId
-            : null,
-        reason: report.reason,
-        reason_label: report.reasonLabel,
-        details: report.details || '',
-        status: 'pending_review',
-        reviewed_by: null,
-        admin_notes: null,
-      })
+      .insert(extendedPayload)
       .select('*')
       .single();
 
+    if (error) {
+      const errCode = String((error as { code?: unknown }).code || '').trim();
+      const errMsg = String((error as { message?: unknown }).message || '').toLowerCase();
+      const needsLegacyFallback =
+        errCode === '42703' ||
+        errCode === 'PGRST204' ||
+        errMsg.includes('attachment_path') ||
+        errMsg.includes('reported_message_id') ||
+        errMsg.includes('target_type') ||
+        errMsg.includes('check constraint');
+
+      if (needsLegacyFallback) {
+        const legacyTargetType: 'pet' | 'chat' | 'request' =
+          report.targetType === 'chat' || report.targetType === 'message'
+            ? 'chat'
+            : report.targetType === 'request'
+              ? 'request'
+              : 'pet';
+        const retry = await client
+          .from('reports')
+          .insert({
+            ...basePayload,
+            target_type: legacyTargetType,
+          })
+          .select('*')
+          .single();
+        data = retry.data;
+        error = retry.error;
+      }
+    }
+
     if (error || !data) {
+      const rawMsg = String((error as { message?: string } | null)?.message || '').toLowerCase();
+      if (rawMsg.includes('too many reports')) {
+        return {
+          success: false,
+          errorMessage: 'بعت بلاغات كتير في وقت قصير. استنى شوية وبعدين جرب تاني.',
+        };
+      }
+      if (rawMsg.includes('duplicate report')) {
+        return {
+          success: false,
+          errorMessage: 'انت بعت نفس البلاغ ده بالفعل من لحظات.',
+        };
+      }
       return {
         success: false,
         errorMessage: getDbErrorMessage(error, 'تعذر إرسال البلاغ.'),
       };
     }
+
+    const mapped = mapDbReportToModel(data as unknown as DbReportRow);
+    const notifyRes = await invokeAdminEmailNotification(client, {
+      kind: 'report',
+      recordId: mapped.id,
+    });
+
     return {
       success: true,
-      data: mapDbReportToModel(data as unknown as DbReportRow),
+      data: {
+        ...mapped,
+        emailSent: notifyRes.emailSent,
+        emailStatus: notifyRes.emailStatus,
+        emailNotified: notifyRes.emailSent,
+        warningMessage: notifyRes.warningMessage,
+      },
     };
   } catch (err) {
     return {
@@ -1093,7 +1278,14 @@ export async function submitSupportMessageToSupabase(input: {
   message: string;
   category?: string;
   attachmentPath?: string | null;
-}): Promise<SupabaseActionResult<{ id: string; emailSent?: boolean; warningMessage?: string }>> {
+}): Promise<
+  SupabaseActionResult<{
+    id: string;
+    emailSent?: boolean;
+    emailStatus?: 'sent' | 'failed' | 'pending';
+    warningMessage?: string;
+  }>
+> {
   if (!isSupabaseConfigured()) {
     return { success: false, errorMessage: 'خدمة التواصل غير متصلة بقاعدة البيانات حالياً.' };
   }
@@ -1150,39 +1342,19 @@ export async function submitSupportMessageToSupabase(input: {
     }
 
     const supportMessageId = String((data as { id: string }).id);
-    let emailSent = false;
-    let warningMessage: string | undefined;
-
-    if (typeof client.functions?.invoke === 'function') {
-      try {
-        const fnRes = await client.functions.invoke('send-support-email', {
-          body: { supportMessageId },
-        });
-        const fnBody = fnRes.data as { ok?: boolean; error?: string; warning?: string } | null;
-        if (!fnRes.error && fnBody?.ok === true) {
-          emailSent = true;
-        } else {
-          const fnStatus = Number(
-            (fnRes.error as { context?: { status?: number }; status?: number } | null)?.context?.status ??
-              (fnRes.error as { status?: number } | null)?.status ??
-              0
-          );
-          if (fnStatus === 503 || fnStatus === 404) {
-            warningMessage = 'اتحفظت رسالتك عند فريق الدعم، بس إرسال الإيميل الفوري لسه بيتفعل من إعدادات السيرفر.';
-          } else {
-            warningMessage = 'اتحفظت رسالتك في نظام الدعم بنجاح، وهنراجعها في أقرب وقت.';
-          }
-        }
-      } catch {
-        warningMessage = 'اتحفظت رسالتك في نظام الدعم بنجاح، وهنراجعها في أقرب وقت.';
-      }
-    } else {
-      warningMessage = 'اتحفظت رسالتك في نظام الدعم بنجاح.';
-    }
+    const notifyRes = await invokeAdminEmailNotification(client, {
+      kind: 'support',
+      recordId: supportMessageId,
+    });
 
     return {
       success: true,
-      data: { id: supportMessageId, emailSent, warningMessage },
+      data: {
+        id: supportMessageId,
+        emailSent: notifyRes.emailSent,
+        emailStatus: notifyRes.emailStatus,
+        warningMessage: notifyRes.warningMessage,
+      },
     };
   } catch (err) {
     return {

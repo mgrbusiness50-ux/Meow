@@ -5,6 +5,7 @@ export const AVATARS_BUCKET = 'avatars';
 export const PET_PHOTOS_BUCKET = 'pet-photos';
 export const CUSTOM_STICKERS_BUCKET = 'custom-stickers';
 export const SUPPORT_ATTACHMENTS_BUCKET = 'support-attachments';
+export const REPORT_ATTACHMENTS_BUCKET = 'report-attachments';
 
 export type PublicImageBucket =
   | typeof AVATARS_BUCKET
@@ -223,14 +224,16 @@ export async function uploadPetPhotosToStorage(
   return { urls: results };
 }
 
-export async function uploadSupportAttachmentInSupabase(params: {
+async function uploadPrivateAttachmentInSupabase(params: {
+  bucket: typeof SUPPORT_ATTACHMENTS_BUCKET | typeof REPORT_ATTACHMENTS_BUCKET;
+  unavailableLabel: string;
   userId: string;
   blob: Blob;
   mimeType: string;
   fileName?: string;
 }): Promise<StorageUploadResult> {
   if (!isSupabaseConfigured()) {
-    return { success: false, errorMessage: 'خدمة الدعم غير متصلة بالسيرفر حالياً.' };
+    return { success: false, errorMessage: 'خدمة التخزين غير متصلة بالسيرفر حالياً.' };
   }
   const client = getSupabaseClient();
   if (
@@ -250,7 +253,7 @@ export async function uploadSupportAttachmentInSupabase(params: {
 
   try {
     const { error } = await client.storage
-      .from(SUPPORT_ATTACHMENTS_BUCKET)
+      .from(params.bucket)
       .upload(filePath, params.blob, {
         contentType: cleanMime,
         upsert: false,
@@ -258,11 +261,11 @@ export async function uploadSupportAttachmentInSupabase(params: {
       });
 
     if (error) {
-      const msg = String(error.message || '').toLowerCase();
-      if (msg.includes('bucket') && msg.includes('not found')) {
+      if (isStorageBucketOrPolicyUnavailable(error)) {
         return {
           success: false,
-          errorMessage: 'مخزن مرفقات الدعم (support-attachments) غير مفعّل بعد على Supabase.',
+          bucketUnavailable: true,
+          errorMessage: params.unavailableLabel,
         };
       }
       return {
@@ -281,4 +284,30 @@ export async function uploadSupportAttachmentInSupabase(params: {
       errorMessage: 'حدث خطأ أثناء رفع صورة المرفق.',
     };
   }
+}
+
+export async function uploadSupportAttachmentInSupabase(params: {
+  userId: string;
+  blob: Blob;
+  mimeType: string;
+  fileName?: string;
+}): Promise<StorageUploadResult> {
+  return uploadPrivateAttachmentInSupabase({
+    ...params,
+    bucket: SUPPORT_ATTACHMENTS_BUCKET,
+    unavailableLabel: 'مخزن مرفقات الدعم (support-attachments) غير مفعّل بعد على Supabase.',
+  });
+}
+
+export async function uploadReportAttachmentInSupabase(params: {
+  userId: string;
+  blob: Blob;
+  mimeType: string;
+  fileName?: string;
+}): Promise<StorageUploadResult> {
+  return uploadPrivateAttachmentInSupabase({
+    ...params,
+    bucket: REPORT_ATTACHMENTS_BUCKET,
+    unavailableLabel: 'مخزن مرفقات البلاغات (report-attachments) غير مفعّل بعد على Supabase.',
+  });
 }

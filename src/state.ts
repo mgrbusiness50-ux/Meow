@@ -1,4 +1,5 @@
 import {
+  AdminEmailDeliveryStatus,
   Pet,
   UserProfile,
   HealthRecordItem,
@@ -37,6 +38,7 @@ import {
   markNotificationsReadInSupabase,
   removeGroupAdoptionInSupabase,
   respondContactRequestInSupabase,
+  retryAdminEmailNotificationInSupabase,
   saveGroupAdoptionInSupabase,
   sendMessageInSupabase,
   setConversationPinnedInSupabase,
@@ -66,6 +68,7 @@ import {
   isDataUrl,
   uploadImageOrPassThrough,
   uploadPetPhotosToStorage,
+  uploadReportAttachmentInSupabase,
   uploadSupportAttachmentInSupabase,
 } from './services/supabaseStorageService.ts';
 import {
@@ -565,7 +568,16 @@ class AppStateManager {
   private pendingDeleteConversationId: string | null = null;
   private reports: ReportRecord[] = [];
   private pendingReportTarget: PendingReportTarget | null = null;
-  private lastSubmittedReportNotice: { targetUserName: string; reasonLabel: string } | null = null;
+  private pendingAdminEmailRetries: Array<{ kind: 'report' | 'support'; recordId: string }> = [];
+  private lastSubmittedReportNotice: {
+    reportId?: string;
+    targetUserName: string;
+    reasonLabel: string;
+    emailSent?: boolean;
+    emailStatus?: AdminEmailDeliveryStatus;
+    warningMessage?: string;
+    isRetrying?: boolean;
+  } | null = null;
 
   // 4. ONBOARDING SEQUENCE STATE ("وخطوات التسجيل انت تجاهلتها انار رافعلك الصفحات بالترتيب")
   private onboardingStep: OnboardingStep = (() => {
@@ -863,6 +875,7 @@ class AppStateManager {
       });
       window.addEventListener('online', () => {
         void this.syncAfterNetworkReconnect();
+        void this.flushPendingAdminEmailRetries();
       });
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', () => {
@@ -9213,7 +9226,14 @@ class AppStateManager {
       category?: SupportMessageCategory;
       attachmentFile?: File | null;
     }
-  ): Promise<{ success: boolean; emailSent?: boolean; warningMessage?: string; errorMessage?: string }> {
+  ): Promise<{
+    success: boolean;
+    supportMessageId?: string;
+    emailSent?: boolean;
+    emailStatus?: AdminEmailDeliveryStatus;
+    warningMessage?: string;
+    errorMessage?: string;
+  }> {
     const cleanSubject = (subject || '').trim();
     const cleanMessage = (message || '').trim();
     if (!cleanSubject || !cleanMessage) {
@@ -9332,9 +9352,14 @@ class AppStateManager {
 
       this.lastSupportSubmittedAt = Date.now();
       this.lastSupportSubmissionKey = submissionKey;
+      if (res.data?.id && res.data.emailSent === false) {
+        this.enqueuePendingAdminEmailRetry('support', res.data.id);
+      }
       return {
         success: true,
+        supportMessageId: res.data?.id,
         emailSent: res.data?.emailSent,
+        emailStatus: res.data?.emailStatus,
         warningMessage: res.data?.warningMessage,
       };
     }
@@ -9460,6 +9485,266 @@ class AppStateManager {
     this.notify();
   }
 
+  private enqueuePendingAdminEmailRetry(kind: 'report' | 'support', recordId: string): void {
+    if (!recordId) return;
+    const exists = this.pendingAdminEmailRetries.some(
+      (item) => item.kind === kind && item.recordId === recordId
+    );
+    if (!exists) {
+      this.pendingAdminEmailRetries.push({ kind, recordId });
+    }
+  }
+
+  private removePendingAdminEmailRetry(kind: 'report' | 'support', recordId: string): void {
+    this.pendingAdminEmailRetries = this.pendingAdminEmailRetries.filter(
+      (item) => !(item.kind === kind && item.recordId === recordId)
+    );
+  }
+
+  public getPendingAdminEmailRetries(): Array<{ kind: 'report' | 'support'; recordId: string }> {
+    return [...this.pendingAdminEmailRetries];
+  }
+
+  public async retryPendingAdminNotification(
+    kind: 'report' | 'support',
+    recordId: string
+  ): Promise<{ emailSent: boolean; emailStatus: AdminEmailDeliveryStatus; warningMessage?: string }> {
+    if (!recordId || !this.canSyncToSupabase()) {
+      return {
+        emailSent: false,
+        emailStatus: 'failed',
+        warningMessage: 'تعذر إعادة إرسال الإشعار حالياً.',
+      };
+    }
+    if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
+      return {
+        emailSent: false,
+        emailStatus: 'failed',
+        warningMessage: 'لا يوجد اتصال بالإنترنت.',
+      };
+    }
+
+    if (
+      kind === 'report' &&
+      this.lastSubmittedReportNotice &&
+      this.lastSubmittedReportNotice.reportId === recordId
+    ) {
+      this.lastSubmittedReportNotice = {
+        ...this.lastSubmittedReportNotice,
+        isRetrying: true,
+      };
+      this.notify();
+    }
+
+    const res = await retryAdminEmailNotificationInSupabase(kind, recordId);
+
+    if (res.emailSent) {
+      this.removePendingAdminEmailRetry(kind, recordId);
+      if (kind === 'report') {
+        const match = this.reports.find((r) => r.id === recordId);
+        if (match) {
+          match.emailNotified = true;
+          match.emailStatus = 'sent';
+          match.emailLastError = undefined;
+          this.persistReports();
+        }
+        if (
+          this.lastSubmittedReportNotice &&
+          this.lastSubmittedReportNotice.reportId === recordId
+        ) {
+          this.lastSubmittedReportNotice = {
+            ...this.lastSubmittedReportNotice,
+            emailSent: true,
+            emailStatus: 'sent',
+            warningMessage: undefined,
+            isRetrying: false,
+          };
+        }
+      }
+    } else if (
+      kind === 'report' &&
+      this.lastSubmittedReportNotice &&
+      this.lastSubmittedReportNotice.reportId === recordId
+    ) {
+      this.lastSubmittedReportNotice = {
+        ...this.lastSubmittedReportNotice,
+        emailSent: false,
+        emailStatus: res.emailStatus,
+        warningMessage: res.warningMessage,
+        isRetrying: false,
+      };
+    }
+
+    this.notify();
+    return {
+      emailSent: res.emailSent,
+      emailStatus: res.emailStatus,
+      warningMessage: res.warningMessage,
+    };
+  }
+
+  public async flushPendingAdminEmailRetries(): Promise<void> {
+    if (!this.canSyncToSupabase() || this.pendingAdminEmailRetries.length === 0) return;
+    const queue = [...this.pendingAdminEmailRetries];
+    for (const item of queue) {
+      await this.retryPendingAdminNotification(item.kind, item.recordId);
+    }
+  }
+
+  public async submitReportAsync(
+    reason: ReportReason,
+    reasonLabel: string,
+    details: string,
+    options?: {
+      attachmentFile?: File | null;
+    }
+  ): Promise<{
+    success: boolean;
+    record?: ReportRecord | null;
+    emailSent?: boolean;
+    emailStatus?: AdminEmailDeliveryStatus;
+    warningMessage?: string;
+    errorMessage?: string;
+  }> {
+    if (!this.pendingReportTarget) {
+      return { success: false, errorMessage: 'لم يتم تحديد العنصر المبلّغ عنه.' };
+    }
+    if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
+      return { success: false, errorMessage: 'لا يوجد اتصال بالإنترنت' };
+    }
+
+    if (options?.attachmentFile) {
+      const check = validateUploadedFile(options.attachmentFile, 'image');
+      if (!check.valid) {
+        return {
+          success: false,
+          errorMessage: check.errorMessage || 'صيغة الصورة المرفقة مش مدعومة.',
+        };
+      }
+    }
+
+    const target = this.pendingReportTarget;
+    let attachmentPath: string | undefined;
+
+    if (this.canSyncToSupabase()) {
+      if (options?.attachmentFile) {
+        const compressed = await processImageFileForUpload(options.attachmentFile, {
+          maxDimension: 1280,
+          quality: 0.82,
+        });
+        if (!compressed.success) {
+          return {
+            success: false,
+            errorMessage: compressed.errorMessage || 'ماقدرناش نجهز لقطة الشاشة المرفقة.',
+          };
+        }
+        const converted = dataUrlToBlob(compressed.dataUrl);
+        const blob = converted?.blob || options.attachmentFile;
+        const mimeType = converted?.mimeType || options.attachmentFile.type || 'image/jpeg';
+        const uploadRes = await uploadReportAttachmentInSupabase({
+          userId: this.supabaseAuthUserId || this.user.id,
+          blob,
+          mimeType,
+          fileName: options.attachmentFile.name,
+        });
+        if (!uploadRes.success || !uploadRes.path) {
+          return {
+            success: false,
+            errorMessage: uploadRes.errorMessage || 'ماقدرناش نرفع لقطة الشاشة، جرب تاني.',
+          };
+        }
+        attachmentPath = uploadRes.path;
+      }
+
+      const draftRecord: ReportRecord = {
+        id: generateUuid(),
+        targetUserId: target.targetUserId,
+        targetUserName: target.targetUserName,
+        targetType: target.targetType,
+        petId: target.petId,
+        petName: target.petName,
+        conversationId: target.conversationId,
+        reportedMessageId: target.reportedMessageId,
+        attachmentPath,
+        reason,
+        reasonLabel,
+        details: details.trim(),
+        status: 'pending_review',
+        createdAt: new Date().toISOString(),
+      };
+
+      const res = await createReportInSupabase(this.user.id, draftRecord);
+      if (!res.success || !res.data) {
+        return {
+          success: false,
+          errorMessage: res.errorMessage || 'تعذر إرسال البلاغ، حاول مرة أخرى.',
+        };
+      }
+
+      const saved = res.data;
+      this.reports.unshift(saved);
+      this.persistReports();
+      this.persistOfflineSnapshotForCurrentUser();
+      this.pendingReportTarget = null;
+
+      if (!saved.emailSent) {
+        this.enqueuePendingAdminEmailRetry('report', saved.id);
+      }
+
+      this.lastSubmittedReportNotice = {
+        reportId: saved.id,
+        targetUserName: target.targetUserName,
+        reasonLabel,
+        emailSent: saved.emailSent,
+        emailStatus: saved.emailStatus,
+        warningMessage: saved.warningMessage,
+      };
+      this.notify();
+
+      return {
+        success: true,
+        record: saved,
+        emailSent: saved.emailSent,
+        emailStatus: saved.emailStatus,
+        warningMessage: saved.warningMessage,
+      };
+    }
+
+    const record: ReportRecord = {
+      id: generateUuid(),
+      targetUserId: target.targetUserId,
+      targetUserName: target.targetUserName,
+      targetType: target.targetType,
+      petId: target.petId,
+      petName: target.petName,
+      conversationId: target.conversationId,
+      reportedMessageId: target.reportedMessageId,
+      reason,
+      reasonLabel,
+      details: details.trim(),
+      status: 'pending_review',
+      createdAt: new Date().toISOString(),
+    };
+    this.reports.unshift(record);
+    this.persistReports();
+    if (this.canSyncToFirestore()) {
+      void syncReportToFirestore(record).catch((err) =>
+        console.warn('Firestore report sync skipped:', err)
+      );
+    }
+    this.pendingReportTarget = null;
+    this.lastSubmittedReportNotice = {
+      reportId: record.id,
+      targetUserName: target.targetUserName,
+      reasonLabel,
+    };
+    this.notify();
+    return {
+      success: true,
+      record,
+    };
+  }
+
   public submitReport(
     reason: ReportReason,
     reasonLabel: string,
@@ -9478,6 +9763,7 @@ class AppStateManager {
       petId: target.petId,
       petName: target.petName,
       conversationId: target.conversationId,
+      reportedMessageId: target.reportedMessageId,
       reason,
       reasonLabel,
       details: details.trim(),
@@ -9487,7 +9773,26 @@ class AppStateManager {
     this.reports.unshift(record);
     this.persistReports();
     if (this.canSyncToSupabase()) {
-      void createReportInSupabase(this.user.id, record);
+      void createReportInSupabase(this.user.id, record).then((res) => {
+        if (res.success && res.data) {
+          const idx = this.reports.findIndex((r) => r.id === record.id);
+          if (idx !== -1) {
+            this.reports[idx] = res.data;
+          }
+          if (!res.data.emailSent) {
+            this.enqueuePendingAdminEmailRetry('report', res.data.id);
+          }
+          this.lastSubmittedReportNotice = {
+            reportId: res.data.id,
+            targetUserName: target.targetUserName,
+            reasonLabel,
+            emailSent: res.data.emailSent,
+            emailStatus: res.data.emailStatus,
+            warningMessage: res.data.warningMessage,
+          };
+          this.notify();
+        }
+      });
       this.persistOfflineSnapshotForCurrentUser();
     } else if (this.canSyncToFirestore()) {
       void syncReportToFirestore(record).catch((err) =>
@@ -9496,14 +9801,24 @@ class AppStateManager {
     }
     this.pendingReportTarget = null;
     this.lastSubmittedReportNotice = {
+      reportId: record.id,
       targetUserName: target.targetUserName,
       reasonLabel,
+      emailStatus: this.canSyncToSupabase() ? 'pending' : undefined,
     };
     this.notify();
     return record;
   }
 
-  public getLastSubmittedReportNotice(): { targetUserName: string; reasonLabel: string } | null {
+  public getLastSubmittedReportNotice(): {
+    reportId?: string;
+    targetUserName: string;
+    reasonLabel: string;
+    emailSent?: boolean;
+    emailStatus?: AdminEmailDeliveryStatus;
+    warningMessage?: string;
+    isRetrying?: boolean;
+  } | null {
     return this.lastSubmittedReportNotice;
   }
 
