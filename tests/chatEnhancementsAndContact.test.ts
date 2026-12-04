@@ -157,12 +157,37 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     attachChatEvents();
 
     expect(host.querySelector('.chat-msg-edited-badge')?.textContent).toContain('تم التعديل');
-    const editBtn = host.querySelector<HTMLButtonElement>(`[data-edit-msg-id="${tailTextMsgId}"]`);
-    expect(editBtn).not.toBeNull();
-    // Other user's message has no edit button
-    expect(host.querySelector('[data-edit-msg-id="msg-other-text-2"]')).toBeNull();
+    // No visible static edit/delete/reply/copy buttons below bubbles
+    expect(host.querySelector('.chat-msg-edit-btn')).toBeNull();
+    expect(host.querySelector('.chat-msg-delete-btn')).toBeNull();
+    expect(host.querySelector('.chat-msg-reply-btn')).toBeNull();
+    expect(host.querySelector('.chat-msg-copy-btn')).toBeNull();
 
-    editBtn?.click();
+    // Opening options menu on other user's message must NOT include Edit or Delete
+    const otherMenuTrigger = host.querySelector<HTMLButtonElement>(
+      '.chat-msg-menu-trigger[data-msg-menu-id="msg-other-text-2"]'
+    );
+    expect(otherMenuTrigger).not.toBeNull();
+    otherMenuTrigger?.click();
+    let ctxMenu = document.getElementById('chat-msg-context-menu');
+    expect(ctxMenu).not.toBeNull();
+    expect(ctxMenu?.querySelector('[data-context-action="reply"]')).not.toBeNull();
+    expect(ctxMenu?.querySelector('[data-context-action="copy"]')).not.toBeNull();
+    expect(ctxMenu?.querySelector('[data-context-action="edit"]')).toBeNull();
+    expect(ctxMenu?.querySelector('[data-context-action="delete"]')).toBeNull();
+
+    // Opening options menu on own text message exposes Edit & Delete alongside Reply & Copy
+    const ownMenuTrigger = host.querySelector<HTMLButtonElement>(
+      `.chat-msg-menu-trigger[data-msg-menu-id="${tailTextMsgId}"]`
+    );
+    expect(ownMenuTrigger).not.toBeNull();
+    ownMenuTrigger?.click();
+    ctxMenu = document.getElementById('chat-msg-context-menu');
+    const editActionBtn = ctxMenu?.querySelector<HTMLButtonElement>('[data-context-action="edit"]');
+    expect(editActionBtn).not.toBeNull();
+    expect(ctxMenu?.querySelector('[data-context-action="delete"]')).not.toBeNull();
+
+    editActionBtn?.click();
     const editBar = document.getElementById('chat-edit-bar');
     const editInput = document.getElementById('chat-edit-input') as HTMLInputElement | null;
     expect(editBar).not.toBeNull();
@@ -581,9 +606,20 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     attachHeaderEvents();
     setupGlobalInteractions();
 
-    // Interactive, text, photo, gallery, and chat bubble elements must NOT trigger audio or paw trail
+    // No autoplay on boot/setup
+    expect(playSpy).not.toHaveBeenCalled();
+
+    const headerEl = host.querySelector('#main-header') as HTMLElement;
+    const headerRow1Empty = headerEl.querySelector('.justify-between') as HTMLElement;
+    const headerFilterRowEmpty = host.querySelector('#header-filter-row') as HTMLElement;
+    const notifBtn = host.querySelector('#header-notifications-btn') as HTMLButtonElement;
+    const filterBtn = host.querySelector('#filter-toggle-btn') as HTMLButtonElement;
+
+    // Interactive, header control buttons, text, photo, gallery, and chat bubble elements must NOT trigger audio or paw trail
     [
       otherBtn,
+      notifBtn,
+      filterBtn,
       textInput,
       petCard,
       petPhoto,
@@ -598,15 +634,27 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     expect(playSpy).not.toHaveBeenCalled();
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
 
-    // Logo click triggers very soft audio AND header navigation, with ZERO paw prints
+    // Logo click triggers clear yet gentle kitten audio AND header navigation, with ZERO paw prints
     const logoContainer = document.getElementById('header-logo-container');
     expect(logoContainer?.hasAttribute('data-meow-logo')).toBe(true);
     logoContainer?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 60, clientY: 40 }));
 
     expect(playSpy).toHaveBeenCalledTimes(1);
-    expect(createdAudios[0]?.volume).toBeLessThanOrEqual(0.1);
+    expect(createdAudios[0]?.volume).toBeGreaterThanOrEqual(0.3);
+    expect(createdAudios[0]?.volume).toBeLessThanOrEqual(0.5);
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
     expect(state.getCurrentTab()).toBe('mating');
+
+    // Empty-space click in top bar Row 1 & Row 2 filter bar spawns paw trails cleanly
+    headerRow1Empty.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 190, clientY: 28 }));
+    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(1);
+
+    vi.advanceTimersByTime(200);
+    headerFilterRowEmpty.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 210, clientY: 74 }));
+    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(2);
+
+    vi.advanceTimersByTime(650);
+    expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
 
     // Empty-space click in page AND empty space inside chat (next to bubble) spawn paw trails cleanly
     emptyBackdrop.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 120, clientY: 220 }));

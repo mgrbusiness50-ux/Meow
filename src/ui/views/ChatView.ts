@@ -59,6 +59,7 @@ let userIsNearBottom = true;
 let justSentMessageFlag = false;
 let contextMenuState: {
   msgId: string;
+  canReply: boolean;
   canEdit: boolean;
   canCopy: boolean;
   canDelete: boolean;
@@ -902,7 +903,7 @@ function renderReplyPreviewBarHtml(): string {
     return `<div id="chat-reply-preview-bar" class="hidden"></div>`;
   }
   return `
-    <div id="chat-reply-preview-bar" class="pointer-events-auto flex items-center justify-between gap-2.5 bg-[#FFF9E9]/98 dark:bg-[#27201B]/98 backdrop-blur-md border-2 border-brand-peachBorder dark:border-warm-darkBorder border-r-4 border-r-brand-orange rounded-2xl px-3.5 py-2 shadow-sm animate-fade-in">
+    <div id="chat-reply-preview-bar" class="pointer-events-auto mb-2 flex items-center justify-between gap-2.5 bg-[#FFF9E9]/98 dark:bg-[#27201B]/98 backdrop-blur-md border-2 border-brand-peachBorder dark:border-warm-darkBorder border-r-4 border-r-brand-orange rounded-2xl px-3.5 py-2 shadow-sm animate-fade-in">
       <div class="min-w-0 flex-1 text-right">
         <p class="text-[11px] font-black text-brand-orange m-0 truncate font-baloo">
           الرد على ${escapeHtml(activeReplyTarget.senderName || 'رسالة')}
@@ -929,7 +930,7 @@ function renderEditMessageBarHtml(): string {
   }
   const { text, isSaving, errorMessage } = editingMessageState;
   return `
-    <div id="chat-edit-bar" class="pointer-events-auto bg-[#FFF9E9]/98 dark:bg-[#27201B]/98 backdrop-blur-md border-2 border-brand-orange/80 dark:border-warm-darkBorder border-r-4 border-r-brand-orange rounded-2xl px-3.5 py-2.5 shadow-sm animate-fade-in space-y-2" dir="rtl">
+    <div id="chat-edit-bar" class="pointer-events-auto mb-2 bg-[#FFF9E9]/98 dark:bg-[#27201B]/98 backdrop-blur-md border-2 border-brand-orange/80 dark:border-warm-darkBorder border-r-4 border-r-brand-orange rounded-2xl px-3.5 py-2.5 shadow-sm animate-fade-in space-y-2" dir="rtl">
       <div class="flex items-center justify-between gap-2">
         <span class="inline-flex items-center gap-1.5 text-[11px] font-black text-brand-orange font-baloo">
           <i class="fa-solid fa-pen text-[10px]"></i>
@@ -1094,242 +1095,202 @@ function renderChatMessagesListHtml(
                 : `<span class="text-white/80 text-xs" title="تم الإرسال"><i class="fa-solid fa-check"></i></span>`
         : '';
 
-      return `
-        ${unreadDividerHtml}
-        <div class="flex flex-col ${isUser ? 'items-end' : 'items-start'} ${isGrouped ? 'mt-0.5' : 'mt-2.5'} transition-all group" data-msg-id="${escapeAttr(msg.id)}">
-          <div class="relative max-w-[86%] sm:max-w-[80%] px-4 py-2.5 shadow-sm text-right ${bubbleClass} ${
+      const menuTriggerBtnHtml = !isDeleted
+        ? `
+          <button
+            type="button"
+            data-msg-menu-id="${escapeAttr(msg.id)}"
+            class="chat-msg-menu-trigger w-6 h-6 rounded-full text-brand-subtleGray/70 dark:text-[#A89F91]/80 hover:text-brand-orange hover:bg-white/75 dark:hover:bg-[#27201B]/80 flex items-center justify-center transition cursor-pointer shrink-0 active:scale-90"
+            title="خيارات الرسالة"
+            aria-label="خيارات الرسالة"
+          >
+            <i class="fa-solid fa-chevron-down text-[10px]"></i>
+          </button>
+        `
+        : '';
+
+      const bubbleInnerHtml = `
+        <div
+          ${!isDeleted ? `data-msg-bubble-id="${escapeAttr(msg.id)}"` : ''}
+          class="chat-msg-bubble relative min-w-0 px-4 py-2.5 shadow-sm text-right ${bubbleClass} ${
             isSearchHit ? 'meow-chat-search-hit ring-2 ring-amber-300' : ''
-          }">
-            ${
-              !isDeleted && msg.replyTo
-                ? `
-                  <button
-                    type="button"
-                    data-jump-reply-id="${escapeAttr(msg.replyTo.messageId)}"
-                    class="chat-reply-quote-jump w-full text-right mb-2 px-2.5 py-1.5 rounded-xl border-r-4 ${
-                      isUser
-                        ? 'bg-black/15 border-r-white/90 text-white/95'
-                        : 'bg-[#FFF5EA] dark:bg-[#1E1713] border-r-brand-orange text-brand-dark dark:text-[#EFE6DD]'
-                    } block cursor-pointer"
-                  >
-                    <p class="text-[10px] font-black m-0 truncate font-baloo">${escapeHtml(msg.replyTo.senderName || 'رسالة')}</p>
-                    <p class="text-[11px] font-semibold opacity-90 m-0 truncate">${escapeHtml(msg.replyTo.text || '')}</p>
-                  </button>
-                `
-                : ''
-            }
-
-            ${
-              isDeleted
-                ? `
-                  <p class="text-xs sm:text-sm font-bold italic opacity-75 m-0 flex items-center gap-1.5 font-baloo">
-                    <i class="fa-solid fa-ban text-xs"></i>
-                    <span>اتمسحت الرسالة دي</span>
-                  </p>
-                `
-                : `
-                  ${
-                    msg.type === 'text' || !msg.type
-                      ? `
-                        <p class="text-[15px] sm:text-base font-bold leading-[1.6] m-0 break-words font-baloo select-text">
-                          ${formatMessageTextWithLinks(msg.text || '', isUser)}
-                        </p>
-                      `
-                      : ''
-                  }
-
-                  ${
-                    msg.type === 'image' && msg.fileUrl
-                      ? `
-                        <div class="rounded-xl overflow-hidden mb-1.5 border ${isUser ? 'border-white/25' : 'border-brand-peachBorder/40'}">
-                          <img 
-                            src="${escapeAttr(safeImgUrl)}" 
-                            alt="صورة مرفقة" 
-                            loading="lazy"
-                            decoding="async"
-                            data-chat-image-preview="${escapeAttr(safeImgUrl)}"
-                            data-chat-image-msg-id="${escapeAttr(msg.id)}"
-                            class="chat-msg-image-preview w-full max-h-60 object-cover cursor-pointer hover:opacity-95 transition" 
-                          />
-                        </div>
-                        ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed select-text">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
-                      `
-                      : ''
-                  }
-
-                  ${
-                    msg.type === 'video' && safeVideoUrl
-                      ? `
-                        <div class="rounded-xl overflow-hidden mb-1.5 border ${isUser ? 'border-white/25' : 'border-brand-peachBorder/40'} bg-black">
-                          <video
-                            controls
-                            playsinline
-                            preload="metadata"
-                            data-chat-video-msg-id="${escapeAttr(msg.id)}"
-                            src="${escapeAttr(safeVideoUrl)}"
-                            class="chat-msg-video-player w-full max-h-64 bg-black rounded-xl"
-                          ></video>
-                        </div>
-                        ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed select-text">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
-                      `
-                      : ''
-                  }
-
-                  ${
-                    msg.type === 'file'
-                      ? `
-                        <div class="flex items-center gap-2.5 p-2 rounded-xl ${isUser ? 'bg-black/15 border border-white/20' : 'bg-black/5 dark:bg-white/5 border border-brand-peachBorder/40'} mb-1">
-                          <div class="w-9 h-9 rounded-lg ${isUser ? 'bg-white/20 text-white' : 'bg-brand-orange/20 text-brand-orange'} flex items-center justify-center shrink-0">
-                            <i class="fa-solid fa-file-lines text-base"></i>
-                          </div>
-                          <div class="min-w-0 flex-1 text-right">
-                            <p class="text-xs font-black truncate m-0 font-baloo">${escapeHtml(msg.fileName || 'ملف مرفق')}</p>
-                            <span class="text-[10px] ${isUser ? 'text-white/80' : 'text-brand-subtleGray'} font-bold">${escapeHtml(msg.fileSize || 'ملف')}</span>
-                          </div>
-                          ${
-                            safeDownloadUrl
-                              ? `
-                                <a href="${escapeAttr(safeDownloadUrl)}" download="${escapeAttr(msg.fileName || 'meow_file')}" rel="noopener noreferrer" class="w-9 h-9 rounded-full ${isUser ? 'bg-white text-brand-orange' : 'bg-brand-orange text-white'} flex items-center justify-center text-xs shrink-0 active:scale-90 transition" title="تحميل">
-                                  <i class="fa-solid fa-download"></i>
-                                </a>
-                              `
-                              : ''
-                          }
-                        </div>
-                        ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed select-text">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
-                      `
-                      : ''
-                  }
-
-                  ${
-                    msg.type === 'audio'
-                      ? `
-                        <div class="flex items-center gap-3 py-1 min-w-[200px]" data-audio-msg="${escapeAttr(msg.id)}">
-                          <button
-                            type="button"
-                            class="play-audio-msg-btn w-10 h-10 rounded-full ${isUser ? 'bg-white text-brand-orange' : 'bg-brand-orange text-white'} flex items-center justify-center shrink-0 shadow-soft active:scale-90 transition cursor-pointer"
-                            data-audio-url="${escapeAttr(safeAudioUrl)}"
-                            data-msg-id="${escapeAttr(msg.id)}"
-                            aria-label="تشغيل الرسالة الصوتية"
-                          >
-                            <i class="fa-solid ${isPlayingThisAudio ? 'fa-pause' : 'fa-play ml-0.5'} text-sm"></i>
-                          </button>
-                          <div class="flex-1 flex flex-col gap-1 min-w-0">
-                            <div class="flex items-center gap-0.5 h-6">
-                              <span class="w-1 h-3 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
-                              <span class="w-1 h-5 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
-                              <span class="w-1 h-2 ${isUser ? 'bg-white/75' : 'bg-brand-orange/70'} rounded-full"></span>
-                              <span class="w-1 h-6 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
-                              <span class="w-1 h-4 ${isUser ? 'bg-white/70' : 'bg-brand-orange/60'} rounded-full"></span>
-                              <span class="w-1 h-3 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
-                              <span class="w-1 h-5 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
-                              <span class="w-1 h-2 ${isUser ? 'bg-white/80' : 'bg-brand-orange/80'} rounded-full"></span>
-                              <span class="w-1 h-4 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
-                              <span class="w-1 h-5 ${isUser ? 'bg-white/75' : 'bg-brand-orange/70'} rounded-full"></span>
-                              <span class="w-1 h-3 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
-                            </div>
-                            <span class="text-[10px] font-mono font-bold ${isUser ? 'text-white/85' : 'text-brand-subtleGray dark:text-[#A89F91]'}">
-                              ${msg.audioDuration ? `0:${msg.audioDuration.toString().padStart(2, '0')}` : '0:07'}
-                            </span>
-                          </div>
-                        </div>
-                      `
-                      : ''
-                  }
-
-                  ${
-                    msg.type === 'sticker'
-                      ? `
-                        <div class="flex flex-col items-center justify-center py-1.5 px-1.5 select-none">
-                          ${
-                            msg.stickerUrl
-                              ? `<img src="${escapeAttr(safeStickerUrl)}" alt="استيكر" decoding="async" class="max-w-[145px] max-h-[145px] object-contain drop-shadow-md rounded-2xl hover:scale-105 transition-transform" />`
-                              : `<span class="text-6xl sm:text-7xl filter drop-shadow-md inline-block">${escapeHtml(msg.stickerEmoji || '🐾')}</span>`
-                          }
-                          <span class="mt-1.5 px-3 py-0.5 rounded-full ${isUser ? 'bg-white/20 text-white border border-white/25' : 'bg-brand-orange/15 text-brand-orange border border-brand-orange/20'} text-[10px] font-black font-baloo shadow-sm">
-                            ${escapeHtml(msg.stickerTitle || 'ملصق مخصص')}
-                          </span>
-                        </div>
-                      `
-                      : ''
-                  }
-                `
-            }
-
-            <!-- Timestamp & Status Ticks -->
-            <div class="flex items-center justify-end gap-1.5 mt-1 -mb-0.5 text-[11px] ${isUser ? 'text-white/85' : 'text-brand-subtleGray dark:text-[#A89F91]'} font-bold select-none">
-              ${
-                msg.editedAt && !isDeleted
-                  ? '<span class="chat-msg-edited-badge text-[10px] opacity-85">تم التعديل •</span>'
-                  : ''
-              }
-              <span>${escapeHtml(msg.timestamp)}</span>
-              ${statusIndicatorHtml}
-            </div>
-          </div>
-
+          } ${!isDeleted ? 'cursor-pointer' : ''}"
+        >
           ${
-            !isDeleted
+            !isDeleted && msg.replyTo
               ? `
-                <div class="flex items-center gap-1.5 mt-1 px-1 opacity-85">
-                  <button
-                    type="button"
-                    data-reply-msg-id="${escapeAttr(msg.id)}"
-                    class="chat-msg-reply-btn w-7 h-7 rounded-full bg-white/85 dark:bg-[#27201B]/85 border border-brand-peachBorder/60 dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD] hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90"
-                    title="رد على الرسالة"
-                    aria-label="رد على الرسالة"
-                  >
-                    <i class="fa-solid fa-reply text-[11px]"></i>
-                  </button>
-                  ${
-                    msg.text
-                      ? `
-                        <button
-                          type="button"
-                          data-copy-msg-id="${escapeAttr(msg.id)}"
-                          class="chat-msg-copy-btn w-7 h-7 rounded-full bg-white/85 dark:bg-[#27201B]/85 border border-brand-peachBorder/60 dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD] hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90"
-                          title="نسخ النص"
-                          aria-label="نسخ النص"
-                        >
-                          <i class="fa-regular fa-copy text-[11px]"></i>
-                        </button>
-                      `
-                      : ''
-                  }
-                  ${
-                    canEdit
-                      ? `
-                        <button
-                          type="button"
-                          data-edit-msg-id="${escapeAttr(msg.id)}"
-                          class="chat-msg-edit-btn w-7 h-7 rounded-full bg-white/85 dark:bg-[#27201B]/85 border border-brand-peachBorder/60 dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD] hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90"
-                          title="تعديل"
-                          aria-label="تعديل الرسالة"
-                        >
-                          <i class="fa-solid fa-pen text-[11px]"></i>
-                        </button>
-                      `
-                      : ''
-                  }
-                  ${
+                <button
+                  type="button"
+                  data-jump-reply-id="${escapeAttr(msg.replyTo.messageId)}"
+                  class="chat-reply-quote-jump w-full text-right mb-2 px-2.5 py-1.5 rounded-xl border-r-4 ${
                     isUser
-                      ? `
-                        <button
-                          type="button"
-                          data-delete-msg-id="${escapeAttr(msg.id)}"
-                          class="chat-msg-delete-btn w-7 h-7 rounded-full bg-white/85 dark:bg-[#27201B]/85 border border-red-200/70 dark:border-red-900/60 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center transition cursor-pointer active:scale-90"
-                          title="مسح الرسالة"
-                          aria-label="مسح الرسالة"
-                        >
-                          <i class="fa-solid fa-trash-can text-[11px]"></i>
-                        </button>
-                      `
-                      : ''
-                  }
-                </div>
+                      ? 'bg-black/15 border-r-white/90 text-white/95'
+                      : 'bg-[#FFF5EA] dark:bg-[#1E1713] border-r-brand-orange text-brand-dark dark:text-[#EFE6DD]'
+                  } block cursor-pointer"
+                >
+                  <p class="text-[10px] font-black m-0 truncate font-baloo">${escapeHtml(msg.replyTo.senderName || 'رسالة')}</p>
+                  <p class="text-[11px] font-semibold opacity-90 m-0 truncate">${escapeHtml(msg.replyTo.text || '')}</p>
+                </button>
               `
               : ''
           }
+
+          ${
+            isDeleted
+              ? `
+                <p class="text-xs sm:text-sm font-bold italic opacity-75 m-0 flex items-center gap-1.5 font-baloo">
+                  <i class="fa-solid fa-ban text-xs"></i>
+                  <span>اتمسحت الرسالة دي</span>
+                </p>
+              `
+              : `
+                ${
+                  msg.type === 'text' || !msg.type
+                    ? `
+                      <p class="text-[15px] sm:text-base font-bold leading-[1.6] m-0 break-words font-baloo select-text">
+                        ${formatMessageTextWithLinks(msg.text || '', isUser)}
+                      </p>
+                    `
+                    : ''
+                }
+
+                ${
+                  msg.type === 'image' && msg.fileUrl
+                    ? `
+                      <div class="rounded-xl overflow-hidden mb-1.5 border ${isUser ? 'border-white/25' : 'border-brand-peachBorder/40'}">
+                        <img 
+                          src="${escapeAttr(safeImgUrl)}" 
+                          alt="صورة مرفقة" 
+                          loading="lazy"
+                          decoding="async"
+                          data-chat-image-preview="${escapeAttr(safeImgUrl)}"
+                          data-chat-image-msg-id="${escapeAttr(msg.id)}"
+                          class="chat-msg-image-preview w-full max-h-60 object-cover cursor-pointer hover:opacity-95 transition" 
+                        />
+                      </div>
+                      ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed select-text">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
+                    `
+                    : ''
+                }
+
+                ${
+                  msg.type === 'video' && safeVideoUrl
+                    ? `
+                      <div class="rounded-xl overflow-hidden mb-1.5 border ${isUser ? 'border-white/25' : 'border-brand-peachBorder/40'} bg-black">
+                        <video
+                          controls
+                          playsinline
+                          preload="metadata"
+                          data-chat-video-msg-id="${escapeAttr(msg.id)}"
+                          src="${escapeAttr(safeVideoUrl)}"
+                          class="chat-msg-video-player w-full max-h-64 bg-black rounded-xl"
+                        ></video>
+                      </div>
+                      ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed select-text">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
+                    `
+                    : ''
+                }
+
+                ${
+                  msg.type === 'file'
+                    ? `
+                      <div class="flex items-center gap-2.5 p-2 rounded-xl ${isUser ? 'bg-black/15 border border-white/20' : 'bg-black/5 dark:bg-white/5 border border-brand-peachBorder/40'} mb-1">
+                        <div class="w-9 h-9 rounded-lg ${isUser ? 'bg-white/20 text-white' : 'bg-brand-orange/20 text-brand-orange'} flex items-center justify-center shrink-0">
+                          <i class="fa-solid fa-file-lines text-base"></i>
+                        </div>
+                        <div class="min-w-0 flex-1 text-right">
+                          <p class="text-xs font-black truncate m-0 font-baloo">${escapeHtml(msg.fileName || 'ملف مرفق')}</p>
+                          <span class="text-[10px] ${isUser ? 'text-white/80' : 'text-brand-subtleGray'} font-bold">${escapeHtml(msg.fileSize || 'ملف')}</span>
+                        </div>
+                        ${
+                          safeDownloadUrl
+                            ? `
+                              <a href="${escapeAttr(safeDownloadUrl)}" download="${escapeAttr(msg.fileName || 'meow_file')}" rel="noopener noreferrer" class="w-9 h-9 rounded-full ${isUser ? 'bg-white text-brand-orange' : 'bg-brand-orange text-white'} flex items-center justify-center text-xs shrink-0 active:scale-90 transition" title="تحميل">
+                                <i class="fa-solid fa-download"></i>
+                              </a>
+                            `
+                            : ''
+                        }
+                      </div>
+                      ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed select-text">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
+                    `
+                    : ''
+                }
+
+                ${
+                  msg.type === 'audio'
+                    ? `
+                      <div class="flex items-center gap-3 py-1 min-w-[200px]" data-audio-msg="${escapeAttr(msg.id)}">
+                        <button
+                          type="button"
+                          class="play-audio-msg-btn w-10 h-10 rounded-full ${isUser ? 'bg-white text-brand-orange' : 'bg-brand-orange text-white'} flex items-center justify-center shrink-0 shadow-soft active:scale-90 transition cursor-pointer"
+                          data-audio-url="${escapeAttr(safeAudioUrl)}"
+                          data-msg-id="${escapeAttr(msg.id)}"
+                          aria-label="تشغيل الرسالة الصوتية"
+                        >
+                          <i class="fa-solid ${isPlayingThisAudio ? 'fa-pause' : 'fa-play ml-0.5'} text-sm"></i>
+                        </button>
+                        <div class="flex-1 flex flex-col gap-1 min-w-0">
+                          <div class="flex items-center gap-0.5 h-6">
+                            <span class="w-1 h-3 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
+                            <span class="w-1 h-5 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
+                            <span class="w-1 h-2 ${isUser ? 'bg-white/75' : 'bg-brand-orange/70'} rounded-full"></span>
+                            <span class="w-1 h-6 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
+                            <span class="w-1 h-4 ${isUser ? 'bg-white/70' : 'bg-brand-orange/60'} rounded-full"></span>
+                            <span class="w-1 h-3 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
+                            <span class="w-1 h-5 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
+                            <span class="w-1 h-2 ${isUser ? 'bg-white/80' : 'bg-brand-orange/80'} rounded-full"></span>
+                            <span class="w-1 h-4 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
+                            <span class="w-1 h-5 ${isUser ? 'bg-white/75' : 'bg-brand-orange/70'} rounded-full"></span>
+                            <span class="w-1 h-3 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
+                          </div>
+                          <span class="text-[10px] font-mono font-bold ${isUser ? 'text-white/85' : 'text-brand-subtleGray dark:text-[#A89F91]'}">
+                            ${msg.audioDuration ? `0:${msg.audioDuration.toString().padStart(2, '0')}` : '0:07'}
+                          </span>
+                        </div>
+                      </div>
+                    `
+                    : ''
+                }
+
+                ${
+                  msg.type === 'sticker'
+                    ? `
+                      <div class="flex flex-col items-center justify-center py-1.5 px-1.5 select-none">
+                        ${
+                          msg.stickerUrl
+                            ? `<img src="${escapeAttr(safeStickerUrl)}" alt="استيكر" decoding="async" class="max-w-[145px] max-h-[145px] object-contain drop-shadow-md rounded-2xl hover:scale-105 transition-transform" />`
+                            : `<span class="text-6xl sm:text-7xl filter drop-shadow-md inline-block">${escapeHtml(msg.stickerEmoji || '🐾')}</span>`
+                        }
+                        <span class="mt-1.5 px-3 py-0.5 rounded-full ${isUser ? 'bg-white/20 text-white border border-white/25' : 'bg-brand-orange/15 text-brand-orange border border-brand-orange/20'} text-[10px] font-black font-baloo shadow-sm">
+                          ${escapeHtml(msg.stickerTitle || 'ملصق مخصص')}
+                        </span>
+                      </div>
+                    `
+                    : ''
+                }
+              `
+          }
+
+          <!-- Timestamp & Status Ticks -->
+          <div class="flex items-center justify-end gap-1.5 mt-1 -mb-0.5 text-[11px] ${isUser ? 'text-white/85' : 'text-brand-subtleGray dark:text-[#A89F91]'} font-bold select-none">
+            ${
+              msg.editedAt && !isDeleted
+                ? '<span class="chat-msg-edited-badge text-[10px] opacity-85">تم التعديل •</span>'
+                : ''
+            }
+            <span>${escapeHtml(msg.timestamp)}</span>
+            ${statusIndicatorHtml}
+          </div>
+        </div>
+      `;
+
+      return `
+        ${unreadDividerHtml}
+        <div class="flex flex-col ${isUser ? 'items-end' : 'items-start'} ${isGrouped ? 'mt-0.5' : 'mt-2.5'} transition-all group" data-msg-id="${escapeAttr(msg.id)}">
+          <div class="flex items-center gap-1 max-w-[92%] sm:max-w-[84%]">
+            ${isUser ? `${menuTriggerBtnHtml}${bubbleInnerHtml}` : `${bubbleInnerHtml}${menuTriggerBtnHtml}`}
+          </div>
         </div>
       `;
     })
@@ -1587,7 +1548,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
 
   return `
     <!-- WhatsApp-Style Chat Room (Meow Warm Theme) - Full Screen without Taskbar -->
-    <div id="active-chat-room" data-conv-id="${escapeAttr(conv.id)}" class="fixed inset-0 z-50 bg-[#FAF4ED] dark:bg-[#1A1512] flex flex-col w-full max-w-md mx-auto shadow-2xl h-[100dvh] overflow-hidden" dir="rtl">
+    <div id="active-chat-room" data-conv-id="${escapeAttr(conv.id)}" class="fixed inset-0 z-50 bg-[#FAF4ED] dark:bg-[#1A1512] flex flex-col w-full max-w-md mx-auto shadow-2xl overflow-hidden" dir="rtl">
       
       <!-- Top WhatsApp Header (Clean & Warm, Larger & Clear) -->
       <header class="shrink-0 bg-[#FFF9E9] dark:bg-[#27201B] border-b-2 border-brand-peachBorder/70 dark:border-warm-darkBorder px-3.5 sm:px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between shadow-sm z-30">
@@ -1833,29 +1794,93 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
           : ''
       }
 
-      <!-- Messages Body (Bubble layout with calm pet line-art backdrop) -->
-      <div class="relative flex-1 min-h-0 flex flex-col">
-        <div 
-          id="chat-messages-container" 
-          class="flex-1 overflow-y-auto px-3.5 pt-2.5 pb-6 space-y-2 overscroll-contain bg-[#FAF4ED] dark:bg-[#1A1512]"
-          style="${CHAT_PAW_BACKDROP_STYLE}"
-        >
-          ${renderPinnedPrivacyNoticeHtml(pinnedPrivacyMsg)}
-          <div id="chat-messages-list" class="space-y-2">
-            ${renderChatMessagesListHtml(conv, pinnedPrivacyMsg?.id)}
+      <!-- Messages Body + Overlays sharing seamless wallpaper right down to the flush composer bar -->
+      <div
+        id="chat-room-body"
+        class="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-[#FAF4ED] dark:bg-[#1A1512]"
+        style="${CHAT_PAW_BACKDROP_STYLE}"
+      >
+        <div class="relative flex-1 min-h-0 flex flex-col">
+          <div 
+            id="chat-messages-container" 
+            class="flex-1 overflow-y-auto px-3.5 pt-2.5 pb-4 space-y-2 overscroll-contain bg-transparent"
+          >
+            ${renderPinnedPrivacyNoticeHtml(pinnedPrivacyMsg)}
+            <div id="chat-messages-list" class="space-y-2">
+              ${renderChatMessagesListHtml(conv, pinnedPrivacyMsg?.id)}
+            </div>
           </div>
+
+          <button
+            id="chat-scroll-to-bottom-btn"
+            type="button"
+            aria-label="النزول لآخر الرسائل"
+            class="${
+              userIsNearBottom ? 'hidden' : 'flex'
+            } absolute bottom-3 left-3 z-20 w-10 h-10 rounded-full bg-white/95 dark:bg-[#27201B]/95 border-2 border-brand-orange text-brand-orange shadow-lg items-center justify-center cursor-pointer transition active:scale-90"
+          >
+            <i class="fa-solid fa-chevron-down text-sm"></i>
+          </button>
         </div>
 
-        <button
-          id="chat-scroll-to-bottom-btn"
-          type="button"
-          aria-label="النزول لآخر الرسائل"
-          class="${
-            userIsNearBottom ? 'hidden' : 'flex'
-          } absolute bottom-3 left-3 z-20 w-10 h-10 rounded-full bg-white/95 dark:bg-[#27201B]/95 border-2 border-brand-orange text-brand-orange shadow-lg items-center justify-center cursor-pointer transition active:scale-90"
-        >
-          <i class="fa-solid fa-chevron-down text-sm"></i>
-        </button>
+        <div id="chat-composer-overlays" class="shrink-0 px-3 z-40 pointer-events-none flex flex-col">
+          <div id="chat-edit-bar-slot">${renderEditMessageBarHtml()}</div>
+          <div id="chat-reply-preview-slot">${renderReplyPreviewBarHtml()}</div>
+
+          <!-- WhatsApp-Inspired Voice Recording Bar -->
+          <div 
+            id="recording-ui-bar" 
+            class="hidden pointer-events-auto mb-2 bg-[#FFF9E9]/98 dark:bg-[#27201B]/98 backdrop-blur-md border-2 border-brand-orange rounded-[26px] px-3.5 py-2.5 items-center justify-between gap-2.5 shadow-sm animate-slide-up"
+          >
+            <button 
+              id="cancel-recording-btn" 
+              type="button" 
+              class="w-10 h-10 rounded-full bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 text-red-600 flex items-center justify-center text-base hover:bg-red-100 transition cursor-pointer active:scale-90 shrink-0"
+              title="إلغاء التسجيل"
+              aria-label="إلغاء التسجيل"
+            >
+              <i class="fa-solid fa-trash-can"></i>
+            </button>
+
+            <div class="flex-1 min-w-0 flex items-center justify-center gap-2.5 px-1">
+              <span class="relative flex h-2.5 w-2.5 shrink-0">
+                <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75"></span>
+                <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600"></span>
+              </span>
+              <span id="recording-live-timer" class="font-mono text-sm font-black text-brand-dark dark:text-white shrink-0">00:00</span>
+              <div class="flex items-center gap-1 h-6 overflow-hidden" aria-hidden="true">
+                <span class="meow-rec-wave-bar w-1 h-4 rounded-full bg-brand-orange" style="animation-delay:0s;"></span>
+                <span class="meow-rec-wave-bar w-1 h-5 rounded-full bg-brand-orange/85" style="animation-delay:0.12s;"></span>
+                <span class="meow-rec-wave-bar w-1 h-3 rounded-full bg-brand-orange" style="animation-delay:0.24s;"></span>
+                <span class="meow-rec-wave-bar w-1 h-6 rounded-full bg-brand-orange/90" style="animation-delay:0.36s;"></span>
+                <span class="meow-rec-wave-bar w-1 h-3.5 rounded-full bg-brand-orange" style="animation-delay:0.48s;"></span>
+                <span class="meow-rec-wave-bar w-1 h-5 rounded-full bg-brand-orange/80" style="animation-delay:0.6s;"></span>
+                <span class="meow-rec-wave-bar w-1 h-4 rounded-full bg-brand-orange" style="animation-delay:0.18s;"></span>
+                <span class="meow-rec-wave-bar w-1 h-6 rounded-full bg-brand-orange/90" style="animation-delay:0.32s;"></span>
+                <span class="meow-rec-wave-bar w-1 h-3 rounded-full bg-brand-orange/75" style="animation-delay:0.44s;"></span>
+              </div>
+            </div>
+
+            <button 
+              id="send-recording-btn" 
+              type="button" 
+              class="h-10 px-4 rounded-full bg-brand-orange text-white text-xs font-black flex items-center gap-1.5 shadow-soft hover:bg-brand-orangeHover transition cursor-pointer font-baloo active:scale-90 shrink-0"
+              title="إرسال الرسالة الصوتية"
+              aria-label="إرسال الرسالة الصوتية"
+            >
+              <span>إرسال</span>
+              <i class="fa-solid fa-check"></i>
+            </button>
+          </div>
+
+          <!-- Floating Bubble Sticker Drawer -->
+          <div 
+            id="chat-stickers-drawer" 
+            class="${isStickersOpen ? 'flex' : 'hidden'} pointer-events-auto mb-2 flex-col bg-[#FAF4ED]/98 dark:bg-[#221B17]/98 backdrop-blur-md border-2 border-brand-peachBorder dark:border-warm-darkBorder rounded-[26px] h-72 sm:h-80 transition-all overflow-hidden shadow-sm"
+          >
+            ${renderStickersDrawerInnerHtml()}
+          </div>
+        </div>
       </div>
 
       <!-- Hidden Real File Picker for Attachments -->
@@ -1875,121 +1900,60 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
         multiple
       />
 
-      <!-- Detached Floating Bubble Composer & Floating Audio/Sticker Drawers -->
-      <footer class="shrink-0 px-3 pt-1.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] z-40 pointer-events-none flex flex-col gap-2 bg-transparent">
-        <div id="chat-edit-bar-slot">
-          ${renderEditMessageBarHtml()}
-        </div>
-        <div id="chat-reply-preview-slot">
-          ${renderReplyPreviewBarHtml()}
-        </div>
-
-        <!-- WhatsApp-Inspired Voice Recording Bar -->
-        <div 
-          id="recording-ui-bar" 
-          class="hidden pointer-events-auto bg-[#FFF9E9]/98 dark:bg-[#27201B]/98 backdrop-blur-md border-2 border-brand-orange rounded-[30px] px-3.5 py-2.5 items-center justify-between gap-2.5 shadow-nav animate-slide-up"
+      <!-- Flush Warm Meow Composer Bar (Zero bottom dark strip or empty gap) -->
+      <div
+        id="chat-composer-bar"
+        class="shrink-0 z-40 bg-[#FFF9E9] dark:bg-[#27201B] border-t-2 border-brand-peachBorder/70 dark:border-warm-darkBorder px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center gap-2"
+      >
+        <button
+          id="chat-attachment-btn"
+          type="button"
+          class="w-11 h-11 rounded-full bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-brand-orange hover:bg-brand-orange hover:text-white flex items-center justify-center text-lg transition-all active:scale-90 cursor-pointer shadow-xs shrink-0"
+          title="إرفاق صورة أو ملف"
+          aria-label="إرفاق ملف"
         >
-          <button 
-            id="cancel-recording-btn" 
-            type="button" 
-            class="w-10 h-10 rounded-full bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 text-red-600 flex items-center justify-center text-base hover:bg-red-100 transition cursor-pointer active:scale-90 shrink-0"
-            title="إلغاء التسجيل"
-            aria-label="إلغاء التسجيل"
-          >
-            <i class="fa-solid fa-trash-can"></i>
-          </button>
+          <i class="fa-solid fa-paperclip"></i>
+        </button>
 
-          <div class="flex-1 min-w-0 flex items-center justify-center gap-2.5 px-1">
-            <span class="relative flex h-2.5 w-2.5 shrink-0">
-              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75"></span>
-              <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600"></span>
-            </span>
-            <span id="recording-live-timer" class="font-mono text-sm font-black text-brand-dark dark:text-white shrink-0">00:00</span>
-            <div class="flex items-center gap-1 h-6 overflow-hidden" aria-hidden="true">
-              <span class="meow-rec-wave-bar w-1 h-4 rounded-full bg-brand-orange" style="animation-delay:0s;"></span>
-              <span class="meow-rec-wave-bar w-1 h-5 rounded-full bg-brand-orange/85" style="animation-delay:0.12s;"></span>
-              <span class="meow-rec-wave-bar w-1 h-3 rounded-full bg-brand-orange" style="animation-delay:0.24s;"></span>
-              <span class="meow-rec-wave-bar w-1 h-6 rounded-full bg-brand-orange/90" style="animation-delay:0.36s;"></span>
-              <span class="meow-rec-wave-bar w-1 h-3.5 rounded-full bg-brand-orange" style="animation-delay:0.48s;"></span>
-              <span class="meow-rec-wave-bar w-1 h-5 rounded-full bg-brand-orange/80" style="animation-delay:0.6s;"></span>
-              <span class="meow-rec-wave-bar w-1 h-4 rounded-full bg-brand-orange" style="animation-delay:0.18s;"></span>
-              <span class="meow-rec-wave-bar w-1 h-6 rounded-full bg-brand-orange/90" style="animation-delay:0.32s;"></span>
-              <span class="meow-rec-wave-bar w-1 h-3 rounded-full bg-brand-orange/75" style="animation-delay:0.44s;"></span>
-            </div>
-          </div>
-
-          <button 
-            id="send-recording-btn" 
-            type="button" 
-            class="h-10 px-4 rounded-full bg-brand-orange text-white text-xs font-black flex items-center gap-1.5 shadow-soft hover:bg-brand-orangeHover transition cursor-pointer font-baloo active:scale-90 shrink-0"
-            title="إرسال الرسالة الصوتية"
-            aria-label="إرسال الرسالة الصوتية"
-          >
-            <span>إرسال</span>
-            <i class="fa-solid fa-check"></i>
-          </button>
-        </div>
-
-        <!-- Floating Bubble Sticker Drawer -->
-        <div 
-          id="chat-stickers-drawer" 
-          class="${isStickersOpen ? 'flex' : 'hidden'} pointer-events-auto flex-col bg-[#FAF4ED]/98 dark:bg-[#221B17]/98 backdrop-blur-md border-2 border-brand-peachBorder dark:border-warm-darkBorder rounded-[30px] h-72 sm:h-80 transition-all overflow-hidden shadow-nav"
+        <button
+          id="chat-stickers-btn"
+          type="button"
+          class="relative w-11 h-11 rounded-full bg-white dark:bg-[#342A24] border-2 ${
+            isStickersOpen
+              ? 'border-brand-orange text-brand-orange bg-brand-orange/15 shadow-soft'
+              : 'border-brand-peachBorder dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD]'
+          } hover:border-brand-orange hover:text-brand-orange flex items-center justify-center transition-all active:scale-90 cursor-pointer shadow-xs shrink-0"
+          title="ملصقات مياو (قريبًا)"
+          aria-label="ملصقات"
         >
-          ${renderStickersDrawerInnerHtml()}
+          <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 4h11l4 4v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
+            <path d="M15 4v4h4" />
+            <path d="M8.5 11.5 9.5 10l1.5 1.2h2l1.5-1.2 1 1.5c.6.8.9 1.6.9 2.5 0 2.1-1.8 3.5-4.4 3.5S7.6 16.1 7.6 14c0-.9.3-1.7.9-2.5Z" />
+          </svg>
+        </button>
+
+        <div class="flex-1 min-w-0 min-h-[44px] relative flex items-center bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder/90 dark:border-warm-darkBorder rounded-full px-4 py-1 shadow-xs focus-within:border-brand-orange transition-colors">
+          <input
+            type="text"
+            id="chat-message-input"
+            value="${escapeAttr(state.getChatDraft(conv.id))}"
+            placeholder="اكتب رسالة..."
+            class="w-full min-w-0 bg-transparent border-none py-1 text-[15px] sm:text-base font-bold text-brand-dark dark:text-white placeholder-brand-subtleGray dark:placeholder-[#A89F91] focus:outline-none font-baloo"
+            autocomplete="off"
+          />
         </div>
 
-        <!-- Floating Bubble Composer Bar -->
-        <div class="pointer-events-auto bg-[#FFF9E9]/95 dark:bg-[#27201B]/95 backdrop-blur-md border-2 border-brand-peachBorder dark:border-warm-darkBorder rounded-[34px] p-2 shadow-nav flex items-center gap-2">
-          <button
-            id="chat-attachment-btn"
-            type="button"
-            class="w-11 h-11 rounded-full bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-brand-orange hover:bg-brand-orange hover:text-white flex items-center justify-center text-lg transition-all active:scale-90 cursor-pointer shadow-sm shrink-0"
-            title="إرفاق صورة أو ملف"
-            aria-label="إرفاق ملف"
-          >
-            <i class="fa-solid fa-paperclip"></i>
-          </button>
-
-          <button
-            id="chat-stickers-btn"
-            type="button"
-            class="relative w-11 h-11 rounded-full bg-white dark:bg-[#342A24] border-2 ${
-              isStickersOpen
-                ? 'border-brand-orange text-brand-orange bg-brand-orange/15 shadow-soft'
-                : 'border-brand-peachBorder dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD]'
-            } hover:border-brand-orange hover:text-brand-orange flex items-center justify-center transition-all active:scale-90 cursor-pointer shadow-sm shrink-0"
-            title="ملصقات مياو (قريبًا)"
-            aria-label="ملصقات"
-          >
-            <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M5 4h11l4 4v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
-              <path d="M15 4v4h4" />
-              <path d="M8.5 11.5 9.5 10l1.5 1.2h2l1.5-1.2 1 1.5c.6.8.9 1.6.9 2.5 0 2.1-1.8 3.5-4.4 3.5S7.6 16.1 7.6 14c0-.9.3-1.7.9-2.5Z" />
-            </svg>
-          </button>
-
-          <div class="flex-1 min-w-0 min-h-[46px] relative flex items-center bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder/90 dark:border-warm-darkBorder rounded-full px-4 py-1 shadow-sm focus-within:border-brand-orange transition-colors">
-            <input
-              type="text"
-              id="chat-message-input"
-              value="${escapeAttr(state.getChatDraft(conv.id))}"
-              placeholder="اكتب رسالة..."
-              class="w-full min-w-0 bg-transparent border-none py-1 text-[15px] sm:text-base font-bold text-brand-dark dark:text-white placeholder-brand-subtleGray dark:placeholder-[#A89F91] focus:outline-none font-baloo"
-              autocomplete="off"
-            />
-          </div>
-
-          <button
-            id="chat-action-btn"
-            class="w-11 h-11 rounded-full bg-brand-orange text-white flex items-center justify-center hover:bg-brand-orangeHover active:scale-90 transition-all shadow-soft cursor-pointer shrink-0 font-baloo"
-            type="button"
-            aria-label="تسجيل صوتي أو إرسال"
-            title="${state.getChatDraft(conv.id).trim() ? 'إرسال' : 'تسجيل صوتي'}"
-          >
-            <i id="chat-action-icon" class="fa-solid ${state.getChatDraft(conv.id).trim() ? 'fa-paper-plane' : 'fa-microphone'} text-lg"></i>
-          </button>
-        </div>
-      </footer>
+        <button
+          id="chat-action-btn"
+          class="w-11 h-11 rounded-full bg-brand-orange text-white flex items-center justify-center hover:bg-brand-orangeHover active:scale-90 transition-all shadow-soft cursor-pointer shrink-0 font-baloo"
+          type="button"
+          aria-label="تسجيل صوتي أو إرسال"
+          title="${state.getChatDraft(conv.id).trim() ? 'إرسال' : 'تسجيل صوتي'}"
+        >
+          <i id="chat-action-icon" class="fa-solid ${state.getChatDraft(conv.id).trim() ? 'fa-paper-plane' : 'fa-microphone'} text-lg"></i>
+        </button>
+      </div>
 
       <div id="chat-media-preview-slot">${renderMediaPreviewModalHtml()}</div>
       <div id="chat-image-lightbox-slot">${renderImageLightboxHtml()}</div>
@@ -2578,73 +2542,6 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   });
 
-  // Reply button on message
-  scope.querySelectorAll<HTMLButtonElement>('.chat-msg-reply-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const msgId = btn.getAttribute('data-reply-msg-id');
-      const targetMsg = conv.messages.find((m) => m.id === msgId);
-      if (!targetMsg || targetMsg.deletedAt) return;
-      activeReplyTarget = {
-        messageId: targetMsg.id,
-        senderName: targetMsg.isFromUser ? 'أنت' : conv.otherUserName,
-        text: getMessagePreviewSnippet(targetMsg),
-        type: targetMsg.type || 'text',
-      };
-      updateReplyPreviewBarInPlace();
-      document.getElementById('chat-message-input')?.focus();
-    });
-  });
-
-  // Copy button on message
-  scope.querySelectorAll<HTMLButtonElement>('.chat-msg-copy-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const msgId = btn.getAttribute('data-copy-msg-id');
-      const targetMsg = conv.messages.find((m) => m.id === msgId);
-      const text = targetMsg?.text?.trim() || '';
-      if (text) copyTextToClipboard(text);
-    });
-  });
-
-  // Edit button on own text message
-  scope.querySelectorAll<HTMLButtonElement>('.chat-msg-edit-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const msgId = btn.getAttribute('data-edit-msg-id');
-      const targetMsg = conv.messages.find((m) => m.id === msgId);
-      if (!canEditChatMessage(targetMsg) || !targetMsg) return;
-      editingMessageState = {
-        msgId: targetMsg.id,
-        text: targetMsg.text || '',
-      };
-      activeReplyTarget = null;
-      updateReplyPreviewBarInPlace();
-      updateEditMessageBarInPlace(conv);
-      const editInput = document.getElementById('chat-edit-input') as HTMLInputElement | null;
-      if (editInput) {
-        editInput.focus();
-        const len = editInput.value.length;
-        try {
-          editInput.setSelectionRange(len, len);
-        } catch {
-          // Ignore selection range errors
-        }
-      }
-    });
-  });
-
-  // Soft-delete own message
-  scope.querySelectorAll<HTMLButtonElement>('.chat-msg-delete-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const msgId = btn.getAttribute('data-delete-msg-id');
-      if (msgId) {
-        void state.softDeleteMessage(conv.id, msgId);
-      }
-    });
-  });
-
   // Jump to quoted message
   scope.querySelectorAll<HTMLButtonElement>('.chat-reply-quote-jump').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -2660,63 +2557,119 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   });
 
-  // Long-press on message opens WhatsApp-style Copy / Edit / Delete context menu
+  // Helper: open WhatsApp-style Reply / Copy / Edit / Delete options menu for a message
+  const triggerMenuForMessageId = (msgId: string, anchorX?: number, anchorY?: number) => {
+    const targetMsg = conv.messages.find((m) => m.id === msgId);
+    if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
+    const canReply = true;
+    const canCopy = Boolean(targetMsg.text?.trim());
+    const canEdit = canEditChatMessage(targetMsg);
+    const canDelete = Boolean(targetMsg.isFromUser);
+
+    const row = scope.querySelector<HTMLElement>(`#chat-messages-list > [data-msg-id="${msgId}"]`);
+    const rect = row?.getBoundingClientRect();
+    const x =
+      anchorX ??
+      (rect
+        ? targetMsg.isFromUser
+          ? rect.right - 90
+          : rect.left + 90
+        : 180);
+    const y = anchorY ?? (rect ? rect.top + Math.min(rect.height / 2, 36) : 220);
+
+    openMessageContextMenu(conv, {
+      msgId: targetMsg.id,
+      canReply,
+      canEdit,
+      canCopy,
+      canDelete,
+      x,
+      y,
+    });
+  };
+
+  // Subtle chevron menu button beside each message bubble
+  scope.querySelectorAll<HTMLButtonElement>('.chat-msg-menu-trigger').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const msgId = btn.getAttribute('data-msg-menu-id');
+      if (!msgId) return;
+      const rect = btn.getBoundingClientRect();
+      triggerMenuForMessageId(msgId, rect.left + rect.width / 2, rect.bottom + 4);
+    });
+  });
+
+  // Tapping the message bubble itself (except links/media/buttons/text selection) opens the menu
+  scope.querySelectorAll<HTMLElement>('.chat-msg-bubble[data-msg-bubble-id]').forEach((bubble) => {
+    bubble.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest(
+          'a, button, .chat-msg-image-preview, .chat-msg-video-player, .play-audio-msg-btn, .chat-reply-quote-jump, .chat-retry-msg-btn'
+        )
+      ) {
+        return;
+      }
+      if (typeof window !== 'undefined' && window.getSelection?.()?.toString().trim()) {
+        return;
+      }
+      const row = bubble.closest<HTMLElement>('[data-msg-id]');
+      if (row?.dataset.longPressConsumed === '1') {
+        delete row.dataset.longPressConsumed;
+        return;
+      }
+      e.stopPropagation();
+      const msgId = bubble.getAttribute('data-msg-bubble-id');
+      if (!msgId) return;
+      const rect = bubble.getBoundingClientRect();
+      const clickX = e.clientX || rect.left + rect.width / 2;
+      const clickY = e.clientY || rect.top + Math.min(rect.height / 2, 36);
+      triggerMenuForMessageId(msgId, clickX, clickY);
+    });
+  });
+
+  // Long-press & right-click on message also open WhatsApp-style context menu
   scope.querySelectorAll<HTMLElement>('#chat-messages-list > [data-msg-id]').forEach((row) => {
-    const triggerMenuForRow = (anchorX?: number, anchorY?: number) => {
+    attachLongPress(row, () => {
+      const msgId = row.getAttribute('data-msg-id');
+      if (!msgId) return;
+      row.dataset.longPressConsumed = '1';
+      window.setTimeout(() => {
+        delete row.dataset.longPressConsumed;
+      }, 400);
+      triggerMenuForMessageId(msgId);
+    });
+
+    row.addEventListener('contextmenu', (e) => {
       const msgId = row.getAttribute('data-msg-id');
       if (!msgId) return;
       const targetMsg = conv.messages.find((m) => m.id === msgId);
       if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
-      const canCopy = Boolean(targetMsg.text?.trim());
-      const canEdit = canEditChatMessage(targetMsg);
-      const canDelete = Boolean(targetMsg.isFromUser);
-      if (!canCopy && !canEdit && !canDelete) return;
-
-      const rect = row.getBoundingClientRect();
-      const x = anchorX ?? (targetMsg.isFromUser ? rect.right - 90 : rect.left + 90);
-      const y = anchorY ?? rect.top + Math.min(rect.height / 2, 36);
-      openMessageContextMenu(conv, {
-        msgId: targetMsg.id,
-        canEdit,
-        canCopy,
-        canDelete,
-        x,
-        y,
-      });
-    };
-
-    attachLongPress(row, () => {
-      triggerMenuForRow();
-    });
-
-    row.addEventListener('contextmenu', (e) => {
-      const targetMsg = conv.messages.find((m) => m.id === row.getAttribute('data-msg-id'));
-      if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
       e.preventDefault();
-      triggerMenuForRow(e.clientX, e.clientY);
+      triggerMenuForMessageId(msgId, e.clientX, e.clientY);
     });
   });
 }
 
 function renderMessageContextMenuHtml(): string {
   if (!contextMenuState) return '';
-  const { canEdit, canCopy, canDelete, confirmDelete, x, y } = contextMenuState;
-  const menuW = 176;
-  const actionCount = (canEdit ? 1 : 0) + (canCopy ? 1 : 0) + (canDelete ? 1 : 0);
-  const menuH = confirmDelete ? 96 : Math.max(52, actionCount * 44 + 12);
+  const { canReply, canEdit, canCopy, canDelete, confirmDelete, x, y } = contextMenuState;
+  const menuW = 172;
+  const actionCount = (canReply ? 1 : 0) + (canEdit ? 1 : 0) + (canCopy ? 1 : 0) + (canDelete ? 1 : 0);
+  const menuH = confirmDelete ? 94 : Math.max(52, actionCount * 42 + 12);
   const vw = typeof window !== 'undefined' ? window.innerWidth || 420 : 420;
   const vh = typeof window !== 'undefined' ? window.innerHeight || 760 : 760;
   const clampedLeft = Math.max(12, Math.min(x - menuW / 2, vw - menuW - 12));
-  const clampedTop = Math.max(64, Math.min(y - 12, vh - menuH - 80));
+  const clampedTop = Math.max(64, Math.min(y - 12, vh - menuH - 72));
 
   return `
-    <div id="chat-msg-context-backdrop" class="fixed inset-0 z-[85] bg-black/20"></div>
+    <div id="chat-msg-context-backdrop" class="fixed inset-0 z-[85] bg-black/15"></div>
     <div
       id="chat-msg-context-menu"
       role="menu"
       dir="rtl"
       style="left:${Math.round(clampedLeft)}px;top:${Math.round(clampedTop)}px;width:${menuW}px;"
-      class="fixed z-[86] rounded-2xl bg-white dark:bg-[#27201B] border border-brand-peachBorder dark:border-warm-darkBorder shadow-2xl p-1.5 flex flex-col gap-1 animate-fade-in"
+      class="fixed z-[86] rounded-2xl bg-white/98 dark:bg-[#27201B]/98 border border-brand-peachBorder dark:border-warm-darkBorder shadow-xl p-1.5 flex flex-col gap-0.5 animate-fade-in"
     >
       ${
         confirmDelete
@@ -2743,15 +2696,15 @@ function renderMessageContextMenuHtml(): string {
           `
           : `
             ${
-              canEdit
+              canReply
                 ? `
                   <button
                     type="button"
-                    data-context-action="edit"
-                    class="w-full h-10 px-3 rounded-xl hover:bg-brand-orange/10 text-brand-dark dark:text-white text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
+                    data-context-action="reply"
+                    class="w-full h-9 px-3 rounded-xl hover:bg-brand-orange/10 text-brand-dark dark:text-white text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
                   >
-                    <span>تعديل</span>
-                    <i class="fa-solid fa-pen text-brand-orange text-sm"></i>
+                    <span>رد</span>
+                    <i class="fa-solid fa-reply text-brand-orange text-xs"></i>
                   </button>
                 `
                 : ''
@@ -2762,10 +2715,24 @@ function renderMessageContextMenuHtml(): string {
                   <button
                     type="button"
                     data-context-action="copy"
-                    class="w-full h-10 px-3 rounded-xl hover:bg-brand-orange/10 text-brand-dark dark:text-white text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
+                    class="w-full h-9 px-3 rounded-xl hover:bg-brand-orange/10 text-brand-dark dark:text-white text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
                   >
                     <span>نسخ</span>
-                    <i class="fa-regular fa-copy text-brand-orange text-sm"></i>
+                    <i class="fa-regular fa-copy text-brand-orange text-xs"></i>
+                  </button>
+                `
+                : ''
+            }
+            ${
+              canEdit
+                ? `
+                  <button
+                    type="button"
+                    data-context-action="edit"
+                    class="w-full h-9 px-3 rounded-xl hover:bg-brand-orange/10 text-brand-dark dark:text-white text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
+                  >
+                    <span>تعديل</span>
+                    <i class="fa-solid fa-pen text-brand-orange text-xs"></i>
                   </button>
                 `
                 : ''
@@ -2776,10 +2743,10 @@ function renderMessageContextMenuHtml(): string {
                   <button
                     type="button"
                     data-context-action="delete"
-                    class="w-full h-10 px-3 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
+                    class="w-full h-9 px-3 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-black flex items-center justify-between transition cursor-pointer font-baloo"
                   >
                     <span>حذف</span>
-                    <i class="fa-solid fa-trash-can text-sm"></i>
+                    <i class="fa-solid fa-trash-can text-xs"></i>
                   </button>
                 `
                 : ''
@@ -2803,7 +2770,15 @@ function dismissMessageContextMenu(): void {
 
 function openMessageContextMenu(
   conv: Conversation,
-  opts: { msgId: string; canEdit: boolean; canCopy: boolean; canDelete: boolean; x: number; y: number }
+  opts: {
+    msgId: string;
+    canReply: boolean;
+    canEdit: boolean;
+    canCopy: boolean;
+    canDelete: boolean;
+    x: number;
+    y: number;
+  }
 ): void {
   contextMenuState = {
     ...opts,
@@ -2844,7 +2819,20 @@ function updateMessageContextMenuInPlace(conv: Conversation): void {
       if (!currentState) return;
       const targetMsg = conv.messages.find((m) => m.id === currentState.msgId);
 
-      if (action === 'edit') {
+      if (action === 'reply') {
+        dismissMessageContextMenu();
+        if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
+        activeReplyTarget = {
+          messageId: targetMsg.id,
+          senderName: targetMsg.isFromUser ? 'أنت' : conv.otherUserName,
+          text: getMessagePreviewSnippet(targetMsg),
+          type: targetMsg.type || 'text',
+        };
+        editingMessageState = null;
+        updateEditMessageBarInPlace(conv);
+        updateReplyPreviewBarInPlace();
+        document.getElementById('chat-message-input')?.focus();
+      } else if (action === 'edit') {
         dismissMessageContextMenu();
         if (!canEditChatMessage(targetMsg) || !targetMsg) return;
         editingMessageState = {

@@ -189,12 +189,15 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     const wrapper = document.createElement('div');
     wrapper.innerHTML = renderChatView();
 
+    const roomBody = wrapper.querySelector('#chat-room-body');
     const scrollContainer = wrapper.querySelector('#chat-messages-container');
     const notice = wrapper.querySelector('#chat-pinned-privacy-notice');
     const messagesList = wrapper.querySelector('#chat-messages-list');
 
+    expect(roomBody).not.toBeNull();
+    expect(roomBody?.getAttribute('style')).toContain('/assets/chat-wallpaper.jpg');
     expect(scrollContainer).not.toBeNull();
-    expect(scrollContainer?.getAttribute('style')).toContain('/assets/chat-wallpaper.jpg');
+    expect(roomBody?.contains(scrollContainer!)).toBe(true);
     expect(notice).not.toBeNull();
     expect(messagesList).not.toBeNull();
     expect(scrollContainer?.contains(notice!)).toBe(true);

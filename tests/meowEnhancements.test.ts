@@ -578,11 +578,15 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     expect(pinnedNotice?.textContent).toContain('اتوافق على طلب التواصل');
     expect(document.querySelector('#chat-messages-list [data-msg-id="sys-privacy-1"]')).toBeNull();
 
-    // Reply to msg-2 and send new message
-    const replyBtn = document.querySelector<HTMLButtonElement>(
-      '.chat-msg-reply-btn[data-reply-msg-id="msg-2"]'
+    // Reply to msg-2 via WhatsApp-style message menu and send new message
+    expect(document.querySelector('.chat-msg-reply-btn')).toBeNull();
+    const bubbleTrigger = document.querySelector<HTMLElement>(
+      '.chat-msg-bubble[data-msg-bubble-id="msg-2"]'
     )!;
-    replyBtn.click();
+    bubbleTrigger.click();
+    let ctxMenu = document.getElementById('chat-msg-context-menu');
+    expect(ctxMenu).not.toBeNull();
+    ctxMenu?.querySelector<HTMLButtonElement>('[data-context-action="reply"]')?.click();
     expect(document.getElementById('chat-reply-preview-bar')?.classList.contains('hidden')).toBe(
       false
     );
@@ -596,14 +600,16 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     expect(sentMsg.replyTo?.messageId).toBe('msg-2');
     expect(state.getChatDraft(convId)).toBe('');
 
-    // Long-press / contextmenu on incoming msg-2 shows Copy only (never Delete)
+    // Long-press / contextmenu on incoming msg-2 shows Reply & Copy only (never Edit or Delete)
     const incomingRow = document.querySelector<HTMLElement>(
       '#chat-messages-list [data-msg-id="msg-2"]'
     )!;
     incomingRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    let ctxMenu = document.getElementById('chat-msg-context-menu');
+    ctxMenu = document.getElementById('chat-msg-context-menu');
     expect(ctxMenu).not.toBeNull();
+    expect(ctxMenu?.querySelector('[data-context-action="reply"]')).not.toBeNull();
     expect(ctxMenu?.querySelector('[data-context-action="copy"]')).not.toBeNull();
+    expect(ctxMenu?.querySelector('[data-context-action="edit"]')).toBeNull();
     expect(ctxMenu?.querySelector('[data-context-action="delete"]')).toBeNull();
     document.getElementById('chat-msg-context-backdrop')?.click();
     expect(document.getElementById('chat-msg-context-menu')).toBeNull();

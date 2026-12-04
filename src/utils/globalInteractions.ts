@@ -63,7 +63,6 @@ const NON_EMPTY_INTERACTIVE_SELECTOR = [
   '[role="checkbox"]',
   '[role="radio"]',
   '[contenteditable="true"]',
-  'header',
   'nav',
   'footer',
   'ul',
@@ -107,6 +106,9 @@ const NON_EMPTY_INTERACTIVE_SELECTOR = [
   '#chat-pinned-privacy-notice > span',
   '#chat-unread-divider > span',
   '[data-msg-id] > span',
+  '.chat-msg-menu-trigger',
+  '#chat-msg-context-menu',
+  '#chat-msg-context-backdrop',
   '.chat-msg-actions',
   '.pet-card',
   '.saved-pet-card',
@@ -165,9 +167,15 @@ function playLogoMeow(): void {
     logoSound.src = MEOW_LOGO_SOUND_URL;
     logoSound.preload = 'auto';
   }
-  logoSound.volume = 0.08;
+  logoSound.volume = 0.42;
 
-  logoSound.currentTime = 0;
+  try {
+    if (logoSound.readyState > 0) {
+      logoSound.currentTime = 0;
+    }
+  } catch {
+    // Ignore currentTime seek errors before audio metadata is ready
+  }
   void logoSound.play().catch(() => {});
 }
 

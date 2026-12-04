@@ -593,24 +593,48 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     document.body.innerHTML = renderChatView();
     attachChatEvents();
 
-    // 5. No search icon, no mating approved banner, icon-only message actions, pinned privacy notice
+    // 5. No search icon, no mating approved banner, NO static message action buttons below bubbles, pinned privacy notice
     expect(document.getElementById('chat-inroom-search-toggle-btn')).toBeNull();
     expect(document.getElementById('mating-approved-banner')).toBeNull();
+    expect(document.querySelector('.chat-msg-reply-btn')).toBeNull();
+    expect(document.querySelector('.chat-msg-copy-btn')).toBeNull();
+    expect(document.querySelector('.chat-msg-edit-btn')).toBeNull();
+    expect(document.querySelector('.chat-msg-delete-btn')).toBeNull();
 
-    const replyBtn = document.querySelector<HTMLButtonElement>('.chat-msg-reply-btn')!;
-    const copyBtn = document.querySelector<HTMLButtonElement>('.chat-msg-copy-btn')!;
-    const delBtn = document.querySelector<HTMLButtonElement>('.chat-msg-delete-btn')!;
-    expect(replyBtn.textContent?.trim()).toBe('');
-    expect(copyBtn.textContent?.trim()).toBe('');
-    expect(delBtn.textContent?.trim()).toBe('');
+    // Compact WhatsApp-style chevron trigger opens options menu without layout clutter
+    const chevronTrigger = document.querySelector<HTMLButtonElement>(
+      '.chat-msg-menu-trigger[data-msg-menu-id="msg-own-1"]'
+    )!;
+    expect(chevronTrigger).not.toBeNull();
+    chevronTrigger.click();
+    const chevronMenu = document.getElementById('chat-msg-context-menu');
+    expect(chevronMenu).not.toBeNull();
+    expect(chevronMenu?.querySelector('[data-context-action="reply"]')).not.toBeNull();
+    expect(chevronMenu?.querySelector('[data-context-action="copy"]')).not.toBeNull();
+    expect(chevronMenu?.querySelector('[data-context-action="edit"]')).not.toBeNull();
+    expect(chevronMenu?.querySelector('[data-context-action="delete"]')).not.toBeNull();
+    document.getElementById('chat-msg-context-backdrop')?.click();
+    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
 
     const pinned = document.getElementById('chat-pinned-privacy-notice');
     expect(pinned?.textContent).toContain('اتوافق على طلب التواصل');
     expect(document.querySelector('#chat-messages-list [data-msg-id="sys-priv"]')).toBeNull();
 
-    // 7. Calm wallpaper background on messages container
+    // 7. Seamless wallpaper background spans #chat-room-body right down to flush #chat-composer-bar (no dark bottom strip / footer)
+    const chatRoom = document.getElementById('active-chat-room')!;
+    expect(chatRoom.className).toContain('fixed inset-0');
+    expect(chatRoom.className).not.toContain('h-[100dvh]');
+    expect(chatRoom.querySelector('footer')).toBeNull();
+    const composerBar = document.getElementById('chat-composer-bar')!;
+    expect(composerBar).not.toBeNull();
+    expect(composerBar.className).not.toContain('shadow-nav');
+    expect(composerBar.querySelector('#chat-attachment-btn')).not.toBeNull();
+    expect(composerBar.querySelector('#chat-stickers-btn')).not.toBeNull();
+    expect(composerBar.querySelector('#chat-message-input')).not.toBeNull();
+    expect(composerBar.querySelector('#chat-action-btn')).not.toBeNull();
+
     const bgStyle = document
-      .getElementById('chat-messages-container')
+      .getElementById('chat-room-body')
       ?.getAttribute('style') || '';
     expect(bgStyle).toContain('/assets/chat-wallpaper.jpg');
     expect(bgStyle).toContain('#FAF4ED');
@@ -628,7 +652,13 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     expect(recBar.querySelector('#cancel-recording-btn')).not.toBeNull();
     expect(recBar.querySelector('#send-recording-btn')).not.toBeNull();
 
-    // 6. Touch long-press opens #chat-msg-context-menu and Escape dismisses it
+    // 6. Bubble click & Touch long-press open #chat-msg-context-menu and Escape dismisses it
+    const msgBubble = document.querySelector<HTMLElement>('.chat-msg-bubble[data-msg-bubble-id="msg-own-1"]')!;
+    msgBubble.click();
+    expect(document.getElementById('chat-msg-context-menu')).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+
     const msgRow = document.querySelector<HTMLElement>('#chat-messages-list [data-msg-id="msg-own-1"]')!;
     msgRow.dispatchEvent(makeTouchEvent('touchstart', 180, 200));
     await vi.advanceTimersByTimeAsync(520);
