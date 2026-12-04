@@ -18,10 +18,19 @@ function clearPendingContactAttachment(): void {
   pendingContactAttachmentPreviewUrl = '';
 }
 
+const SUBJECT_QUICK_CHIPS: Array<{ label: string; category: SupportMessageCategory }> = [
+  { label: 'مشكلة تقنية', category: 'technical' },
+  { label: 'استفسار عام', category: 'general' },
+  { label: 'بلاغ أو شكوى', category: 'report' },
+  { label: 'اقتراح تحسين', category: 'suggestion' },
+  { label: 'مشكلة في الحساب', category: 'account' },
+];
+
 export function renderContactView(): string {
   const user = state.getUser();
   const displayName = (user.name || '').trim() || 'مستخدم Meow';
-  const displayEmail = (user.email || '').trim() || 'غير مسجل بالبريد الإلكتروني';
+  const resolvedEmail = (user.email || state.getSupabaseSession()?.user?.email || '').trim();
+  const displayEmail = resolvedEmail || 'غير مسجل بالبريد الإلكتروني';
 
   return `
     <div id="contact-us-view" class="fixed inset-0 z-50 bg-[#FFF9E9] text-[#2A2521] w-full min-h-[100dvh] overflow-y-auto flex flex-col font-baloo animate-fade-in" dir="rtl">
@@ -86,19 +95,40 @@ export function renderContactView(): string {
               aria-readonly="true"
               class="w-full h-11 px-3.5 rounded-2xl bg-brand-cream/70 border border-brand-peachBorder text-brand-dark/85 text-xs sm:text-sm font-bold cursor-default focus:outline-none font-baloo"
             />
+            <p class="text-[11px] font-bold text-brand-subtleGray pr-1 m-0">
+              ${
+                resolvedEmail
+                  ? 'بيانات حسابك وبريد الرد بيتسجلوا تلقائيًا مع الرسالة.'
+                  : 'بيانات حسابك بتتسجل تلقائيًا مع الرسالة.'
+              }
+            </p>
           </div>
           
-          <!-- Subject Field (الموضوع) -->
-          <div class="space-y-1">
+          <!-- Subject Field (الموضوع) + Quick Topic Chips -->
+          <div class="space-y-1.5">
             <label for="contact-subject" class="block text-xs sm:text-sm font-black text-brand-dark pr-1">
               الموضوع
             </label>
+            <div id="contact-subject-chips" class="flex flex-wrap gap-1.5">
+              ${SUBJECT_QUICK_CHIPS.map(
+                (chip) => `
+                  <button
+                    type="button"
+                    class="contact-subject-chip px-3 py-1.5 rounded-xl bg-white border border-brand-peachBorder text-brand-dark/85 hover:border-brand-orange hover:text-brand-orange text-[11px] font-black transition cursor-pointer font-baloo active:scale-95"
+                    data-subject-chip="${escapeAttr(chip.label)}"
+                    data-category="${escapeAttr(chip.category)}"
+                  >
+                    ${escapeHtml(chip.label)}
+                  </button>
+                `
+              ).join('')}
+            </div>
             <input
               type="text"
               id="contact-subject"
               required
               maxlength="140"
-              placeholder="عايز تكلّمنا عن إيه؟"
+              placeholder="اختار موضوع من فوق أو اكتبه بنفسك..."
               class="w-full h-12 px-4 rounded-2xl bg-white border-2 border-brand-peachBorder text-brand-dark placeholder-brand-subtleGray text-sm font-bold focus:outline-none focus:border-brand-orange focus:ring-2 focus:ring-brand-orange/20 transition-all font-baloo shadow-sm"
             />
           </div>
@@ -185,10 +215,10 @@ export function renderContactView(): string {
         class="hidden fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] inset-x-4 max-w-sm mx-auto bg-emerald-600 text-white p-4 rounded-2xl shadow-2xl z-50 text-right animate-slide-up"
       >
         <div class="flex items-center gap-3">
-          <i class="fa-solid fa-circle-check text-2xl shrink-0"></i>
+          <i id="contact-toast-icon" class="fa-solid fa-circle-check text-2xl shrink-0"></i>
           <div>
-            <h4 class="text-sm font-black m-0 font-baloo">اتّبعتت رسالتك بنجاح!</h4>
-            <p class="text-xs font-bold text-emerald-100 m-0 mt-0.5">
+            <h4 id="contact-toast-title" class="text-sm font-black m-0 font-baloo">اتّبعتت رسالتك بنجاح!</h4>
+            <p id="contact-toast-desc" class="text-xs font-bold text-emerald-100 m-0 mt-0.5">
               شكرًا لتواصلك معانا، هنرد عليك في أقرب وقت ممكن.
             </p>
           </div>
@@ -210,10 +240,19 @@ export function attachContactEvents(): void {
 
   const form = document.getElementById('contact-form') as HTMLFormElement | null;
   const toast = document.getElementById('contact-toast');
+  const toastIcon = document.getElementById('contact-toast-icon');
+  const toastTitle = document.getElementById('contact-toast-title');
+  const toastDesc = document.getElementById('contact-toast-desc');
   const errorBox = document.getElementById('contact-error-msg');
   const submitBtn = document.getElementById('contact-submit-btn') as HTMLButtonElement | null;
   const submitLabel = document.getElementById('contact-submit-label');
   const submitIcon = document.getElementById('contact-submit-icon');
+  const subjectInput = document.getElementById('contact-subject') as HTMLInputElement | null;
+  const categoryInput = document.getElementById('contact-category') as
+    | HTMLInputElement
+    | HTMLSelectElement
+    | null;
+  const subjectChips = document.querySelectorAll<HTMLButtonElement>('.contact-subject-chip');
   const attachInput = document.getElementById('contact-attachment-input') as HTMLInputElement | null;
   const attachTrigger = document.getElementById('contact-attachment-trigger');
   const attachPreviewBox = document.getElementById('contact-attachment-preview-box');
@@ -222,6 +261,43 @@ export function attachContactEvents(): void {
   ) as HTMLImageElement | null;
   const attachFileName = document.getElementById('contact-attachment-file-name');
   const attachRemoveBtn = document.getElementById('contact-attachment-remove-btn');
+
+  const syncSubjectChipsUi = (activeLabel: string) => {
+    subjectChips.forEach((chip) => {
+      const chipLabel = chip.getAttribute('data-subject-chip') || '';
+      const isSelected = activeLabel.trim() === chipLabel;
+      chip.classList.toggle('bg-brand-orange', isSelected);
+      chip.classList.toggle('text-white', isSelected);
+      chip.classList.toggle('border-brand-orange', isSelected);
+      chip.classList.toggle('bg-white', !isSelected);
+      chip.classList.toggle('text-brand-dark/85', !isSelected);
+      chip.classList.toggle('border-brand-peachBorder', !isSelected);
+    });
+  };
+
+  subjectChips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const chipLabel = chip.getAttribute('data-subject-chip') || '';
+      const chipCategory = (chip.getAttribute('data-category') || 'general') as SupportMessageCategory;
+      if (subjectInput) {
+        subjectInput.value = chipLabel;
+        subjectInput.focus();
+      }
+      if (categoryInput) {
+        categoryInput.value = chipCategory;
+      }
+      syncSubjectChipsUi(chipLabel);
+    });
+  });
+
+  subjectInput?.addEventListener('input', () => {
+    const val = subjectInput.value.trim();
+    const matchedChip = SUBJECT_QUICK_CHIPS.find((c) => c.label === val);
+    if (categoryInput) {
+      categoryInput.value = matchedChip ? matchedChip.category : 'general';
+    }
+    syncSubjectChipsUi(val);
+  });
 
   const syncAttachmentUi = () => {
     if (!attachPreviewBox) return;
@@ -279,12 +355,7 @@ export function attachContactEvents(): void {
   if (form) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const subjectInput = document.getElementById('contact-subject') as HTMLInputElement | null;
       const messageInput = document.getElementById('contact-message') as HTMLTextAreaElement | null;
-      const categoryInput = document.getElementById('contact-category') as
-        | HTMLInputElement
-        | HTMLSelectElement
-        | null;
 
       const subject = subjectInput?.value.trim() || '';
       const message = messageInput?.value.trim() || '';
@@ -324,19 +395,37 @@ export function attachContactEvents(): void {
       }
 
       form.reset();
+      if (categoryInput) categoryInput.value = 'general';
+      syncSubjectChipsUi('');
       clearPendingContactAttachment();
       syncAttachmentUi();
       if (submitBtn) submitBtn.disabled = false;
       if (submitLabel) submitLabel.textContent = 'ابعت الرسالة';
       if (submitIcon) submitIcon.className = 'fa-solid fa-paper-plane text-sm';
-      showMobileToast('اتّبعتت رسالتك لفريق الدعم', 'success', 1800);
+
+      const isEmailDelivered = result.emailSent === true;
+      if (isEmailDelivered) {
+        showMobileToast('اتّبعتت رسالتك وإيميل الدعم بنجاح', 'success', 2000);
+        if (toastIcon) toastIcon.className = 'fa-solid fa-circle-check text-2xl shrink-0';
+        if (toastTitle) toastTitle.textContent = 'اتّبعتت رسالتك بنجاح!';
+        if (toastDesc) {
+          toastDesc.textContent = 'شكرًا لتواصلك معانا، رسالتك وصلت لفريق الدعم وهنرد عليك في أقرب وقت.';
+        }
+      } else {
+        const noteText =
+          result.warningMessage || 'اتحفظت رسالتك في نظام الدعم، وهنراجعها في أقرب وقت ممكن.';
+        showMobileToast(noteText, 'default', 2200);
+        if (toastIcon) toastIcon.className = 'fa-solid fa-inbox text-2xl shrink-0';
+        if (toastTitle) toastTitle.textContent = 'اتحفظت رسالتك بنجاح!';
+        if (toastDesc) toastDesc.textContent = noteText;
+      }
 
       if (toast) {
         toast.classList.remove('hidden');
         setTimeout(() => {
           toast.classList.add('hidden');
           state.closeContactView();
-        }, 1400);
+        }, 1600);
       } else {
         state.closeContactView();
       }

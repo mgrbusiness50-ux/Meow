@@ -1147,7 +1147,7 @@ function renderChatMessagesListHtml(
                 ${
                   msg.type === 'text' || !msg.type
                     ? `
-                      <p class="text-[15px] sm:text-base font-bold leading-[1.6] m-0 break-words font-baloo select-text">
+                      <p class="text-[15px] sm:text-base font-bold leading-[1.6] m-0 break-words font-baloo">
                         ${formatMessageTextWithLinks(msg.text || '', isUser)}
                       </p>
                     `
@@ -1168,7 +1168,7 @@ function renderChatMessagesListHtml(
                           class="chat-msg-image-preview w-full max-h-60 object-cover cursor-pointer hover:opacity-95 transition" 
                         />
                       </div>
-                      ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed select-text">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
+                      ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
                     `
                     : ''
                 }
@@ -1186,7 +1186,7 @@ function renderChatMessagesListHtml(
                           class="chat-msg-video-player w-full max-h-64 bg-black rounded-xl"
                         ></video>
                       </div>
-                      ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed select-text">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
+                      ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
                     `
                     : ''
                 }
@@ -1212,7 +1212,7 @@ function renderChatMessagesListHtml(
                             : ''
                         }
                       </div>
-                      ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed select-text">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
+                      ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
                     `
                     : ''
                 }
@@ -1823,7 +1823,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
           </button>
         </div>
 
-        <div id="chat-composer-overlays" class="shrink-0 px-3 z-40 pointer-events-none flex flex-col">
+        <div id="chat-composer-overlays" class="shrink-0 px-2.5 sm:px-3 z-40 pointer-events-none flex flex-col">
           <div id="chat-edit-bar-slot">${renderEditMessageBarHtml()}</div>
           <div id="chat-reply-preview-slot">${renderReplyPreviewBarHtml()}</div>
 
@@ -1881,6 +1881,66 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
             ${renderStickersDrawerInnerHtml()}
           </div>
         </div>
+
+        <!-- Floating Rounded Warm Meow Composer Dock (Sits cleanly over seamless wallpaper with safe-area gap) -->
+        <div
+          id="chat-composer-dock"
+          class="shrink-0 px-2.5 sm:px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] z-40 pointer-events-none"
+        >
+          <div
+            id="chat-composer-bar"
+            class="pointer-events-auto rounded-[28px] bg-[#FFF9E9]/95 dark:bg-[#27201B]/95 backdrop-blur-md border-2 border-brand-peachBorder dark:border-warm-darkBorder px-2 sm:px-2.5 py-2 shadow-card flex items-center gap-1.5 sm:gap-2"
+          >
+            <button
+              id="chat-attachment-btn"
+              type="button"
+              class="w-10 h-10 min-[360px]:w-11 min-[360px]:h-11 rounded-full bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-brand-orange hover:bg-brand-orange hover:text-white flex items-center justify-center text-base sm:text-lg transition-all active:scale-90 cursor-pointer shadow-xs shrink-0"
+              title="إرفاق صورة أو ملف"
+              aria-label="إرفاق ملف"
+            >
+              <i class="fa-solid fa-paperclip"></i>
+            </button>
+
+            <button
+              id="chat-stickers-btn"
+              type="button"
+              class="relative w-10 h-10 min-[360px]:w-11 min-[360px]:h-11 rounded-full bg-white dark:bg-[#342A24] border-2 ${
+                isStickersOpen
+                  ? 'border-brand-orange text-brand-orange bg-brand-orange/15 shadow-soft'
+                  : 'border-brand-peachBorder dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD]'
+              } hover:border-brand-orange hover:text-brand-orange flex items-center justify-center transition-all active:scale-90 cursor-pointer shadow-xs shrink-0"
+              title="ملصقات مياو (قريبًا)"
+              aria-label="ملصقات"
+            >
+              <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 4h11l4 4v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
+                <path d="M15 4v4h4" />
+                <path d="M8.5 11.5 9.5 10l1.5 1.2h2l1.5-1.2 1 1.5c.6.8.9 1.6.9 2.5 0 2.1-1.8 3.5-4.4 3.5S7.6 16.1 7.6 14c0-.9.3-1.7.9-2.5Z" />
+              </svg>
+            </button>
+
+            <div class="flex-1 min-w-0 min-h-[42px] min-[360px]:min-h-[44px] relative flex items-center bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder/90 dark:border-warm-darkBorder rounded-full px-3.5 sm:px-4 py-1 shadow-xs focus-within:border-brand-orange transition-colors">
+              <input
+                type="text"
+                id="chat-message-input"
+                value="${escapeAttr(state.getChatDraft(conv.id))}"
+                placeholder="اكتب رسالة..."
+                class="w-full min-w-0 bg-transparent border-none py-1 text-[15px] sm:text-base font-bold text-brand-dark dark:text-white placeholder-brand-subtleGray dark:placeholder-[#A89F91] focus:outline-none font-baloo"
+                autocomplete="off"
+              />
+            </div>
+
+            <button
+              id="chat-action-btn"
+              class="w-10 h-10 min-[360px]:w-11 min-[360px]:h-11 rounded-full bg-brand-orange text-white flex items-center justify-center hover:bg-brand-orangeHover active:scale-90 transition-all shadow-soft cursor-pointer shrink-0 font-baloo"
+              type="button"
+              aria-label="تسجيل صوتي أو إرسال"
+              title="${state.getChatDraft(conv.id).trim() ? 'إرسال' : 'تسجيل صوتي'}"
+            >
+              <i id="chat-action-icon" class="fa-solid ${state.getChatDraft(conv.id).trim() ? 'fa-paper-plane' : 'fa-microphone'} text-base sm:text-lg"></i>
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Hidden Real File Picker for Attachments -->
@@ -1899,61 +1959,6 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
         accept="image/*"
         multiple
       />
-
-      <!-- Flush Warm Meow Composer Bar (Zero bottom dark strip or empty gap) -->
-      <div
-        id="chat-composer-bar"
-        class="shrink-0 z-40 bg-[#FFF9E9] dark:bg-[#27201B] border-t-2 border-brand-peachBorder/70 dark:border-warm-darkBorder px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center gap-2"
-      >
-        <button
-          id="chat-attachment-btn"
-          type="button"
-          class="w-11 h-11 rounded-full bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-brand-orange hover:bg-brand-orange hover:text-white flex items-center justify-center text-lg transition-all active:scale-90 cursor-pointer shadow-xs shrink-0"
-          title="إرفاق صورة أو ملف"
-          aria-label="إرفاق ملف"
-        >
-          <i class="fa-solid fa-paperclip"></i>
-        </button>
-
-        <button
-          id="chat-stickers-btn"
-          type="button"
-          class="relative w-11 h-11 rounded-full bg-white dark:bg-[#342A24] border-2 ${
-            isStickersOpen
-              ? 'border-brand-orange text-brand-orange bg-brand-orange/15 shadow-soft'
-              : 'border-brand-peachBorder dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD]'
-          } hover:border-brand-orange hover:text-brand-orange flex items-center justify-center transition-all active:scale-90 cursor-pointer shadow-xs shrink-0"
-          title="ملصقات مياو (قريبًا)"
-          aria-label="ملصقات"
-        >
-          <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 4h11l4 4v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
-            <path d="M15 4v4h4" />
-            <path d="M8.5 11.5 9.5 10l1.5 1.2h2l1.5-1.2 1 1.5c.6.8.9 1.6.9 2.5 0 2.1-1.8 3.5-4.4 3.5S7.6 16.1 7.6 14c0-.9.3-1.7.9-2.5Z" />
-          </svg>
-        </button>
-
-        <div class="flex-1 min-w-0 min-h-[44px] relative flex items-center bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder/90 dark:border-warm-darkBorder rounded-full px-4 py-1 shadow-xs focus-within:border-brand-orange transition-colors">
-          <input
-            type="text"
-            id="chat-message-input"
-            value="${escapeAttr(state.getChatDraft(conv.id))}"
-            placeholder="اكتب رسالة..."
-            class="w-full min-w-0 bg-transparent border-none py-1 text-[15px] sm:text-base font-bold text-brand-dark dark:text-white placeholder-brand-subtleGray dark:placeholder-[#A89F91] focus:outline-none font-baloo"
-            autocomplete="off"
-          />
-        </div>
-
-        <button
-          id="chat-action-btn"
-          class="w-11 h-11 rounded-full bg-brand-orange text-white flex items-center justify-center hover:bg-brand-orangeHover active:scale-90 transition-all shadow-soft cursor-pointer shrink-0 font-baloo"
-          type="button"
-          aria-label="تسجيل صوتي أو إرسال"
-          title="${state.getChatDraft(conv.id).trim() ? 'إرسال' : 'تسجيل صوتي'}"
-        >
-          <i id="chat-action-icon" class="fa-solid ${state.getChatDraft(conv.id).trim() ? 'fa-paper-plane' : 'fa-microphone'} text-lg"></i>
-        </button>
-      </div>
 
       <div id="chat-media-preview-slot">${renderMediaPreviewModalHtml()}</div>
       <div id="chat-image-lightbox-slot">${renderImageLightboxHtml()}</div>
@@ -3793,10 +3798,13 @@ function launchOneTimeAdoptionConfetti(): void {
 function copyTextFallback(text: string): void {
   try {
     const ta = document.createElement('textarea');
+    ta.dataset.meowInternalCopy = '1';
     ta.value = text;
     ta.style.position = 'fixed';
     ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
     document.body.appendChild(ta);
+    ta.focus({ preventScroll: true });
     ta.select();
     document.execCommand('copy');
     ta.remove();

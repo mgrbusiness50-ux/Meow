@@ -1134,18 +1134,18 @@ export async function submitSupportMessageToSupabase(input: {
       if (rawMsg.includes('too many support messages')) {
         return {
           success: false,
-          errorMessage: 'أرسلت عدة رسائل خلال وقت قصير. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.',
+          errorMessage: 'بعت رسايل كتير في وقت قصير. استنى شوية وبعدين جرب تاني.',
         };
       }
       if (rawMsg.includes('duplicate support message')) {
         return {
           success: false,
-          errorMessage: 'تم إرسال نفس الرسالة بالفعل قبل لحظات.',
+          errorMessage: 'انت بعت نفس الرسالة بالفعل من لحظات.',
         };
       }
       return {
         success: false,
-        errorMessage: getDbErrorMessage(error, 'تعذر إرسال رسالتك إلى فريق الدعم. يرجى المحاولة لاحقاً.'),
+        errorMessage: getDbErrorMessage(error, 'ماقدرناش نبعت رسالتك لفريق الدعم. جرب تاني بعد شوية.'),
       };
     }
 
@@ -1158,15 +1158,26 @@ export async function submitSupportMessageToSupabase(input: {
         const fnRes = await client.functions.invoke('send-support-email', {
           body: { supportMessageId },
         });
-        const fnBody = fnRes.data as { ok?: boolean; warning?: string } | null;
-        if (!fnRes.error && fnBody?.ok !== false) {
+        const fnBody = fnRes.data as { ok?: boolean; error?: string; warning?: string } | null;
+        if (!fnRes.error && fnBody?.ok === true) {
           emailSent = true;
         } else {
-          warningMessage = 'تم حفظ رسالتك في النظام بنجاح.';
+          const fnStatus = Number(
+            (fnRes.error as { context?: { status?: number }; status?: number } | null)?.context?.status ??
+              (fnRes.error as { status?: number } | null)?.status ??
+              0
+          );
+          if (fnStatus === 503 || fnStatus === 404) {
+            warningMessage = 'اتحفظت رسالتك عند فريق الدعم، بس إرسال الإيميل الفوري لسه بيتفعل من إعدادات السيرفر.';
+          } else {
+            warningMessage = 'اتحفظت رسالتك في نظام الدعم بنجاح، وهنراجعها في أقرب وقت.';
+          }
         }
       } catch {
-        warningMessage = 'تم حفظ رسالتك في النظام بنجاح.';
+        warningMessage = 'اتحفظت رسالتك في نظام الدعم بنجاح، وهنراجعها في أقرب وقت.';
       }
+    } else {
+      warningMessage = 'اتحفظت رسالتك في نظام الدعم بنجاح.';
     }
 
     return {

@@ -696,11 +696,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       'settings-delete-account-coming-soon-btn'
     ) as HTMLButtonElement | null;
 
-    expect(drawerDeleteBtn).not.toBeNull();
-    expect(drawerDeleteBtn?.disabled).toBe(true);
-    expect(drawerDeleteBtn?.getAttribute('aria-disabled')).toBe('true');
-    expect(drawerDeleteBtn?.textContent).toContain('حذف الحساب');
-    expect(drawerDeleteBtn?.textContent).toContain('قريبًا');
+    expect(drawerDeleteBtn).toBeNull();
 
     expect(settingsDeleteBtn).not.toBeNull();
     expect(settingsDeleteBtn?.disabled).toBe(true);

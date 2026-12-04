@@ -28,6 +28,12 @@ const CATEGORY_LABELS_AR: Record<string, string> = {
   account: 'الحساب والخصوصية',
 };
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function sanitizeHeaderValue(value: unknown): string {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
+}
+
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -55,12 +61,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: 'Method not allowed' }, 405);
   }
 
-  const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-  const resendApiKey = Deno.env.get('RESEND_API_KEY') ?? '';
-  const emailFrom = Deno.env.get('EMAIL_FROM') ?? 'Meow Support <onboarding@resend.dev>';
-  const supportToEmail = Deno.env.get('SUPPORT_TO_EMAIL') ?? 'meow.app.support@gmail.com';
+  const supabaseUrl = (Deno.env.get('SUPABASE_URL') ?? '').trim();
+  const supabaseAnonKey = (Deno.env.get('SUPABASE_ANON_KEY') ?? '').trim();
+  const serviceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '').trim();
+  const resendApiKey = (Deno.env.get('RESEND_API_KEY') ?? '').trim();
+  const emailFrom =
+    sanitizeHeaderValue(Deno.env.get('EMAIL_FROM')) || 'Meow Support <onboarding@resend.dev>';
+  const supportToEmail =
+    sanitizeHeaderValue(Deno.env.get('SUPPORT_TO_EMAIL')) || 'meow.app.support@gmail.com';
 
   if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
     return jsonResponse({ error: 'Server environment is not configured' }, 500);
@@ -91,8 +99,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const supportMessageId = (body.supportMessageId || '').trim();
-  if (!supportMessageId) {
-    return jsonResponse({ error: 'supportMessageId is required' }, 400);
+  if (!supportMessageId || !UUID_REGEX.test(supportMessageId)) {
+    return jsonResponse({ error: 'Valid supportMessageId is required' }, 400);
   }
 
   const adminClient = createClient(supabaseUrl, serviceRoleKey);
@@ -136,15 +144,21 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   let attachmentSignedUrl: string | null = null;
   if (ticket.attachment_path) {
-    const { data: signedData } = await adminClient.storage
+    const { data: signedData, error: signErr } = await adminClient.storage
       .from('support-attachments')
       .createSignedUrl(ticket.attachment_path, 7 * 24 * 3600);
-    attachmentSignedUrl = signedData?.signedUrl ?? null;
+    if (signErr) {
+      console.warn('[send-support-email] Attachment signed URL error:', signErr.message);
+    } else {
+      attachmentSignedUrl = signedData?.signedUrl ?? null;
+    }
   }
 
   const categoryKey = String(ticket.category || 'general');
   const categoryLabel = CATEGORY_LABELS_AR[categoryKey] || categoryKey;
-  const replyToEmail = (ticket.sender_email || user.email || '').trim();
+  const rawReplyEmail = sanitizeHeaderValue(ticket.sender_email || user.email || '');
+  const replyToEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawReplyEmail) ? rawReplyEmail : '';
+  const safeSubject = sanitizeHeaderValue(ticket.subject || '').slice(0, 140);
 
   const html = `
     <div dir="rtl" style="font-family: Arial, sans-serif; line-height: 1.7; color: #2A2521; background: #FFF9E9; padding: 24px;">
@@ -171,7 +185,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const emailPayload: Record<string, unknown> = {
     from: emailFrom,
     to: [supportToEmail],
-    subject: `[Meow Support][${categoryLabel}] ${String(ticket.subject || '').slice(0, 140)}`,
+    subject: `[Meow Support][${sanitizeHeaderValue(categoryLabel)}] ${safeSubject}`,
     html,
   };
   if (replyToEmail) {
@@ -193,7 +207,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: 'Failed to deliver support email' }, 502);
   }
 
-  await adminClient
+  const { error: updateErr } = await adminClient
     .from('support_messages')
     .update({
       email_notified: true,
@@ -201,5 +215,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     })
     .eq('id', ticket.id);
 
-  return jsonResponse({ ok: true });
+  if (updateErr) {
+    console.warn('[send-support-email] Failed to mark email_notified:', updateErr.message);
+  }
+
+  return jsonResponse({ ok: true, id: ticket.id });
 });

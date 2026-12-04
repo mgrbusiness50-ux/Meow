@@ -9301,10 +9301,22 @@ class AppStateManager {
         attachmentPath = uploadRes.path;
       }
 
+      const resolvedEmail = (
+        this.user.email ||
+        this.supabaseSession?.user?.email ||
+        this.authenticatedGoogleAccount?.email ||
+        ''
+      ).trim();
+      const resolvedName = (
+        this.user.name ||
+        this.authenticatedGoogleAccount?.displayName ||
+        'مستخدم Meow'
+      ).trim();
+
       const res = await submitSupportMessageToSupabase({
         userId: this.supabaseAuthUserId,
-        senderName: this.user.name || 'مستخدم Meow',
-        senderEmail: this.user.email || '',
+        senderName: resolvedName,
+        senderEmail: resolvedEmail,
         senderPhone: this.user.phone || '',
         subject: cleanSubject,
         message: cleanMessage,

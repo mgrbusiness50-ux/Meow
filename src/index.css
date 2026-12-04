@@ -87,9 +87,14 @@
   --brand-subtleGray: #A3968B;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 html,
@@ -105,26 +110,14 @@ body {
   direction: rtl;
   overscroll-behavior-y: contain;
   -webkit-font-smoothing: antialiased;
-  -webkit-touch-callout: none;
-}
-
-button,
-nav,
-header,
-[role="button"],
-.tab-btn,
-.meow-card,
-img {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
 
-input,
-textarea,
-select,
-[contenteditable="true"],
-.allow-text-select {
+input:not([readonly]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="range"]),
+textarea:not([readonly]),
+[contenteditable="true"] {
   user-select: text !important;
   -webkit-user-select: text !important;
   -webkit-touch-callout: default !important;

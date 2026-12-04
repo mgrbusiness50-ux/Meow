@@ -620,22 +620,29 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     expect(pinned?.textContent).toContain('اتوافق على طلب التواصل');
     expect(document.querySelector('#chat-messages-list [data-msg-id="sys-priv"]')).toBeNull();
 
-    // 7. Seamless wallpaper background spans #chat-room-body right down to flush #chat-composer-bar (no dark bottom strip / footer)
+    // 7. Seamless wallpaper background spans #chat-room-body behind floating #chat-composer-bar (no dark bottom strip / footer)
     const chatRoom = document.getElementById('active-chat-room')!;
     expect(chatRoom.className).toContain('fixed inset-0');
     expect(chatRoom.className).not.toContain('h-[100dvh]');
     expect(chatRoom.querySelector('footer')).toBeNull();
+    expect(chatRoom.querySelectorAll('.select-text')).toHaveLength(0);
+
+    const chatBody = document.getElementById('chat-room-body')!;
+    const composerDock = document.getElementById('chat-composer-dock')!;
+    expect(chatBody.contains(composerDock)).toBe(true);
+    expect(composerDock.className).toContain('pb-[max(0.75rem,env(safe-area-inset-bottom))]');
+
     const composerBar = document.getElementById('chat-composer-bar')!;
     expect(composerBar).not.toBeNull();
+    expect(composerBar.className).toContain('rounded-[28px]');
+    expect(composerBar.className).toContain('border-2');
     expect(composerBar.className).not.toContain('shadow-nav');
     expect(composerBar.querySelector('#chat-attachment-btn')).not.toBeNull();
     expect(composerBar.querySelector('#chat-stickers-btn')).not.toBeNull();
     expect(composerBar.querySelector('#chat-message-input')).not.toBeNull();
     expect(composerBar.querySelector('#chat-action-btn')).not.toBeNull();
 
-    const bgStyle = document
-      .getElementById('chat-room-body')
-      ?.getAttribute('style') || '';
+    const bgStyle = chatBody.getAttribute('style') || '';
     expect(bgStyle).toContain('/assets/chat-wallpaper.jpg');
     expect(bgStyle).toContain('#FAF4ED');
 

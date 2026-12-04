@@ -707,7 +707,7 @@ function renderProfileSideDrawer(
               </div>
             </div>
 
-            <!-- 6.5 إعدادات الحساب وحذف الحساب -->
+            <!-- 6.5 إعدادات الحساب -->
             <div class="pt-2 pb-1 border-t-2 border-brand-peachBorder/50 space-y-2">
               <button
                 id="drawer-account-settings-btn"
@@ -721,34 +721,10 @@ function renderProfileSideDrawer(
                   </div>
                   <div class="min-w-0">
                     <span class="text-sm font-black font-baloo text-brand-dark block leading-tight">إعدادات الحساب</span>
-                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">بيانات الحساب المسجلة</span>
+                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">بيانات الحساب وحالة الحذف</span>
                   </div>
                 </div>
                 <i class="fa-solid fa-chevron-left text-[11px] text-brand-subtleGray group-hover:text-brand-orange transition"></i>
-              </button>
-
-              <button
-                id="drawer-delete-account-coming-soon-btn"
-                type="button"
-                disabled
-                aria-disabled="true"
-                class="drawer-item-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-[22px] bg-white/75 border-2 border-brand-peachBorder/75 opacity-85 cursor-not-allowed select-none text-right shadow-sm"
-              >
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <div class="w-9 h-9 rounded-full bg-brand-cream text-brand-subtleGray flex items-center justify-center shrink-0 border border-brand-peachBorder/80">
-                    <span class="material-symbols-outlined text-lg">delete_forever</span>
-                  </div>
-                  <div class="min-w-0">
-                    <span class="text-sm font-black font-baloo text-brand-dark/80 block leading-tight">حذف الحساب</span>
-                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">مقفول دلوقتي • هيتوفر قريبًا</span>
-                  </div>
-                </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <span class="px-2.5 py-0.5 rounded-full bg-brand-cream border border-brand-peachBorder text-[10px] font-black text-brand-orange font-baloo shadow-sm">
-                    قريبًا
-                  </span>
-                  <span class="text-xs text-amber-500 font-bold" aria-hidden="true">🔒</span>
-                </div>
               </button>
             </div>
 
@@ -900,13 +876,8 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
                 })()
               : activeModalType === 'contact'
               ? `
-              <div class="space-y-2.5">
-                <p>دايمًا بيسعدنا تواصلكم عشان نساعدكم ونقدملكم أحسن تجربة لأليفك:</p>
-                <div class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 space-y-1.5 font-mono text-xs shadow-sm" dir="ltr">
-                  <p><strong>Email:</strong> support@meow-app.com</p>
-                  <p><strong>Phone:</strong> +20 10 1234 5678</p>
-                  <p><strong>WhatsApp:</strong> +20 10 9876 5432</p>
-                </div>
+              <div class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 space-y-2 shadow-sm">
+                <p class="m-0">لو عندك أي مشكلة أو استفسار، تقدر تبعتلنا مباشرة من شاشة «اتصل بنا» من القائمة.</p>
               </div>
               `
               : activeModalType === 'privacy'

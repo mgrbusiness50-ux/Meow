@@ -471,6 +471,7 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     const nameInput = document.getElementById('contact-sender-name') as HTMLInputElement | null;
     const emailInput = document.getElementById('contact-sender-email') as HTMLInputElement | null;
     const categoryInput = document.getElementById('contact-category') as HTMLInputElement | null;
+    const subjectInput = document.getElementById('contact-subject') as HTMLInputElement | null;
     const attachInput = document.getElementById('contact-attachment-input') as HTMLInputElement | null;
     expect(nameInput?.readOnly).toBe(true);
     expect(nameInput?.value).toBe('ندى');
@@ -479,6 +480,18 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     expect(categoryInput?.type).toBe('hidden');
     expect(categoryInput?.value).toBe('general');
     expect(attachInput).not.toBeNull();
+
+    const techChip = host.querySelector<HTMLButtonElement>('.contact-subject-chip[data-category="technical"]');
+    expect(techChip).not.toBeNull();
+    techChip?.click();
+    expect(subjectInput?.value).toBe('مشكلة تقنية');
+    expect(categoryInput?.value).toBe('technical');
+
+    if (subjectInput) {
+      subjectInput.value = 'موضوع مخصص جديد';
+      subjectInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    expect(categoryInput?.value).toBe('general');
 
     // Anti-spam duplicate & cooldown check on authenticated session
     const firstSubmit = await state.submitSupportMessage('مشكلة تقنية', 'الزر لا يستجيب', {
@@ -640,8 +653,8 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     logoContainer?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 60, clientY: 40 }));
 
     expect(playSpy).toHaveBeenCalledTimes(1);
-    expect(createdAudios[0]?.volume).toBeGreaterThanOrEqual(0.3);
-    expect(createdAudios[0]?.volume).toBeLessThanOrEqual(0.5);
+    expect(createdAudios[0]?.volume).toBeGreaterThanOrEqual(0.5);
+    expect(createdAudios[0]?.volume).toBeLessThanOrEqual(0.7);
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
     expect(state.getCurrentTab()).toBe('mating');
 
@@ -672,5 +685,160 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     vi.advanceTimersByTime(650);
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
     vi.restoreAllMocks();
+  });
+
+  it('7. Blocks text selection, contextmenu, copy, cut, and dragstart across UI elements while keeping text inputs & message editing fully usable', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const { setupGlobalInteractions } = await import('../src/utils/globalInteractions.ts');
+    setupGlobalInteractions();
+
+    const cardText = document.createElement('p');
+    cardText.textContent = 'نص داخل كارت الحيوان';
+    const readonlyInput = document.createElement('input');
+    readonlyInput.type = 'text';
+    readonlyInput.readOnly = true;
+    readonlyInput.value = 'اسم المستخدم';
+
+    const chatMsgInput = document.createElement('input');
+    chatMsgInput.id = 'chat-message-input';
+    chatMsgInput.type = 'text';
+    chatMsgInput.value = 'رسالة قابلة للكتابة';
+
+    const editTextarea = document.createElement('textarea');
+    editTextarea.id = 'chat-edit-input';
+    editTextarea.value = 'تعديل الرسالة';
+
+    document.body.append(cardText, readonlyInput, chatMsgInput, editTextarea);
+
+    for (const nonEditable of [cardText, readonlyInput]) {
+      const selEv = new Event('selectstart', { bubbles: true, cancelable: true });
+      nonEditable.dispatchEvent(selEv);
+      expect(selEv.defaultPrevented).toBe(true);
+
+      const ctxEv = new Event('contextmenu', { bubbles: true, cancelable: true });
+      nonEditable.dispatchEvent(ctxEv);
+      expect(ctxEv.defaultPrevented).toBe(true);
+
+      const copyEv = new Event('copy', { bubbles: true, cancelable: true });
+      nonEditable.dispatchEvent(copyEv);
+      expect(copyEv.defaultPrevented).toBe(true);
+
+      const cutEv = new Event('cut', { bubbles: true, cancelable: true });
+      nonEditable.dispatchEvent(cutEv);
+      expect(cutEv.defaultPrevented).toBe(true);
+
+      const dragEv = new Event('dragstart', { bubbles: true, cancelable: true });
+      nonEditable.dispatchEvent(dragEv);
+      expect(dragEv.defaultPrevented).toBe(true);
+    }
+
+    for (const editable of [chatMsgInput, editTextarea]) {
+      editable.focus();
+      const selEv = new Event('selectstart', { bubbles: true, cancelable: true });
+      editable.dispatchEvent(selEv);
+      expect(selEv.defaultPrevented).toBe(false);
+
+      const ctxEv = new Event('contextmenu', { bubbles: true, cancelable: true });
+      editable.dispatchEvent(ctxEv);
+      expect(ctxEv.defaultPrevented).toBe(false);
+
+      const copyEv = new Event('copy', { bubbles: true, cancelable: true });
+      editable.dispatchEvent(copyEv);
+      expect(copyEv.defaultPrevented).toBe(false);
+    }
+  });
+
+  it('8. submitSupportMessageToSupabase & ContactView distinguish delivered email vs server-saved fallback state cleanly', async () => {
+    const invokeMock = vi.fn();
+    const singleMock = vi.fn().mockResolvedValue({ data: { id: '33333333-3333-4333-8333-333333333333' }, error: null });
+
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => true,
+      getSupabaseClient: () => ({
+        auth: {
+          onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }),
+          getSession: async () => ({ data: { session: null }, error: null }),
+        },
+        realtime: {
+          setAuth: vi.fn(),
+        },
+        from: () => ({
+          insert: () => ({
+            select: () => ({
+              single: singleMock,
+            }),
+          }),
+        }),
+        functions: {
+          invoke: invokeMock,
+        },
+      }),
+    }));
+
+    const [{ submitSupportMessageToSupabase }, { state }, { renderContactView, attachContactEvents }] =
+      await Promise.all([
+        import('../src/services/supabaseDataService.ts'),
+        import('../src/state.ts'),
+        import('../src/ui/views/ContactView.ts'),
+      ]);
+
+    const uid = '11111111-1111-4111-8111-111111111111';
+
+    // Case A: Edge function confirms { ok: true }
+    invokeMock.mockResolvedValueOnce({ data: { ok: true }, error: null });
+    const sentRes = await submitSupportMessageToSupabase({
+      userId: uid,
+      senderName: 'سارة',
+      senderEmail: 'sara@example.com',
+      senderPhone: '01000000001',
+      subject: 'مشكلة تقنية',
+      message: 'محتوى المشكلة',
+      category: 'technical',
+    });
+    expect(sentRes.success).toBe(true);
+    expect(sentRes.data?.emailSent).toBe(true);
+    expect(sentRes.data?.warningMessage).toBeUndefined();
+
+    // Case B: Edge function returns 503 (missing RESEND_API_KEY)
+    invokeMock.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Edge Function returned a non-2xx status code', context: { status: 503 } },
+    });
+    const pendingRes = await submitSupportMessageToSupabase({
+      userId: uid,
+      senderName: 'سارة',
+      senderEmail: 'sara@example.com',
+      senderPhone: '01000000001',
+      subject: 'مشكلة تقنية',
+      message: 'محتوى المشكلة',
+      category: 'technical',
+    });
+    expect(pendingRes.success).toBe(true);
+    expect(pendingRes.data?.emailSent).toBe(false);
+    expect(pendingRes.data?.warningMessage).toContain('اتحفظت رسالتك');
+
+    // Verify ContactView shows saved warning message honestly when emailSent is false
+    const host = document.createElement('div');
+    host.innerHTML = renderContactView();
+    document.body.appendChild(host);
+    attachContactEvents();
+
+    vi.spyOn(state, 'submitSupportMessage').mockResolvedValueOnce({
+      success: true,
+      emailSent: false,
+      warningMessage: 'اتحفظت رسالتك عند فريق الدعم، بس إرسال الإيميل الفوري لسه بيتفعل من إعدادات السيرفر.',
+    });
+
+    (document.getElementById('contact-subject') as HTMLInputElement).value = 'استفسار عام';
+    (document.getElementById('contact-message') as HTMLTextAreaElement).value = 'تجربة النص';
+    document.getElementById('contact-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => {
+      expect(document.getElementById('contact-toast-title')?.textContent).toContain('اتحفظت رسالتك بنجاح');
+      expect(document.getElementById('contact-toast-desc')?.textContent).toContain('اتحفظت رسالتك عند فريق الدعم');
+    });
   });
 });
