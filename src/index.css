@@ -292,7 +292,7 @@ a[role="button"]:not(.no-active-scale):active,
   }
 }
 
-/* One-time celebratory confetti animation for approved mating matches */
+/* One-time celebratory confetti animation for approved adoption chats */
 @keyframes meow-confetti-fall {
   0% {
     opacity: 0;
@@ -327,11 +327,11 @@ a[role="button"]:not(.no-active-scale):active,
     transform: translate3d(0, -18px, 0) scale(0.7) rotate(-10deg);
   }
   15% {
-    opacity: 0.95;
-    transform: translate3d(calc(var(--heart-drift-x, 14px) * 0.28), 16vh, 0) scale(1.05) rotate(8deg);
+    opacity: 0.85;
+    transform: translate3d(calc(var(--heart-drift-x, 14px) * 0.28), 16vh, 0) scale(1.02) rotate(8deg);
   }
   78% {
-    opacity: 0.9;
+    opacity: 0.78;
   }
   100% {
     opacity: 0;
@@ -523,6 +523,8 @@ a[role="button"]:not(.no-active-scale):active,
   .meow-splash-exit,
   .meow-stagger-enter,
   .meow-ambient-heart,
+  .meow-confetti-piece,
+  .meow-heart-piece,
   .meow-paw-trail,
   .meow-paw-step,
   .meow-sliding-pill,

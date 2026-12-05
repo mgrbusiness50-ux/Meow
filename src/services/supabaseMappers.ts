@@ -192,6 +192,7 @@ export interface DbConversationUserStateRow {
   unread_count: number;
   is_pinned: boolean;
   is_muted?: boolean;
+  welcome_celebrated?: boolean;
   pinned_at: string | null;
   is_hidden: boolean;
   hidden_at: string | null;
@@ -751,6 +752,7 @@ export function mapDbMessageToModel(
 
   return {
     id: row.id,
+    legacyId: row.legacy_id || undefined,
     conversationId: row.conversation_id,
     senderId: row.is_system ? 'system' : row.sender_id || 'system',
     senderName: row.is_system ? 'Meow' : '',
@@ -896,6 +898,7 @@ export function mapDbConversationToModel(
     messages: visibleMessageRows.map((m) => mapDbMessageToModel(m, currentUserId)),
     isPinned: options?.userState?.is_pinned ?? false,
     isMuted: options?.userState?.is_muted ?? false,
+    welcomeCelebrated: Boolean(options?.userState?.welcome_celebrated),
     pinnedAt: options?.userState?.pinned_at ? Date.parse(options.userState.pinned_at) : undefined,
     updatedAt: Date.parse(row.last_message_at) || Date.parse(row.updated_at),
     adoptionType: pet?.adoptionType,

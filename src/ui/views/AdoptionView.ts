@@ -11,6 +11,10 @@ export function renderAdoptionView(): string {
   const viewMode = getViewMode();
   const loadingState = state.getFilteringLoadingState();
   const workspaceLoad = state.getWorkspaceLoadState();
+  const offlineStatus = state.getOfflineStatus();
+  const isOffline = Boolean(
+    offlineStatus.isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false)
+  );
 
   return `
     <div id="adoption-view-root" class="w-full max-w-md mx-auto px-3.5 min-[360px]:px-4 pt-1 pb-24 flex-1 space-y-4">
@@ -165,8 +169,10 @@ export function renderAdoptionView(): string {
               </div>
             </div>
             `
-            : workspaceLoad.error
-              ? `
+            : loadingState.active
+              ? ''
+              : workspaceLoad.error
+                ? `
               <div id="adoption-load-error-state" class="bg-white/90 dark:bg-[#27201B] border border-rose-200 dark:border-warm-darkBorder rounded-3xl p-7 text-center shadow-card space-y-3">
                 <span class="text-3xl block">⚠️</span>
                 <h4 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">معرفناش نحمّل حالات التبني</h4>
@@ -182,14 +188,15 @@ export function renderAdoptionView(): string {
                 </button>
               </div>
               `
-              : `
-              <div id="adoption-empty-state" class="bg-white/90 dark:bg-[#27201B] border border-brand-peachBorder dark:border-warm-darkBorder rounded-3xl p-8 text-center shadow-card space-y-3">
-                <div class="w-16 h-16 rounded-full bg-brand-orange/15 text-brand-orange flex items-center justify-center mx-auto text-2xl">
+                : isOffline
+                  ? ''
+                  : `
+              <div id="adoption-empty-state" class="bg-white/80 dark:bg-[#27201B]/80 border border-brand-peachBorder/60 dark:border-warm-darkBorder rounded-3xl px-5 py-6 text-center space-y-2">
+                <div class="w-10 h-10 rounded-full bg-brand-orange/10 text-brand-orange/80 flex items-center justify-center mx-auto text-base">
                   <i class="fa-solid fa-shield-cat"></i>
                 </div>
-                <h4 class="text-base font-black text-brand-dark dark:text-white">مفيش حالات تبني مطابقة دلوقتي</h4>
-                <p class="text-xs font-semibold text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto">
-                  جرّب تغيّر نوع التبني (فردي / مجموعة) أو شوف كل الحالات المتاحة.
+                <p class="text-sm font-semibold text-brand-subtleGray dark:text-[#C8BEB0] max-w-xs mx-auto leading-relaxed m-0">
+                  مفيش حالات تبني مطابقة لاختيارك دلوقتي
                 </p>
               </div>
               `

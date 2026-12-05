@@ -3776,56 +3776,75 @@ export function attachChatEvents(): void {
   }
 }
 
+function prefersReducedMotion(): boolean {
+  try {
+    return Boolean(
+      typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  } catch {
+    return false;
+  }
+}
+
 function launchOneTimeMatingHearts(): void {
-  if (typeof document === 'undefined') return;
+  if (typeof document === 'undefined' || prefersReducedMotion()) return;
+  document.getElementById('meow-adoption-confetti-overlay')?.remove();
   const existing = document.getElementById('meow-mating-hearts-overlay');
   if (existing) existing.remove();
 
   const overlay = document.createElement('div');
   overlay.id = 'meow-mating-hearts-overlay';
   overlay.className = 'fixed inset-0 z-[120] pointer-events-none overflow-hidden';
+  overlay.setAttribute('aria-hidden', 'true');
 
-  const colors = ['#E67E22', '#FB7185', '#F43F5E', '#F59E0B', '#EC4899'];
-  const heartsHtml = Array.from({ length: 30 }, (_, idx) => {
-    const left = ((idx * 19 + 5) % 92) + 4;
-    const delay = (idx % 6) * 0.09;
-    const duration = 1.7 + (idx % 5) * 0.22;
-    const size = idx % 3 === 0 ? 18 : idx % 2 === 0 ? 14 : 12;
-    const color = colors[idx % colors.length];
-    return `<span class="meow-heart-piece" style="left:${left}%;width:${size}px;height:${size}px;color:${color};animation-delay:${delay}s;animation-duration:${duration}s;"><svg viewBox="0 0 24 24" class="w-full h-full fill-current" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></span>`;
+  const pinkColors = ['#F472B6', '#F9A8D4', '#EC4899', '#FDA4AF', '#FBCFE8'];
+  const heartsHtml = Array.from({ length: 18 }, (_, idx) => {
+    const left = ((idx * 19 + 6) % 90) + 5;
+    const delay = ((idx % 6) * 0.09).toFixed(2);
+    const duration = (1.95 + (idx % 4) * 0.24).toFixed(2);
+    const drift = (idx % 2 === 0 ? 1 : -1) * (10 + (idx % 4) * 4);
+    const size = idx % 3 === 0 ? 16 : idx % 2 === 0 ? 14 : 12;
+    const color = pinkColors[idx % pinkColors.length];
+    return `<span class="meow-heart-piece" style="left:${left}%;width:${size}px;height:${size}px;color:${color};--heart-drift-x:${drift}px;animation-delay:${delay}s;animation-duration:${duration}s;"><svg viewBox="0 0 24 24" class="w-full h-full fill-current" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></span>`;
   }).join('');
 
   overlay.innerHTML = heartsHtml;
   document.body.appendChild(overlay);
   window.setTimeout(() => {
     overlay.remove();
-  }, 2600);
+  }, 2900);
 }
 
 function launchOneTimeAdoptionConfetti(): void {
-  if (typeof document === 'undefined') return;
+  if (typeof document === 'undefined' || prefersReducedMotion()) return;
+  document.getElementById('meow-mating-hearts-overlay')?.remove();
   const existing = document.getElementById('meow-adoption-confetti-overlay');
   if (existing) existing.remove();
 
   const overlay = document.createElement('div');
   overlay.id = 'meow-adoption-confetti-overlay';
   overlay.className = 'fixed inset-0 z-[120] pointer-events-none overflow-hidden';
+  overlay.setAttribute('aria-hidden', 'true');
 
   const colors = ['#E67E22', '#F59E0B', '#10B981', '#38BDF8', '#FB7185', '#FBBF24'];
-  const piecesHtml = Array.from({ length: 40 }, (_, idx) => {
-    const left = ((idx * 17 + 7) % 94) + 3;
-    const delay = (idx % 7) * 0.08;
-    const duration = 1.65 + (idx % 5) * 0.22;
-    const size = idx % 3 === 0 ? 11 : 8;
+  const piecesHtml = Array.from({ length: 24 }, (_, idx) => {
+    const left = ((idx * 17 + 7) % 92) + 4;
+    const delay = ((idx % 6) * 0.08).toFixed(2);
+    const duration = (1.6 + (idx % 4) * 0.22).toFixed(2);
+    const drift = (idx % 2 === 0 ? 1 : -1) * (12 + (idx % 4) * 6);
+    const size = idx % 3 === 0 ? 10 : 8;
+    const radius = idx % 2 === 0 ? '9999px' : '2px';
     const color = colors[idx % colors.length];
-    return `<span class="meow-confetti-piece" style="left:${left}%;width:${size}px;height:${size}px;background:${color};animation-delay:${delay}s;animation-duration:${duration}s;"></span>`;
+    return `<span class="meow-confetti-piece" style="left:${left}%;width:${size}px;height:${size}px;border-radius:${radius};background:${color};--drift-x:${drift}px;animation-delay:${delay}s;animation-duration:${duration}s;"></span>`;
   }).join('');
 
   overlay.innerHTML = piecesHtml;
   document.body.appendChild(overlay);
   window.setTimeout(() => {
     overlay.remove();
-  }, 2600);
+  }, 2500);
 }
 
 function copyTextFallback(text: string): void {

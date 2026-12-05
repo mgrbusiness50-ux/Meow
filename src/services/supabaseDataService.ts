@@ -822,6 +822,23 @@ export async function markContactRequestCelebratedInSupabase(
   }
 }
 
+export async function markConversationWelcomeCelebratedInSupabase(
+  conversationId: string,
+  userId: string
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !isValidUuid(conversationId) || !isValidUuid(userId)) return;
+  try {
+    await client
+      .from('conversation_user_state')
+      .update({ welcome_celebrated: true })
+      .eq('conversation_id', conversationId)
+      .eq('user_id', userId);
+  } catch {
+    // Ignore if migration 006 column not applied yet or offline
+  }
+}
+
 export async function sendMessageInSupabase(params: {
   id?: string;
   conversationId: string;

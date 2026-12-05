@@ -5,6 +5,10 @@ import {
   formatArabicClock,
   mapDbMessageToModel,
 } from './supabaseMappers.ts';
+import {
+  classifyStorageUploadError,
+  StorageErrorCategory,
+} from './supabaseStorageService.ts';
 
 export const CHAT_MEDIA_BUCKET = 'chat-media';
 export const CHAT_STORAGE_PREFIX = 'sb-storage://chat-media/';
@@ -125,6 +129,7 @@ export interface UploadChatMediaResult {
   storagePath?: string;
   storageRef?: string;
   signedUrl?: string;
+  errorCategory?: StorageErrorCategory;
   errorMessage?: string;
 }
 
@@ -211,16 +216,17 @@ export async function uploadChatMediaInSupabase(params: {
       });
 
     if (error) {
-      const msg = String(error.message || '').toLowerCase();
-      if (msg.includes('bucket') && msg.includes('not found')) {
-        return {
-          success: false,
-          errorMessage: 'مخزن وسائط الشات (chat-media) لسه متفعلش على Supabase.',
-        };
-      }
+      const classified = classifyStorageUploadError(
+        error,
+        CHAT_MEDIA_BUCKET,
+        'وسائط الشات',
+        '25 MB'
+      );
       return {
         success: false,
-        errorMessage: getDbErrorMessage(error, 'فشل رفع الملف، جرب تاني.'),
+        errorCategory: classified.category,
+        errorMessage:
+          classified.errorMessage || getDbErrorMessage(error, 'فشل رفع الملف، جرب تاني.'),
       };
     }
 
@@ -232,9 +238,17 @@ export async function uploadChatMediaInSupabase(params: {
       signedUrl: signedUrl || undefined,
     };
   } catch (err) {
+    const classified = classifyStorageUploadError(
+      err,
+      CHAT_MEDIA_BUCKET,
+      'وسائط الشات',
+      '25 MB'
+    );
     return {
       success: false,
-      errorMessage: getDbErrorMessage(err, 'حصلت مشكلة وقت رفع الملف.'),
+      errorCategory: classified.category,
+      errorMessage:
+        classified.errorMessage || getDbErrorMessage(err, 'حصلت مشكلة وقت رفع الملف.'),
     };
   }
 }
@@ -295,6 +309,7 @@ export async function sendExtendedChatMessageInSupabase(params: {
     sticker_emoji: params.message.stickerEmoji ?? null,
     sticker_title: params.message.stickerTitle ?? null,
     status: 'sent',
+    ...(params.message.legacyId ? { legacy_id: params.message.legacyId } : {}),
   };
 
   const extendedPayload =
@@ -331,6 +346,22 @@ export async function sendExtendedChatMessageInSupabase(params: {
           .single();
         data = retry.data;
         error = retry.error;
+      }
+    }
+
+    // Idempotent handling when a deterministic legacy_id already exists (e.g. concurrent auto greeting)
+    if (error && params.message.legacyId) {
+      const errMsg = String(error.message || '').toLowerCase();
+      if (error.code === '23505' || errMsg.includes('duplicate key')) {
+        const existingRes = await client
+          .from('messages')
+          .select('*')
+          .eq('legacy_id', params.message.legacyId)
+          .maybeSingle();
+        if (!existingRes.error && existingRes.data) {
+          data = existingRes.data;
+          error = null;
+        }
       }
     }
 

@@ -1,9 +1,14 @@
+import { Capacitor } from '@capacitor/core';
+import { Haptics, ImpactStyle } from '@capacitor/haptics';
+
 const MEOW_LOGO_SOUND_URL = '/assets/meow-logo-click.ogg';
 const PAW_TRAIL_DURATION_MS = 620;
 const MEOW_SOUND_COOLDOWN_MS = 650;
+const MEOW_LOGO_VIBRATE_MS = 35;
 
 let logoSound: HTMLAudioElement | null = null;
 let lastLogoSoundAt = -Infinity;
+let lastLogoHapticAt = -Infinity;
 let lastPawAt = -Infinity;
 
 function getElementTarget(target: EventTarget | null): Element | null {
@@ -189,10 +194,40 @@ function getSelectionNodeElement(node: Node | null): Element | null {
   return node.parentElement;
 }
 
+function vibrateWithWebApi(): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(MEOW_LOGO_VIBRATE_MS);
+    }
+  } catch {
+    // Ignore vibration errors on unsupported WebViews or strict browsers
+  }
+}
+
+function triggerLogoHaptic(now: number): void {
+  if (now - lastLogoHapticAt < MEOW_SOUND_COOLDOWN_MS) return;
+  lastLogoHapticAt = now;
+
+  try {
+    if (Capacitor.isNativePlatform()) {
+      void Promise.resolve(Haptics.impact({ style: ImpactStyle.Medium })).catch(() => {
+        vibrateWithWebApi();
+      });
+      return;
+    }
+  } catch {
+    // Fall back to standard Web Vibration API
+  }
+
+  vibrateWithWebApi();
+}
+
 function playLogoMeow(): void {
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   if (now - lastLogoSoundAt < MEOW_SOUND_COOLDOWN_MS) return;
   lastLogoSoundAt = now;
+
+  triggerLogoHaptic(now);
 
   if (!logoSound) {
     logoSound = document.createElement('audio');

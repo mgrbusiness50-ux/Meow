@@ -1972,6 +1972,36 @@ function renderPetDetailsStep(): string {
             </div>
           </div>
 
+          <!-- الجنس -->
+          <div class="space-y-1.5 sm:space-y-2">
+            <label class="block text-sm sm:text-base font-bold text-[#2d221b]">الجنس</label>
+            <div id="pet-gender-group" class="grid grid-cols-2 gap-2.5 sm:gap-3.5 rounded-[22px] sm:rounded-[28px]">
+              <button
+                type="button"
+                id="pet-gender-male-btn"
+                class="h-[52px] sm:h-16 relative flex items-center justify-center gap-2 rounded-[22px] sm:rounded-[28px] border-2 ${
+                  selectedPetGender === 'male'
+                    ? 'border-[#3b82f6] bg-[#eff6ff] text-[#2563eb]'
+                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
+                } font-bold cursor-pointer shadow-sm transition-all active:scale-[0.98] text-lg sm:text-xl px-4 sm:px-5"
+              >
+                <span class="font-black">ذكر</span>
+              </button>
+
+              <button
+                type="button"
+                id="pet-gender-female-btn"
+                class="h-[52px] sm:h-16 relative flex items-center justify-center gap-2 px-4 sm:px-5 rounded-[22px] sm:rounded-[28px] border-2 ${
+                  selectedPetGender === 'female'
+                    ? 'border-[#ec4899] bg-[#fce7f3] text-[#db2777]'
+                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
+                } font-bold text-lg sm:text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]"
+              >
+                <span class="font-black">انثى</span>
+              </button>
+            </div>
+          </div>
+
           <!-- صور للمياو (3 مربعات) -->
           <div class="space-y-1.5 sm:space-y-2">
             <label class="block text-sm sm:text-base font-bold text-[#2d221b]">صور للمياو</label>
@@ -2147,36 +2177,6 @@ function renderPetDetailsStep(): string {
                   />
                 </div>
               </div>
-            </div>
-          </div>
-
-          <!-- الجنس -->
-          <div class="space-y-1.5 sm:space-y-2">
-            <label class="block text-sm sm:text-base font-bold text-[#2d221b]">الجنس</label>
-            <div id="pet-gender-group" class="grid grid-cols-2 gap-2.5 sm:gap-3.5 rounded-[22px] sm:rounded-[28px]">
-              <button
-                type="button"
-                id="pet-gender-male-btn"
-                class="h-[52px] sm:h-16 relative flex items-center justify-center gap-2 rounded-[22px] sm:rounded-[28px] border-2 ${
-                  selectedPetGender === 'male'
-                    ? 'border-[#3b82f6] bg-[#eff6ff] text-[#2563eb]'
-                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
-                } font-bold cursor-pointer shadow-sm transition-all active:scale-[0.98] text-lg sm:text-xl px-4 sm:px-5"
-              >
-                <span class="font-black">ذكر</span>
-              </button>
-
-              <button
-                type="button"
-                id="pet-gender-female-btn"
-                class="h-[52px] sm:h-16 relative flex items-center justify-center gap-2 px-4 sm:px-5 rounded-[22px] sm:rounded-[28px] border-2 ${
-                  selectedPetGender === 'female'
-                    ? 'border-[#ec4899] bg-[#fce7f3] text-[#db2777]'
-                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
-                } font-bold text-lg sm:text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]"
-              >
-                <span class="font-black">انثى</span>
-              </button>
             </div>
           </div>
 

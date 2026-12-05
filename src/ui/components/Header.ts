@@ -127,7 +127,7 @@ export function renderHeader(): string {
                 </button>
               </div>
 
-              <!-- 1. Category: All (الكل) - الأول دائماً -->
+              <!-- 1. Category: Your Pet / All (حيوانك) - الأول دائماً -->
               <button
                 data-species-tab="all"
                 class="category-species-btn min-h-[42px] h-[42px] px-4 sm:px-[18px] rounded-2xl ${
@@ -137,7 +137,7 @@ export function renderHeader(): string {
                 } text-xs sm:text-[13px] flex items-center justify-center shrink-0 transition-all cursor-pointer font-baloo"
                 type="button"
               >
-                <span>الكل</span>
+                <span>حيوانك</span>
               </button>
 
               <!-- 2. Category: Cats (قطط) - الثاني -->

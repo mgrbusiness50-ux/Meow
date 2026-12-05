@@ -18,30 +18,126 @@ export interface StorageUploadResult {
   publicUrl?: string;
   signedUrl?: string;
   bucketUnavailable?: boolean;
+  errorCategory?: StorageErrorCategory;
   errorMessage?: string;
 }
 
-function isStorageBucketOrPolicyUnavailable(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const errObj = error as { message?: unknown; error?: unknown; statusCode?: unknown; status?: unknown };
-  const msg = `${String(errObj.message || '')} ${String(errObj.error || '')}`.toLowerCase();
-  const status = String(errObj.statusCode ?? errObj.status ?? '');
+export type StorageErrorCategory =
+  | 'bucket_missing'
+  | 'rls_denied'
+  | 'file_too_large'
+  | 'invalid_mime'
+  | 'network'
+  | 'unknown';
+
+export interface ClassifiedStorageError {
+  category: StorageErrorCategory;
+  bucketUnavailable: boolean;
+  errorMessage: string;
+}
+
+export function classifyStorageUploadError(
+  error: unknown,
+  bucket: string,
+  kindLabel = 'الملفات',
+  maxSizeLabel?: string
+): ClassifiedStorageError {
+  const errObj =
+    error && typeof error === 'object'
+      ? (error as {
+          message?: unknown;
+          error?: unknown;
+          statusCode?: unknown;
+          status?: unknown;
+          code?: unknown;
+        })
+      : null;
+  const msg = `${String(errObj?.message || '')} ${String(errObj?.error || '')}`.toLowerCase();
+  const status = String(errObj?.statusCode ?? errObj?.status ?? '').trim();
+  const code = String(errObj?.code ?? '').trim();
 
   if (
     msg.includes('failed to fetch') ||
     msg.includes('network') ||
     msg.includes('offline') ||
-    msg.includes('timeout')
+    msg.includes('timeout') ||
+    msg.includes('err_internet')
   ) {
-    return false;
+    return {
+      category: 'network',
+      bucketUnavailable: false,
+      errorMessage: 'مفيش اتصال بالإنترنت، جرب تاني كمان شوية.',
+    };
   }
 
-  return (
-    (msg.includes('bucket') && (msg.includes('not found') || msg.includes('does not exist'))) ||
-    status === '404' ||
+  if (
+    status === '413' ||
+    msg.includes('payload too large') ||
+    msg.includes('entity too large') ||
+    msg.includes('maximum allowed size') ||
+    msg.includes('file too large') ||
+    (msg.includes('exceed') && msg.includes('size'))
+  ) {
+    return {
+      category: 'file_too_large',
+      bucketUnavailable: false,
+      errorMessage: maxSizeLabel
+        ? `حجم الملف أكبر من الحد المسموح في السيرفر (${maxSizeLabel}).`
+        : 'حجم الملف أكبر من الحد المسموح في السيرفر.',
+    };
+  }
+
+  if (
+    status === '415' ||
+    msg.includes('mime type') ||
+    msg.includes('content type') ||
+    msg.includes('content-type') ||
+    msg.includes('invalid file type') ||
+    (msg.includes('mime') && msg.includes('not supported')) ||
+    (msg.includes('format') && msg.includes('not supported'))
+  ) {
+    return {
+      category: 'invalid_mime',
+      bucketUnavailable: false,
+      errorMessage: 'صيغة أو نوع الملف ده مش مدعوم للرفع في هذا المخزن.',
+    };
+  }
+
+  if (
+    ((msg.includes('bucket') || msg.includes('resource')) &&
+      (msg.includes('not found') || msg.includes('does not exist'))) ||
+    status === '404'
+  ) {
+    return {
+      category: 'bucket_missing',
+      bucketUnavailable: true,
+      errorMessage: `مخزن ${kindLabel} (${bucket}) غير مفعّل بعد على Supabase.`,
+    };
+  }
+
+  if (
+    code === '42501' ||
+    status === '401' ||
+    status === '403' ||
     msg.includes('row-level security') ||
-    msg.includes('violates row-level security')
-  );
+    msg.includes('violates row-level security') ||
+    msg.includes('permission denied') ||
+    msg.includes('unauthorized') ||
+    msg.includes('not authorized') ||
+    msg.includes('access denied')
+  ) {
+    return {
+      category: 'rls_denied',
+      bucketUnavailable: false,
+      errorMessage: `معندكش صلاحية لرفع الملف في مخزن ${kindLabel} (${bucket}) — تأكد من تسجيل الدخول وسياسات الأمان (RLS).`,
+    };
+  }
+
+  return {
+    category: 'unknown',
+    bucketUnavailable: false,
+    errorMessage: '',
+  };
 }
 
 const MIME_TO_EXT: Record<string, string> = {
@@ -130,16 +226,12 @@ export async function uploadBlobToPublicBucket(params: {
       });
 
     if (error) {
-      if (isStorageBucketOrPolicyUnavailable(error)) {
-        return {
-          success: false,
-          bucketUnavailable: true,
-          errorMessage: `مخزن الملفات (${params.bucket}) لسه متفعلش على Supabase.`,
-        };
-      }
+      const classified = classifyStorageUploadError(error, params.bucket, 'الصور');
       return {
         success: false,
-        errorMessage: 'ماقدرناش نرفع الصورة على السيرفر، جرب تاني.',
+        bucketUnavailable: classified.bucketUnavailable,
+        errorCategory: classified.category,
+        errorMessage: classified.errorMessage || 'ماقدرناش نرفع الصورة على السيرفر، جرب تاني.',
       };
     }
 
@@ -156,10 +248,12 @@ export async function uploadBlobToPublicBucket(params: {
       path: filePath,
       publicUrl: pubData.publicUrl,
     };
-  } catch {
+  } catch (err) {
+    const classified = classifyStorageUploadError(err, params.bucket, 'الصور');
     return {
       success: false,
-      errorMessage: 'حصلت مشكلة وقت رفع الصورة على السيرفر.',
+      errorCategory: classified.category,
+      errorMessage: classified.errorMessage || 'حصلت مشكلة وقت رفع الصورة على السيرفر.',
     };
   }
 }
@@ -189,7 +283,7 @@ export async function uploadImageOrPassThrough(params: {
   });
 
   if (!res.success || !res.publicUrl) {
-    if (res.bucketUnavailable) {
+    if (res.bucketUnavailable || res.errorCategory === 'rls_denied') {
       return { url: trimmed, uploaded: true, usedInlineFallback: true };
     }
     return { url: trimmed, uploaded: false, errorMessage: res.errorMessage };
@@ -226,7 +320,7 @@ export async function uploadPetPhotosToStorage(
 
 async function uploadPrivateAttachmentInSupabase(params: {
   bucket: typeof SUPPORT_ATTACHMENTS_BUCKET | typeof REPORT_ATTACHMENTS_BUCKET;
-  unavailableLabel: string;
+  kindLabel: string;
   userId: string;
   blob: Blob;
   mimeType: string;
@@ -261,16 +355,17 @@ async function uploadPrivateAttachmentInSupabase(params: {
       });
 
     if (error) {
-      if (isStorageBucketOrPolicyUnavailable(error)) {
-        return {
-          success: false,
-          bucketUnavailable: true,
-          errorMessage: params.unavailableLabel,
-        };
-      }
+      const classified = classifyStorageUploadError(
+        error,
+        params.bucket,
+        params.kindLabel,
+        '12 MB'
+      );
       return {
         success: false,
-        errorMessage: 'تعذر رفع صورة المرفق، حاول مرة أخرى.',
+        bucketUnavailable: classified.bucketUnavailable,
+        errorCategory: classified.category,
+        errorMessage: classified.errorMessage || 'تعذر رفع صورة المرفق، حاول مرة أخرى.',
       };
     }
 
@@ -278,10 +373,17 @@ async function uploadPrivateAttachmentInSupabase(params: {
       success: true,
       path: filePath,
     };
-  } catch {
+  } catch (err) {
+    const classified = classifyStorageUploadError(
+      err,
+      params.bucket,
+      params.kindLabel,
+      '12 MB'
+    );
     return {
       success: false,
-      errorMessage: 'حدث خطأ أثناء رفع صورة المرفق.',
+      errorCategory: classified.category,
+      errorMessage: classified.errorMessage || 'حدث خطأ أثناء رفع صورة المرفق.',
     };
   }
 }
@@ -295,7 +397,7 @@ export async function uploadSupportAttachmentInSupabase(params: {
   return uploadPrivateAttachmentInSupabase({
     ...params,
     bucket: SUPPORT_ATTACHMENTS_BUCKET,
-    unavailableLabel: 'مخزن مرفقات الدعم (support-attachments) غير مفعّل بعد على Supabase.',
+    kindLabel: 'مرفقات الدعم',
   });
 }
 
@@ -308,6 +410,6 @@ export async function uploadReportAttachmentInSupabase(params: {
   return uploadPrivateAttachmentInSupabase({
     ...params,
     bucket: REPORT_ATTACHMENTS_BUCKET,
-    unavailableLabel: 'مخزن مرفقات البلاغات (report-attachments) غير مفعّل بعد على Supabase.',
+    kindLabel: 'مرفقات البلاغات',
   });
 }

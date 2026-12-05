@@ -33,7 +33,8 @@ BEGIN
   WHERE n.nspname = 'public'
     AND t.relname = 'reports'
     AND c.contype = 'c'
-    AND pg_get_constraintdef(c.oid) ILIKE '%target_type%';
+    AND c.conname <> 'chk_reports_target_type_valid'
+    AND pg_get_constraintdef(c.oid) ~* 'target_type\s+IN';
 
   IF con_name IS NOT NULL THEN
     EXECUTE format('ALTER TABLE public.reports DROP CONSTRAINT %I', con_name);
@@ -51,7 +52,7 @@ ALTER TABLE public.reports
   DROP CONSTRAINT IF EXISTS chk_reports_email_status_valid;
 ALTER TABLE public.reports
   ADD CONSTRAINT chk_reports_email_status_valid
-  CHECK (email_status IN ('pending', 'sent', 'failed'));
+  CHECK (email_status IN ('pending', 'sending', 'sent', 'failed'));
 
 ALTER TABLE public.reports
   DROP CONSTRAINT IF EXISTS chk_reports_email_attempt_count_nonneg;
@@ -76,7 +77,7 @@ ALTER TABLE public.support_messages
   DROP CONSTRAINT IF EXISTS chk_support_email_status_valid;
 ALTER TABLE public.support_messages
   ADD CONSTRAINT chk_support_email_status_valid
-  CHECK (email_status IN ('pending', 'sent', 'failed'));
+  CHECK (email_status IN ('pending', 'sending', 'sent', 'failed'));
 
 ALTER TABLE public.support_messages
   DROP CONSTRAINT IF EXISTS chk_support_email_attempt_count_nonneg;
@@ -118,6 +119,7 @@ CREATE POLICY report_attachments_select_owner ON storage.objects
   FOR SELECT TO authenticated
   USING (
     bucket_id = 'report-attachments'
+    AND name NOT LIKE '%..%'
     AND (
       (storage.foldername(name))[1] = auth.uid()::text
       OR public.is_admin()
@@ -129,6 +131,7 @@ CREATE POLICY report_attachments_insert_owner ON storage.objects
   FOR INSERT TO authenticated
   WITH CHECK (
     bucket_id = 'report-attachments'
+    AND name NOT LIKE '%..%'
     AND (storage.foldername(name))[1] = auth.uid()::text
   );
 
@@ -137,6 +140,7 @@ CREATE POLICY report_attachments_delete_owner ON storage.objects
   FOR DELETE TO authenticated
   USING (
     bucket_id = 'report-attachments'
+    AND name NOT LIKE '%..%'
     AND (storage.foldername(name))[1] = auth.uid()::text
   );
 
@@ -272,6 +276,12 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_support_messages_rate_limit ON public.support_messages;
+CREATE TRIGGER trg_support_messages_rate_limit
+  BEFORE INSERT ON public.support_messages
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_support_message_rate_limit();
+
 CREATE OR REPLACE FUNCTION public.protect_report_immutable_fields()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -287,8 +297,10 @@ BEGIN
   IF NEW.id IS DISTINCT FROM OLD.id
      OR NEW.reporter_id IS DISTINCT FROM OLD.reporter_id
      OR NEW.target_user_id IS DISTINCT FROM OLD.target_user_id
+     OR NEW.target_user_name IS DISTINCT FROM OLD.target_user_name
      OR NEW.target_type IS DISTINCT FROM OLD.target_type
      OR NEW.pet_id IS DISTINCT FROM OLD.pet_id
+     OR NEW.pet_name IS DISTINCT FROM OLD.pet_name
      OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id
      OR NEW.reported_message_id IS DISTINCT FROM OLD.reported_message_id
      OR NEW.attachment_path IS DISTINCT FROM OLD.attachment_path
@@ -314,6 +326,12 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+DROP TRIGGER IF EXISTS trg_reports_protect_fields ON public.reports;
+CREATE TRIGGER trg_reports_protect_fields
+  BEFORE UPDATE ON public.reports
+  FOR EACH ROW
+  EXECUTE FUNCTION public.protect_report_immutable_fields();
 
 CREATE OR REPLACE FUNCTION public.protect_support_message_fields()
 RETURNS trigger
@@ -362,3 +380,9 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+DROP TRIGGER IF EXISTS trg_support_messages_protect_fields ON public.support_messages;
+CREATE TRIGGER trg_support_messages_protect_fields
+  BEFORE UPDATE ON public.support_messages
+  FOR EACH ROW
+  EXECUTE FUNCTION public.protect_support_message_fields();

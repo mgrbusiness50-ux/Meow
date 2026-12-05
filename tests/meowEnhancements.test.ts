@@ -90,7 +90,7 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     expect(stateRes.errorMessage).toBeUndefined();
   });
 
-  it('2. Excludes accepted requests from pending lists, sends دااووووووووود once on mating approval, and blocks incompatible mating targets', async () => {
+  it('2. Excludes accepted requests from pending lists, sends داااوووووود once on mating approval, and blocks incompatible mating targets', async () => {
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => false,
     }));
@@ -195,9 +195,23 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
       (m) => (m.text || '').trim() === AUTO_MATING_GREETING_TEXT
     );
     expect(greetingMsgs).toHaveLength(1);
-    expect(greetingMsgs[0].text).toBe('دااووووووووود');
+    expect(AUTO_MATING_GREETING_TEXT).toBe('داااوووووود');
+    expect(greetingMsgs[0].text).toBe('داااوووووود');
+    expect([...(greetingMsgs[0].text || '')]).toEqual([
+      'د',
+      'ا',
+      'ا',
+      'ا',
+      'و',
+      'و',
+      'و',
+      'و',
+      'و',
+      'و',
+      'د',
+    ]);
 
-    // Calling celebration/greeting logic again will NOT duplicate دااووووووووود
+    // Calling celebration/greeting logic again will NOT duplicate داااوووووود
     expect(state.triggerMatingCelebrationIfNeeded(conv!)).toBe(false);
     expect(
       conv!.messages.filter((m) => (m.text || '').trim() === AUTO_MATING_GREETING_TEXT)
@@ -638,5 +652,535 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     expect(stickersDrawer?.textContent).toContain('قريبًا');
     expect(document.querySelectorAll('.custom-sticker-send-btn').length).toBe(0);
     expect(document.querySelectorAll('.sticker-fav-toggle-btn').length).toBe(0);
+  });
+
+  it('8. Distinguishes missing bucket, RLS denial, size limit, MIME rejection, and network errors for support-attachments & chat-media and resolves legacy media URLs', async () => {
+    const uid = '11111111-1111-4111-8111-111111111111';
+    const convId = '22222222-2222-4222-8222-222222222222';
+    let nextUploadError: Record<string, unknown> | null = null;
+    const uploadMock = vi.fn(async () => ({ error: nextUploadError }));
+    const createSignedUrlMock = vi.fn(async (path: string) => ({
+      data: { signedUrl: `https://signed.example.com/${path}?token=ok` },
+      error: null,
+    }));
+
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => true,
+      getSupabaseClient: () => ({
+        storage: {
+          from: () => ({
+            upload: uploadMock,
+            createSignedUrl: createSignedUrlMock,
+          }),
+        },
+      }),
+    }));
+
+    const [
+      { uploadSupportAttachmentInSupabase, classifyStorageUploadError },
+      { uploadChatMediaInSupabase, resolveConversationMediaUrls },
+    ] = await Promise.all([
+      import('../src/services/supabaseStorageService.ts'),
+      import('../src/services/supabaseChatService.ts'),
+    ]);
+
+    const dummyBlob = new Blob(['img'], { type: 'image/jpeg' });
+
+    // a) Missing bucket (404 / Bucket not found)
+    nextUploadError = { message: 'Bucket not found', statusCode: '404' };
+    const supportMissing = await uploadSupportAttachmentInSupabase({
+      userId: uid,
+      blob: dummyBlob,
+      mimeType: 'image/jpeg',
+    });
+    expect(supportMissing.success).toBe(false);
+    expect(supportMissing.bucketUnavailable).toBe(true);
+    expect(supportMissing.errorCategory).toBe('bucket_missing');
+    expect(supportMissing.errorMessage).toContain('support-attachments');
+    expect(supportMissing.errorMessage).toContain('غير مفعّل');
+
+    // b) RLS / Permission denied (403 / 42501) -> distinct from missing bucket
+    nextUploadError = { message: 'new row violates row-level security policy', statusCode: '403' };
+    const supportRls = await uploadSupportAttachmentInSupabase({
+      userId: uid,
+      blob: dummyBlob,
+      mimeType: 'image/jpeg',
+    });
+    expect(supportRls.success).toBe(false);
+    expect(supportRls.bucketUnavailable).toBe(false);
+    expect(supportRls.errorCategory).toBe('rls_denied');
+    expect(supportRls.errorMessage).toContain('صلاحية');
+
+    // c) Chat-media file size exceeded (413)
+    nextUploadError = { message: 'The object exceeded the maximum allowed size', statusCode: '413' };
+    const chatTooLarge = await uploadChatMediaInSupabase({
+      conversationId: convId,
+      senderId: uid,
+      blob: dummyBlob,
+      mimeType: 'image/jpeg',
+    });
+    expect(chatTooLarge.success).toBe(false);
+    expect(chatTooLarge.errorCategory).toBe('file_too_large');
+    expect(chatTooLarge.errorMessage).toContain('25 MB');
+
+    // d) Unsupported MIME type (415)
+    nextUploadError = { message: 'mime type image/heic is not supported', statusCode: '415' };
+    const chatBadMime = await uploadChatMediaInSupabase({
+      conversationId: convId,
+      senderId: uid,
+      blob: dummyBlob,
+      mimeType: 'image/heic',
+    });
+    expect(chatBadMime.success).toBe(false);
+    expect(chatBadMime.errorCategory).toBe('invalid_mime');
+    expect(chatBadMime.errorMessage).toContain('صيغة');
+
+    // e) Network failure classification
+    const netClass = classifyStorageUploadError({ message: 'Failed to fetch' }, 'chat-media', 'وسائط الشات');
+    expect(netClass.category).toBe('network');
+
+    // f) Legacy direct https URL preserved & sb-storage://chat-media resolved to signed URL
+    const legacyHttpUrl = 'https://cdn.example.com/old-chat-photo.jpg';
+    const messages = [
+      {
+        id: 'old-http-img',
+        conversationId: convId,
+        senderId: uid,
+        senderName: 'أحمد',
+        type: 'image' as const,
+        fileUrl: legacyHttpUrl,
+        timestamp: '10:00',
+        isFromUser: true,
+      },
+      {
+        id: 'sb-storage-img',
+        conversationId: convId,
+        senderId: uid,
+        senderName: 'أحمد',
+        type: 'image' as const,
+        storagePath: `${convId}/${uid}/photo.jpg`,
+        fileUrl: `sb-storage://chat-media/${convId}/${uid}/photo.jpg`,
+        timestamp: '10:01',
+        isFromUser: true,
+      },
+    ];
+    await resolveConversationMediaUrls(messages);
+    expect(messages[0].fileUrl).toBe(legacyHttpUrl);
+    expect(messages[1].fileUrl).toBe(`https://signed.example.com/${convId}/${uid}/photo.jpg?token=ok`);
+  });
+
+  it('9. Deduplicates mating داااوووووود across server-trigger prefill & 23505 conflicts and never sends it for adoption', async () => {
+    const convId = '33333333-3333-4333-8333-333333333333';
+    const uid = '44444444-4444-4444-8444-444444444444';
+    const otherUid = '55555555-5555-4555-8555-555555555555';
+    const reqMatingId = '66666666-6666-4666-8666-666666666666';
+
+    const insertMock = vi.fn(() => ({
+      select: () => ({
+        single: async () => ({
+          data: null,
+          error: { code: '23505', message: 'duplicate key value violates unique constraint' },
+        }),
+      }),
+    }));
+    const existingRow = {
+      id: '77777777-7777-4777-8777-777777777777',
+      legacy_id: `auto_mating_greeting:${reqMatingId}`,
+      conversation_id: convId,
+      sender_id: uid,
+      is_system: false,
+      type: 'text',
+      text: 'داااوووووود',
+      file_url: null,
+      file_name: null,
+      file_size: null,
+      audio_duration: null,
+      sticker_url: null,
+      sticker_emoji: null,
+      sticker_title: null,
+      status: 'sent',
+      created_at: new Date().toISOString(),
+    };
+    const maybeSingleMock = vi.fn(async () => ({ data: existingRow, error: null }));
+
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => true,
+      getSupabaseClient: () => ({
+        from: () => ({
+          insert: insertMock,
+          select: () => ({
+            eq: () => ({
+              maybeSingle: maybeSingleMock,
+            }),
+          }),
+        }),
+      }),
+    }));
+
+    const { sendExtendedChatMessageInSupabase } = await import('../src/services/supabaseChatService.ts');
+    const idempotentRes = await sendExtendedChatMessageInSupabase({
+      conversationId: convId,
+      senderId: uid,
+      message: {
+        id: '88888888-8888-4888-8888-888888888888',
+        legacyId: `auto_mating_greeting:${reqMatingId}`,
+        conversationId: convId,
+        senderId: uid,
+        senderName: 'أحمد',
+        text: 'داااوووووود',
+        type: 'text',
+        timestamp: 'الآن',
+        isFromUser: true,
+      },
+    });
+    expect(idempotentRes.success).toBe(true);
+    expect(idempotentRes.data?.id).toBe(existingRow.id);
+    expect(idempotentRes.data?.text).toBe('داااوووووود');
+
+    // Local state test: pre-existing server-inserted داااوووووود prevents duplicate + adoption never receives it
+    vi.resetModules();
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+    const { state, AUTO_MATING_GREETING_TEXT } = await import('../src/state.ts');
+    expect(AUTO_MATING_GREETING_TEXT).toBe('داااوووووود');
+
+    const matingConv: Conversation = {
+      id: convId,
+      requestId: reqMatingId,
+      otherUserId: otherUid,
+      otherUserName: 'سارة',
+      otherUserAvatar: '',
+      petId: 'pet-m',
+      petName: 'لوزة',
+      petPhoto: '',
+      petType: 'mating',
+      lastMessage: AUTO_MATING_GREETING_TEXT,
+      lastMessageTime: 'الآن',
+      unreadCount: 0,
+      ownerPrivacy: 'private',
+      messages: [
+        {
+          id: 'server-msg-1',
+          legacyId: `auto_mating_greeting:${reqMatingId}`,
+          conversationId: convId,
+          senderId: state.getUser().id,
+          senderName: state.getUser().name,
+          text: AUTO_MATING_GREETING_TEXT,
+          type: 'text',
+          timestamp: 'الآن',
+          isFromUser: true,
+        },
+      ],
+    };
+
+    const reqMating = {
+      id: reqMatingId,
+      senderId: otherUid,
+      senderName: 'سارة',
+      senderAvatar: '',
+      receiverOwnerId: state.getUser().id,
+      receiverPetId: 'pet-m',
+      receiverPetName: 'لوزة',
+      message: 'ممكن تزاوج؟',
+      type: 'mating' as const,
+      status: 'accepted' as const,
+      timestamp: 'الآن',
+    };
+
+    await (
+      state as unknown as {
+        sendAutoMatingGreetingOnce: (r: typeof reqMating, c: Conversation) => Promise<void>;
+      }
+    ).sendAutoMatingGreetingOnce(reqMating, matingConv);
+    expect(
+      matingConv.messages.filter((m) => (m.text || '').trim() === 'داااوووووود')
+    ).toHaveLength(1);
+
+    // Adoption approval NEVER sends داااوووووود
+    const adoptReqId = 'req-adopt-no-greeting';
+    (state as unknown as { contactRequests: any[] }).contactRequests.unshift({
+      id: adoptReqId,
+      senderId: otherUid,
+      senderName: 'سارة',
+      senderAvatar: '',
+      receiverOwnerId: state.getUser().id,
+      receiverPetId: 'pet-adopt-1',
+      receiverPetName: 'كوكي',
+      message: 'حابب أتبني كوكي',
+      type: 'adoption',
+      status: 'pending',
+      timestamp: 'الآن',
+    });
+    expect(state.approveContactRequest(adoptReqId)).toBe(true);
+    await flushMicrotasks();
+    const adoptConv = state.getActiveConversation()!;
+    expect(adoptConv.petType).toBe('adoption');
+    expect(adoptConv.messages.some((m) => (m.text || '').includes('داا'))).toBe(false);
+  });
+
+  it('10. Scopes first-open celebrations per user per conversation and skips animation DOM when prefers-reduced-motion is enabled', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const { state } = await import('../src/state.ts');
+    const { renderChatView, attachChatEvents } = await import('../src/ui/views/ChatView.ts');
+
+    const sharedConv: Conversation = {
+      id: 'conv-shared-celeb',
+      requestId: 'req-shared-celeb',
+      otherUserId: 'user-b',
+      otherUserName: 'نورا',
+      otherUserAvatar: '',
+      petId: 'pet-1',
+      petName: 'بوسي',
+      petPhoto: '',
+      petType: 'mating',
+      lastMessage: 'أهلاً',
+      lastMessageTime: 'الآن',
+      unreadCount: 0,
+      ownerPrivacy: 'private',
+      welcomeCelebrated: false,
+      messages: [],
+    };
+    (state as unknown as { conversations: Conversation[] }).conversations = [sharedConv];
+
+    // User A opens -> plays once
+    (state as unknown as { user: { id: string } }).user.id = 'user-a';
+    state.setActiveConversationId(sharedConv.id);
+    document.body.innerHTML = renderChatView();
+    attachChatEvents();
+    expect(document.getElementById('meow-mating-hearts-overlay')).not.toBeNull();
+    expect(document.getElementById('meow-adoption-confetti-overlay')).toBeNull();
+    expect(sharedConv.welcomeCelebrated).toBe(true);
+    document.getElementById('meow-mating-hearts-overlay')?.remove();
+
+    // User A leaves & re-opens -> never replays
+    state.setActiveConversationId(null);
+    state.setActiveConversationId(sharedConv.id);
+    document.body.innerHTML = renderChatView();
+    attachChatEvents();
+    expect(document.getElementById('meow-mating-hearts-overlay')).toBeNull();
+
+    // User B (with fresh server welcomeCelebrated = false for their own state) -> gets their own one-time celebration!
+    (state as unknown as { user: { id: string } }).user.id = 'user-b';
+    sharedConv.welcomeCelebrated = false;
+    state.setActiveConversationId(null);
+    state.setActiveConversationId(sharedConv.id);
+    document.body.innerHTML = renderChatView();
+    attachChatEvents();
+    expect(document.getElementById('meow-mating-hearts-overlay')).not.toBeNull();
+    document.getElementById('meow-mating-hearts-overlay')?.remove();
+
+    // Respects prefers-reduced-motion: reduce -> no overlay DOM added
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('prefers-reduced-motion: reduce'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    const adoptConv: Conversation = {
+      ...sharedConv,
+      id: 'conv-adopt-reduced',
+      requestId: 'req-adopt-reduced',
+      petType: 'adoption',
+      welcomeCelebrated: false,
+    };
+    (state as unknown as { conversations: Conversation[] }).conversations.push(adoptConv);
+    state.setActiveConversationId(adoptConv.id);
+    document.body.innerHTML = renderChatView();
+    attachChatEvents();
+    expect(document.getElementById('meow-adoption-confetti-overlay')).toBeNull();
+    expect(document.getElementById('meow-mating-hearts-overlay')).toBeNull();
+  });
+
+  it('11. Renders calm single-line empty states in Mating & Adoption only when loading finished online with zero results', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const { state } = await import('../src/state.ts');
+    const { renderMatingView } = await import('../src/ui/views/MatingView.ts');
+    const { renderAdoptionView } = await import('../src/ui/views/AdoptionView.ts');
+
+    (state as unknown as { matingPets: unknown[] }).matingPets = [];
+    (state as unknown as { adoptionPets: unknown[] }).adoptionPets = [];
+    (state as unknown as { userPets: unknown[] }).userPets = [];
+
+    // 1. While filter loading is active -> empty-state must NOT appear
+    (state as unknown as { isFilteringLoading: boolean }).isFilteringLoading = true;
+    expect(renderMatingView()).toContain('mating-loading-indicator');
+    expect(renderMatingView()).not.toContain('mating-empty-state');
+    expect(renderAdoptionView()).toContain('adoption-loading-indicator');
+    expect(renderAdoptionView()).not.toContain('adoption-empty-state');
+    (state as unknown as { isFilteringLoading: boolean }).isFilteringLoading = false;
+
+    // 2. While offline -> empty-state must NOT appear
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => false });
+    expect(renderMatingView()).not.toContain('mating-empty-state');
+    expect(renderAdoptionView()).not.toContain('adoption-empty-state');
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => true });
+
+    // 3. After loading finishes online with zero results -> single calm message only, no duplicated subtext
+    const matingHtml = renderMatingView();
+    const adoptionHtml = renderAdoptionView();
+
+    const container = document.createElement('div');
+    container.innerHTML = matingHtml;
+    const matingEmpty = container.querySelector('#mating-empty-state');
+    expect(matingEmpty).not.toBeNull();
+    expect(matingEmpty?.querySelectorAll('p')).toHaveLength(1);
+    expect(matingEmpty?.querySelector('h3, h4')).toBeNull();
+    expect(matingHtml).not.toContain('مفيش حاليًا حيوان من نفس النوع أو الجنس المطلوب للتزاوج');
+
+    container.innerHTML = adoptionHtml;
+    const adoptionEmpty = container.querySelector('#adoption-empty-state');
+    expect(adoptionEmpty).not.toBeNull();
+    expect(adoptionEmpty?.querySelectorAll('p')).toHaveLength(1);
+    expect(adoptionEmpty?.querySelector('h3, h4')).toBeNull();
+    expect(adoptionHtml).not.toContain('جرّب تغيّر نوع التبني');
+  });
+
+  it('12. Mating shows pink-only falling hearts (never confetti), adoption shows confetti (never hearts), and neither replays after refresh', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const firstMod = await import('../src/state.ts');
+    const firstChat = await import('../src/ui/views/ChatView.ts');
+
+    const matingConv: Conversation = {
+      id: 'conv-mating-pink',
+      requestId: 'req-mating-pink',
+      otherUserId: 'u2',
+      otherUserName: 'سلمى',
+      otherUserAvatar: '',
+      petId: 'p2',
+      petName: 'لوزة',
+      petPhoto: '',
+      petType: 'mating',
+      lastMessage: 'أهلاً',
+      lastMessageTime: 'الآن',
+      unreadCount: 0,
+      ownerPrivacy: 'private',
+      welcomeCelebrated: false,
+      messages: [],
+    };
+    const adoptConv: Conversation = {
+      ...matingConv,
+      id: 'conv-adopt-confetti',
+      requestId: 'req-adopt-confetti',
+      petType: 'adoption',
+      welcomeCelebrated: false,
+    };
+    (firstMod.state as unknown as { conversations: Conversation[] }).conversations = [
+      matingConv,
+      adoptConv,
+    ];
+
+    // Mating chat first open -> calm pink hearts only (no orange/amber, no confetti)
+    firstMod.state.setActiveConversationId(matingConv.id);
+    document.body.innerHTML = firstChat.renderChatView();
+    firstChat.attachChatEvents();
+    const heartsOverlay = document.getElementById('meow-mating-hearts-overlay');
+    expect(heartsOverlay).not.toBeNull();
+    expect(document.getElementById('meow-adoption-confetti-overlay')).toBeNull();
+    expect(heartsOverlay?.innerHTML).not.toContain('#E67E22');
+    expect(heartsOverlay?.innerHTML).not.toContain('#F59E0B');
+    expect(heartsOverlay?.innerHTML).toContain('#F472B6');
+    heartsOverlay?.remove();
+
+    // Adoption chat first open -> confetti only (no hearts)
+    firstMod.state.setActiveConversationId(adoptConv.id);
+    document.body.innerHTML = firstChat.renderChatView();
+    firstChat.attachChatEvents();
+    expect(document.getElementById('meow-adoption-confetti-overlay')).not.toBeNull();
+    expect(document.getElementById('meow-mating-hearts-overlay')).toBeNull();
+    document.getElementById('meow-adoption-confetti-overlay')?.remove();
+
+    // Simulate full page Refresh (resetModules while preserving localStorage)
+    vi.resetModules();
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+    const secondMod = await import('../src/state.ts');
+    const secondChat = await import('../src/ui/views/ChatView.ts');
+    (secondMod.state as unknown as { conversations: Conversation[] }).conversations = [
+      { ...matingConv, welcomeCelebrated: false },
+      { ...adoptConv, welcomeCelebrated: false },
+    ];
+
+    secondMod.state.setActiveConversationId(matingConv.id);
+    document.body.innerHTML = secondChat.renderChatView();
+    secondChat.attachChatEvents();
+    expect(document.getElementById('meow-mating-hearts-overlay')).toBeNull();
+    expect(document.getElementById('meow-adoption-confetti-overlay')).toBeNull();
+
+    secondMod.state.setActiveConversationId(adoptConv.id);
+    document.body.innerHTML = secondChat.renderChatView();
+    secondChat.attachChatEvents();
+    expect(document.getElementById('meow-adoption-confetti-overlay')).toBeNull();
+    expect(document.getElementById('meow-mating-hearts-overlay')).toBeNull();
+  });
+
+  it('13. Triggers native Capacitor Haptics Medium impact on Android logo tap, falls back to navigator.vibrate, preserves meow sound, and respects cooldown', async () => {
+    vi.useFakeTimers();
+
+    const impactMock = vi.fn(async () => undefined);
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockImplementation(async () => undefined);
+    const vibrateMock = vi.fn(() => true);
+    Object.defineProperty(window.navigator, 'vibrate', {
+      configurable: true,
+      value: vibrateMock,
+    });
+
+    vi.doMock('@capacitor/core', () => ({
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+      },
+    }));
+    vi.doMock('@capacitor/haptics', () => ({
+      ImpactStyle: { Heavy: 'HEAVY', Medium: 'MEDIUM', Light: 'LIGHT' },
+      Haptics: { impact: impactMock },
+    }));
+
+    const { setupGlobalInteractions } = await import('../src/utils/globalInteractions.ts');
+    setupGlobalInteractions();
+
+    const logoEl = document.createElement('div');
+    logoEl.setAttribute('data-meow-logo', 'true');
+    document.body.appendChild(logoEl);
+
+    // Tap 1: native Android Haptics Medium + meow audio
+    logoEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(impactMock).toHaveBeenCalledTimes(1);
+    expect(impactMock).toHaveBeenCalledWith({ style: 'MEDIUM' });
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    const audioEl = document.createElement('audio');
+    expect(audioEl).toBeTruthy();
+
+    // Rapid tap within cooldown -> ignored
+    await vi.advanceTimersByTimeAsync(150);
+    logoEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(impactMock).toHaveBeenCalledTimes(1);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // After cooldown expires -> if native impact rejects, falls back to navigator.vibrate(35)
+    impactMock.mockRejectedValueOnce(new Error('not implemented'));
+    await vi.advanceTimersByTimeAsync(700);
+    logoEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(impactMock).toHaveBeenCalledTimes(2);
+    expect(vibrateMock).toHaveBeenCalledWith(35);
+    expect(playSpy).toHaveBeenCalledTimes(2);
   });
 });

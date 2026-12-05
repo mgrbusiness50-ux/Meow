@@ -336,7 +336,49 @@ export function renderFilterModal(): string {
             </div>
           </div>
 
-          <!-- 2. اللون -->
+          <!-- 2. الجنس -->
+          <div class="space-y-1.5">
+            <label class="block text-sm sm:text-base font-bold text-[#2d221b]">الجنس</label>
+            <div class="grid grid-cols-3 gap-2 sm:gap-2.5">
+              <button
+                type="button"
+                data-filter-gender="all"
+                class="filter-gender-btn min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1.5 rounded-2xl border-2 ${
+                  selectedGender === 'all'
+                    ? 'border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold'
+                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold'
+                } text-sm sm:text-base cursor-pointer shadow-sm transition-all active:scale-[0.98] px-2 sm:px-3"
+              >
+                <span class="font-black truncate">الكل</span>
+              </button>
+
+              <button
+                type="button"
+                data-filter-gender="male"
+                class="filter-gender-btn min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1.5 rounded-2xl border-2 ${
+                  selectedGender === 'male'
+                    ? 'border-[#3b82f6] bg-[#eff6ff] text-[#2563eb]'
+                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
+                } text-sm sm:text-base font-bold cursor-pointer shadow-sm transition-all active:scale-[0.98] px-2 sm:px-3"
+              >
+                <span class="font-black truncate">ذكر</span>
+              </button>
+
+              <button
+                type="button"
+                data-filter-gender="female"
+                class="filter-gender-btn min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1.5 rounded-2xl border-2 ${
+                  selectedGender === 'female'
+                    ? 'border-[#ec4899] bg-[#fce7f3] text-[#db2777]'
+                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
+                } text-sm sm:text-base font-bold cursor-pointer shadow-sm transition-all active:scale-[0.98] px-2 sm:px-3"
+              >
+                <span class="font-black truncate">انثى</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 3. اللون -->
           <div class="space-y-1.5">
             <label for="filter-color-input" class="block text-sm sm:text-base font-bold text-[#2d221b]">اللون</label>
             <div class="relative flex items-center h-11 sm:h-12">
@@ -404,48 +446,6 @@ export function renderFilterModal(): string {
               </div>
             </div>
             <p id="filter-age-range-error" class="hidden text-xs font-bold text-rose-600 mt-1" role="alert"></p>
-          </div>
-
-          <!-- 5. الجنس -->
-          <div class="space-y-1.5">
-            <label class="block text-sm sm:text-base font-bold text-[#2d221b]">الجنس</label>
-            <div class="grid grid-cols-3 gap-2 sm:gap-2.5">
-              <button
-                type="button"
-                data-filter-gender="all"
-                class="filter-gender-btn min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1.5 rounded-2xl border-2 ${
-                  selectedGender === 'all'
-                    ? 'border-[#e67e22] bg-[#fff5ea] text-[#e67e22] font-extrabold'
-                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555] font-bold'
-                } text-sm sm:text-base cursor-pointer shadow-sm transition-all active:scale-[0.98] px-2 sm:px-3"
-              >
-                <span class="font-black truncate">الكل</span>
-              </button>
-
-              <button
-                type="button"
-                data-filter-gender="male"
-                class="filter-gender-btn min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1.5 rounded-2xl border-2 ${
-                  selectedGender === 'male'
-                    ? 'border-[#3b82f6] bg-[#eff6ff] text-[#2563eb]'
-                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
-                } text-sm sm:text-base font-bold cursor-pointer shadow-sm transition-all active:scale-[0.98] px-2 sm:px-3"
-              >
-                <span class="font-black truncate">ذكر</span>
-              </button>
-
-              <button
-                type="button"
-                data-filter-gender="female"
-                class="filter-gender-btn min-w-0 h-11 sm:h-12 relative flex items-center justify-center gap-1.5 rounded-2xl border-2 ${
-                  selectedGender === 'female'
-                    ? 'border-[#ec4899] bg-[#fce7f3] text-[#db2777]'
-                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
-                } text-sm sm:text-base font-bold cursor-pointer shadow-sm transition-all active:scale-[0.98] px-2 sm:px-3"
-              >
-                <span class="font-black truncate">انثى</span>
-              </button>
-            </div>
           </div>
 
           <!-- 6. حالة التطعيم -->

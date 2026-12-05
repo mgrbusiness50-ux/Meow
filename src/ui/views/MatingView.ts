@@ -12,6 +12,10 @@ export function renderMatingView(): string {
   const refPet = filters.recommendedMatchEnabled ? state.getRecommendedReferencePet() : undefined;
   const loadingState = state.getFilteringLoadingState();
   const workspaceLoad = state.getWorkspaceLoadState();
+  const offlineStatus = state.getOfflineStatus();
+  const isOffline = Boolean(
+    offlineStatus.isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false)
+  );
 
   return `
     <div id="mating-view-root" class="max-w-md mx-auto px-3.5 min-[360px]:px-4 pt-1 pb-24 flex-1 space-y-4">
@@ -134,8 +138,10 @@ export function renderMatingView(): string {
               </div>
             </div>
             `
-            : workspaceLoad.error
-              ? `
+            : loadingState.active
+              ? ''
+              : workspaceLoad.error
+                ? `
               <div id="mating-load-error-state" class="bg-white/90 dark:bg-[#27201B] border border-rose-200 dark:border-warm-darkBorder rounded-3xl p-7 text-center space-y-3 shadow-card">
                 <span class="text-3xl block">⚠️</span>
                 <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">معرفناش نحمّل بيانات التزاوج</h3>
@@ -151,12 +157,15 @@ export function renderMatingView(): string {
                 </button>
               </div>
               `
-              : `
-              <div id="mating-empty-state" class="bg-white/80 dark:bg-[#27201B]/80 border border-brand-peachBorder/70 dark:border-warm-darkBorder rounded-3xl p-8 text-center space-y-3">
-                <span class="text-4xl block">🐾</span>
-                <h3 class="text-base font-black text-brand-dark dark:text-white">مفيش حيوانات متاحة للتزاوج بالنوع أو الجنس ده دلوقتي</h3>
-                <p class="text-xs text-brand-subtleGray dark:text-[#A89F91] max-w-xs mx-auto">
-                  مفيش حاليًا حيوان من نفس النوع أو الجنس المطلوب للتزاوج.
+                : isOffline
+                  ? ''
+                  : `
+              <div id="mating-empty-state" class="bg-white/80 dark:bg-[#27201B]/80 border border-brand-peachBorder/60 dark:border-warm-darkBorder rounded-3xl px-5 py-6 text-center space-y-2">
+                <div class="w-10 h-10 rounded-full bg-brand-orange/10 text-brand-orange/80 flex items-center justify-center mx-auto text-base">
+                  <i class="fa-solid fa-paw"></i>
+                </div>
+                <p class="text-sm font-semibold text-brand-subtleGray dark:text-[#C8BEB0] max-w-xs mx-auto leading-relaxed m-0">
+                  مفيش حيوانات متاحة للتزاوج مطابقة لاختيارك دلوقتي
                 </p>
               </div>
               `

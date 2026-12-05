@@ -319,11 +319,8 @@ export function renderGroupAdoptionModal(): string {
     .filter((p): p is Pet => Boolean(p));
 
   const totalPhotos = getTotalDraftPhotoCount();
-  const everyMemberHasPhoto = selectedPets.every(
-    (p) => (draft.memberPhotosByPetId[p.id]?.length || 0) >= 1
-  );
   const canSave =
-    selectedPets.length >= 2 && everyMemberHasPhoto && totalPhotos >= 3 && totalPhotos <= 10;
+    selectedPets.length >= 2 && totalPhotos >= 1 && totalPhotos <= 10;
 
   if (draft.step === 'confirm') {
     const isBoth = draft.publishMode === 'both';
@@ -445,7 +442,7 @@ export function renderGroupAdoptionModal(): string {
               </div>
               <div class="min-w-0">
                 <h3 class="text-base sm:text-lg font-black text-[#1a1612] m-0 truncate">إعداد إعلان التبني الجماعي</h3>
-                <p class="text-xs font-bold text-[#786555] m-0">صور منفصلة لكل حيوان الأول، وبعدها صور جماعية اختياري</p>
+                <p class="text-xs font-bold text-[#786555] m-0">صور لكل حيوان أو صورة واحدة على الأقل — والصورة الجماعية اختيارية</p>
               </div>
             </div>
             <button
@@ -543,20 +540,20 @@ export function renderGroupAdoptionModal(): string {
             </div>
           </div>
 
-          <!-- Total Photos Counter Banner (Min 3, Max 10) -->
+          <!-- Total Photos Counter Banner (Min 1, Max 10; Collective photos optional) -->
           <div class="p-3.5 rounded-2xl border-2 ${
-            totalPhotos >= 3 && totalPhotos <= 10
+            totalPhotos >= 1 && totalPhotos <= 10
               ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
               : 'bg-amber-50 border-amber-300 text-amber-900'
           } flex items-center justify-between gap-2 text-xs font-black">
             <span>إجمالي صور المجموعة: ${totalPhotos} من 10</span>
-            <span>الحد الأدنى: 3 صور</span>
+            <span>الحد الأدنى: صورة واحدة (الجماعية اختيارية)</span>
           </div>
 
-          <!-- 2. Per-Pet Individual Photos (Mandatory separate photos first) -->
+          <!-- 2. Per-Pet Individual Photos -->
           <div class="space-y-3">
             <label class="block text-sm sm:text-base font-black text-[#2d221b]">
-              2. الصور المنفصلة لكل حيوان (بتظهر الأول عشان تبرز كل أليف)
+              2. الصور المنفصلة لكل حيوان (بتظهر الأول لو موجودة)
             </label>
 
             ${selectedPets
@@ -586,7 +583,7 @@ export function renderGroupAdoptionModal(): string {
                             <div class="relative aspect-square rounded-2xl overflow-hidden border-2 border-[#e67e22] bg-[#faf6ed]">
                               <img src="${escapeAttr(sanitizeImageSrc(src))}" alt="${escapeAttr(`${pet.name} ${idx + 1}`)}" class="w-full h-full object-cover" />
                               ${
-                                petPhotos.length > 1
+                                totalPhotos > 1
                                   ? `
                                     <button
                                       type="button"
@@ -1031,7 +1028,11 @@ export function attachGroupAdoptionModalEvents(): void {
       if (!petId || idxStr === null) return;
       const idx = parseInt(idxStr, 10);
       const list = draft.memberPhotosByPetId[petId] || [];
-      if (list.length <= 1) return;
+      if (getTotalDraftPhotoCount() <= 1 || idx < 0 || idx >= list.length) {
+        draft.validationMessage = 'لازم يكون في صورة واحدة على الأقل للإعلان.';
+        rerenderEditorOnly();
+        return;
+      }
       draft.memberPhotosByPetId[petId] = list.filter((_, i) => i !== idx);
       draft.validationMessage = '';
       pendingRetryUpload = null;
@@ -1128,8 +1129,8 @@ export function attachGroupAdoptionModalEvents(): void {
         rerenderEditorOnly();
         return;
       }
-      if (total < 3 || total > 10) {
-        draft.validationMessage = 'إجمالي الصور لازم يكون بين 3 و10 صور.';
+      if (total < 1 || total > 10) {
+        draft.validationMessage = 'لازم يكون في صورة واحدة على الأقل في الإعلان (وبحد أقصى 10 صور).';
         rerenderEditorOnly();
         return;
       }

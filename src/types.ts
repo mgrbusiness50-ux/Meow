@@ -188,6 +188,7 @@ export interface ChatMessageReply {
 
 export interface ChatMessage {
   id: string;
+  legacyId?: string;
   conversationId: string;
   senderId: string;
   senderName: string;
@@ -232,6 +233,7 @@ export interface Conversation {
   messages: ChatMessage[];
   isPinned?: boolean;
   isMuted?: boolean;
+  welcomeCelebrated?: boolean;
   pinnedAt?: number;
   updatedAt?: number;
   adoptionType?: AdoptionType;

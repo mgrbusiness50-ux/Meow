@@ -583,7 +583,38 @@ export function renderAddPetModal(petToEdit: Pet | null): string {
             <input id="form-pet-species" type="hidden" value="${selectedSpecies || ''}" />
           </div>
 
-          <!-- 2. صور للمياو (3 مربعات) -->
+          <!-- 2. الجنس -->
+          <div class="space-y-2">
+            <label class="block text-base font-bold text-[#2d221b]">الجنس</label>
+            <div id="modal-pet-gender-group" class="grid grid-cols-2 gap-3.5 rounded-[28px]">
+              <button
+                type="button"
+                id="form-gender-male-btn"
+                class="h-16 relative flex items-center justify-center gap-2 rounded-[28px] border-2 ${
+                  selectedGender === 'male'
+                    ? 'border-[#3b82f6] bg-[#eff6ff] text-[#2563eb]'
+                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
+                } font-bold cursor-pointer shadow-sm transition-all active:scale-[0.98] text-xl px-5"
+              >
+                <span class="font-black">ذكر</span>
+              </button>
+
+              <button
+                type="button"
+                id="form-gender-female-btn"
+                class="w-full min-w-0 h-16 relative flex items-center justify-center gap-2 px-5 rounded-[28px] border-2 ${
+                  selectedGender === 'female'
+                    ? 'border-[#ec4899] bg-[#fce7f3] text-[#db2777]'
+                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
+                } font-bold text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]"
+              >
+                <span class="font-black">انثى</span>
+              </button>
+            </div>
+            <input id="form-pet-gender" type="hidden" value="${selectedGender || ''}" />
+          </div>
+
+          <!-- 3. صور للمياو (3 مربعات) -->
           <div class="space-y-2">
             <label class="block text-base font-bold text-[#2d221b]">صور للمياو</label>
             <div id="modal-pet-photos-group" class="grid grid-cols-3 gap-3 rounded-3xl">
@@ -763,37 +794,6 @@ export function renderAddPetModal(petToEdit: Pet | null): string {
                 </div>
               </div>
             </div>
-          </div>
-
-          <!-- 6. الجنس -->
-          <div class="space-y-2">
-            <label class="block text-base font-bold text-[#2d221b]">الجنس</label>
-            <div id="modal-pet-gender-group" class="grid grid-cols-2 gap-3.5 rounded-[28px]">
-              <button
-                type="button"
-                id="form-gender-male-btn"
-                class="h-16 relative flex items-center justify-center gap-2 rounded-[28px] border-2 ${
-                  selectedGender === 'male'
-                    ? 'border-[#3b82f6] bg-[#eff6ff] text-[#2563eb]'
-                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
-                } font-bold cursor-pointer shadow-sm transition-all active:scale-[0.98] text-xl px-5"
-              >
-                <span class="font-black">ذكر</span>
-              </button>
-
-              <button
-                type="button"
-                id="form-gender-female-btn"
-                class="w-full min-w-0 h-16 relative flex items-center justify-center gap-2 px-5 rounded-[28px] border-2 ${
-                  selectedGender === 'female'
-                    ? 'border-[#ec4899] bg-[#fce7f3] text-[#db2777]'
-                    : 'border-[#d6c7b2] bg-[#ffffff] text-[#786555]'
-                } font-bold text-xl cursor-pointer shadow-sm transition-all active:scale-[0.98]"
-              >
-                <span class="font-black">انثى</span>
-              </button>
-            </div>
-            <input id="form-pet-gender" type="hidden" value="${selectedGender || ''}" />
           </div>
 
           <!-- 7. حالة التطعيم -->

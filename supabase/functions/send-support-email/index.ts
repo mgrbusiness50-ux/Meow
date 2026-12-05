@@ -140,7 +140,7 @@ async function updateDeliveryTracking(
   payload: {
     email_notified?: boolean;
     email_notified_at?: string | null;
-    email_status: 'sent' | 'failed';
+    email_status: 'sending' | 'sent' | 'failed';
     email_attempt_count: number;
     email_last_attempt_at: string;
     email_last_error: string | null;
@@ -167,13 +167,63 @@ async function updateDeliveryTracking(
   console.warn(`[send-support-email] Failed to update ${table} delivery tracking:`, error.message);
 }
 
+async function tryAtomicEmailClaim(
+  adminClient: AdminClientLike,
+  table: 'support_messages' | 'reports',
+  recordId: string,
+  prevAttempts: number,
+  nowMs: number,
+  nowIso: string
+): Promise<'claimed' | 'busy' | 'unsupported'> {
+  const staleLockCutoffIso = new Date(nowMs - 2 * 60 * 1000).toISOString();
+  const baseQuery = adminClient
+    .from(table)
+    .update({
+      email_status: 'sending',
+      email_attempt_count: prevAttempts + 1,
+      email_last_attempt_at: nowIso,
+      email_last_error: null,
+    })
+    .eq('id', recordId) as unknown as {
+    eq?: (col: string, val: unknown) => {
+      or?: (filter: string) => {
+        select?: (cols: string) => Promise<{ data: Array<{ id: string }> | null; error: unknown }>;
+      };
+    };
+  };
+
+  if (typeof baseQuery?.eq !== 'function') {
+    return 'unsupported';
+  }
+  const notNotifiedQuery = baseQuery.eq('email_notified', false);
+  if (typeof notNotifiedQuery?.or !== 'function') {
+    return 'unsupported';
+  }
+  const statusQuery = notNotifiedQuery.or(
+    `email_status.in.(pending,failed),and(email_status.eq.sending,email_last_attempt_at.lt.${staleLockCutoffIso})`
+  );
+  if (typeof statusQuery?.select !== 'function') {
+    return 'unsupported';
+  }
+
+  const { data, error } = await statusQuery.select('id');
+  if (error) {
+    if (isMissingColumnError(error)) {
+      return 'unsupported';
+    }
+    console.warn(`[send-support-email] Atomic claim error (${table}):`, error);
+    return 'busy';
+  }
+  return Array.isArray(data) && data.length > 0 ? 'claimed' : 'busy';
+}
+
 async function createPrivateAttachmentSignedUrl(
   adminClient: AdminClientLike,
   bucket: 'support-attachments' | 'report-attachments',
   attachmentPath: unknown
 ): Promise<string | null> {
   const cleanPath = String(attachmentPath ?? '').trim();
-  if (!cleanPath) return null;
+  if (!cleanPath || cleanPath.includes('..') || cleanPath.startsWith('/')) return null;
   try {
     const { data, error } = await adminClient.storage
       .from(bucket)
@@ -392,6 +442,22 @@ export async function handleAdminNotificationRequest(req: Request): Promise<Resp
     return jsonResponse(
       { error: 'RESEND_API_KEY secret is not configured', emailStatus: 'failed', retryable: true },
       503
+    );
+  }
+
+  // Atomic compare-and-set DB lock ('sending') prevents duplicate emails under concurrent requests
+  const claimStatus = await tryAtomicEmailClaim(
+    adminClient,
+    table,
+    recordId,
+    prevAttempts,
+    nowMs,
+    nowIso
+  );
+  if (claimStatus === 'busy') {
+    return jsonResponse(
+      { error: 'Notification attempt already in progress. Please wait a few seconds.', retryable: true },
+      429
     );
   }
 

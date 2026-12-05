@@ -362,8 +362,9 @@ describe('Meow Unified Admin Email Notifications System', () => {
       })
     );
     expect(upstreamErrRes.status).toBe(502);
-    expect(dbUpdates[1].email_status).toBe('failed');
-    expect(String(dbUpdates[1].email_last_error)).not.toContain('re_secret_token_999');
+    const lastDbUpdate = dbUpdates[dbUpdates.length - 1];
+    expect(lastDbUpdate.email_status).toBe('failed');
+    expect(String(lastDbUpdate.email_last_error)).not.toContain('re_secret_token_999');
   });
 
   it('3. ReportModal validates/uploads optional screenshot to private bucket, shows honest delivery toast on email failure, and retries without duplicating DB rows', async () => {
@@ -601,5 +602,167 @@ describe('Meow Unified Admin Email Notifications System', () => {
 
     expect(supportSpy).not.toHaveBeenCalled();
     expect(reportSpy).not.toHaveBeenCalled();
+  });
+
+  it('5. Atomic compare-and-set lock prevents duplicate Resend delivery on concurrent triggers and blocks attachment traversal paths', async () => {
+    let reportStatus: 'pending' | 'sending' | 'sent' | 'failed' = 'pending';
+    let reportNotified = false;
+    const resendCalls: Array<Record<string, unknown>> = [];
+    const signedUrlPaths: string[] = [];
+
+    (globalThis as { Deno?: unknown }).Deno = {
+      env: {
+        get: (key: string) => {
+          const map: Record<string, string> = {
+            SUPABASE_URL: 'https://example.supabase.co',
+            SUPABASE_ANON_KEY: 'anon-key',
+            SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+            RESEND_API_KEY: 'resend-secret-key',
+          };
+          return map[key] || '';
+        },
+      },
+      serve: vi.fn(),
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        if (String(url) === 'https://api.resend.com/emails') {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          resendCalls.push(JSON.parse(String(init?.body || '{}')));
+          return new Response(JSON.stringify({ id: 'resend-concurrent-1' }), { status: 200 });
+        }
+        return new Response('not found', { status: 404 });
+      })
+    );
+
+    vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+      createClient: (_url: string, key: string) => {
+        if (key === 'anon-key') {
+          return {
+            auth: {
+              getUser: async () => ({
+                data: { user: { id: REPORTER_UID, email: 'reporter@example.com' } },
+                error: null,
+              }),
+            },
+          };
+        }
+        return {
+          storage: {
+            from: () => ({
+              createSignedUrl: async (path: string) => {
+                signedUrlPaths.push(path);
+                return { data: { signedUrl: `https://signed.local/${path}` }, error: null };
+              },
+            }),
+          },
+          from: (table: string) => ({
+            select: (_cols: string, opts?: { count?: string; head?: boolean }) => {
+              if (opts?.head) {
+                const chain = { eq: () => chain, gte: async () => ({ count: 0, error: null }) };
+                return chain;
+              }
+              return {
+                eq: (_col: string, val: string) => ({
+                  maybeSingle: async () => {
+                    if (table === 'reports' && val === REPORT_ID) {
+                      return {
+                        data: {
+                          id: REPORT_ID,
+                          reporter_id: REPORTER_UID,
+                          target_type: 'user',
+                          target_id: TARGET_UID,
+                          target_name: 'حساب مخالف',
+                          target_user_id: TARGET_UID,
+                          target_user_name: 'حساب مخالف',
+                          pet_id: null,
+                          pet_name: null,
+                          conversation_id: null,
+                          reported_message_id: null,
+                          reason: 'spam',
+                          reason_label: 'إزعاج أو رسائل متكررة',
+                          details: 'اختبار التزامن وحماية المسار',
+                          attachment_path: `../etc/passwd`,
+                          email_notified: reportNotified,
+                          email_status: reportStatus,
+                          email_attempt_count: 0,
+                          email_last_attempt_at: null,
+                          created_at: '2026-12-04T12:00:00Z',
+                        },
+                        error: null,
+                      };
+                    }
+                    if (table === 'profiles') return { data: { name: 'مُبلغ' }, error: null };
+                    if (table === 'user_private_details') {
+                      return { data: { email: 'reporter@example.com' }, error: null };
+                    }
+                    return { data: null, error: null };
+                  },
+                }),
+              };
+            },
+            update: (payload: Record<string, unknown>) => {
+              const filters: Record<string, unknown> = {};
+              const isAtomicClaim = payload.email_status === 'sending';
+              const chain: Record<string, any> = {
+                eq: (col: string, val: unknown) => {
+                  filters[col] = val;
+                  if (Object.keys(filters).length === 1 && !isAtomicClaim) {
+                    if (table === 'reports' && val === REPORT_ID) {
+                      if (payload.email_status) reportStatus = payload.email_status as any;
+                      if (typeof payload.email_notified === 'boolean') {
+                        reportNotified = payload.email_notified;
+                      }
+                    }
+                    return Promise.resolve({ error: null });
+                  }
+                  return chain;
+                },
+                or: (_expr: string) => chain,
+                select: async () => {
+                  if (
+                    table === 'reports' &&
+                    filters.id === REPORT_ID &&
+                    filters.email_notified === false &&
+                    reportStatus === 'pending' &&
+                    reportNotified === false
+                  ) {
+                    reportStatus = 'sending';
+                    return { data: [{ id: REPORT_ID }], error: null };
+                  }
+                  return { data: [], error: null };
+                },
+              };
+              return chain;
+            },
+          }),
+        };
+      },
+    }));
+
+    const { handleAdminNotificationRequest } = await import(
+      '../supabase/functions/send-support-email/index.ts'
+    );
+
+    const makeReq = () =>
+      new Request('https://edge.local/send-support-email', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer user-jwt', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'report', reportId: REPORT_ID }),
+      });
+
+    const [r1, r2] = await Promise.all([
+      handleAdminNotificationRequest(makeReq()),
+      handleAdminNotificationRequest(makeReq()),
+    ]);
+
+    const statuses = [r1.status, r2.status].sort();
+    expect(statuses).toEqual([200, 429]);
+    // Only ONE email sent to Resend despite parallel concurrent invocations
+    expect(resendCalls).toHaveLength(1);
+    // Traversal path `../etc/passwd` was blocked before calling Supabase Storage
+    expect(signedUrlPaths).toEqual([]);
   });
 });

@@ -35,6 +35,7 @@ import {
   hydrateSupabaseWorkspace,
   markContactRequestCelebratedInSupabase,
   markConversationReadInSupabase,
+  markConversationWelcomeCelebratedInSupabase,
   markNotificationsReadInSupabase,
   removeGroupAdoptionInSupabase,
   respondContactRequestInSupabase,
@@ -158,20 +159,25 @@ import {
   isNetworkOrOfflineError,
   sanitizeOAuthDisplayName,
 } from './utils/authHelpers.ts';
+import {
+  clearUserOfflineCache,
+  OFFLINE_LAST_USER_ID_KEY,
+  readUserOfflineSnapshot,
+  saveUserOfflineSnapshot,
+  scheduleDiscoveryAssetPreload,
+} from './services/localCacheService.ts';
 
 const SPLASH_MIN_DURATION_MS = 2000;
 const SPLASH_MAX_WAIT_MS = 15000;
 const OTA_DISMISSED_VERSION_STORAGE_KEY = 'meow_dismissed_ota_version';
 const OTA_AUTO_CHECK_COOLDOWN_MS = 10 * 60 * 1000;
 const CHAT_DRAFTS_STORAGE_KEY = 'meow_chat_drafts_v1';
-const OFFLINE_CACHE_KEY_PREFIX = 'meow_offline_cache_v1:';
-const OFFLINE_LAST_USER_ID_KEY = 'meow_last_user_id_v1';
 const CLINIC_NOTIFY_STORAGE_KEY = 'meow_clinic_notify_v1';
 const STORE_NOTIFY_STORAGE_KEY = 'meow_store_notify_v1';
 const SENT_MATING_GREETINGS_STORAGE_KEY = 'meow_sent_mating_greetings_v1';
 const RECENT_STICKERS_STORAGE_KEY = 'meow_recent_sticker_ids_v1';
 const FAVORITE_STICKERS_STORAGE_KEY = 'meow_favorite_sticker_ids_v1';
-export const AUTO_MATING_GREETING_TEXT = 'دااووووووووود';
+export const AUTO_MATING_GREETING_TEXT = 'داااوووووود';
 export const MAIN_TAB_ORDER: MainTab[] = [
   'mating',
   'adoption',
@@ -184,6 +190,8 @@ export const MAIN_TAB_ORDER: MainTab[] = [
 interface OfflineAccountCacheSnapshot {
   version: 1;
   savedAt: number;
+  expiresAt?: number;
+  lastAccessedAt?: number;
   userId: string;
   bundle: SupabaseUserAccountBundle;
   user: UserProfile;
@@ -1644,6 +1652,19 @@ class AppStateManager {
       }
     }
 
+    if (!opts?.forceReload && this.loadedSupabaseUserId !== userId) {
+      const warmCache = this.readOfflineSnapshot(userId);
+      if (warmCache && warmCache.matingPets.length + warmCache.adoptionPets.length + warmCache.userPets.length > 0) {
+        if (this.matingPets.length === 0) this.matingPets = warmCache.matingPets;
+        if (this.adoptionPets.length === 0) this.adoptionPets = warmCache.adoptionPets;
+        if (this.userPets.length === 0) this.userPets = warmCache.userPets;
+        if (!this.userGroupAdoptionListing && warmCache.userGroupAdoptionListing) {
+          this.userGroupAdoptionListing = warmCache.userGroupAdoptionListing;
+        }
+        this.offlineCacheSavedAt = warmCache.savedAt || null;
+      }
+    }
+
     const version = ++this.activeSupabaseAuthVersion;
     this.isSupabaseProfileLoading = true;
     this.supabaseAuthError = null;
@@ -2019,9 +2040,11 @@ class AppStateManager {
         }
         const w = res.data;
 
-        // Preserve any unconfirmed local optimistic messages ('sending' / 'failed') across rehydration
+        // Preserve any unconfirmed local optimistic messages ('sending' / 'failed') and celebration flags across rehydration
+        const existingConvById = new Map<string, Conversation>();
         const pendingByConvId = new Map<string, ChatMessage[]>();
         for (const existingConv of this.conversations) {
+          existingConvById.set(existingConv.id, existingConv);
           const pendingMsgs = existingConv.messages.filter(
             (m) => m.localStatus === 'sending' || m.localStatus === 'failed'
           );
@@ -2031,6 +2054,17 @@ class AppStateManager {
         }
 
         const mergedConversations = w.conversations.map((hydratedConv) => {
+          const existingConv = existingConvById.get(hydratedConv.id);
+          const celebKey = this.getCelebrationKeyForConversation(hydratedConv);
+          const welcomeCelebrated = Boolean(
+            hydratedConv.welcomeCelebrated ||
+              existingConv?.welcomeCelebrated ||
+              this.hasCelebratedApproval(celebKey)
+          );
+          if (welcomeCelebrated) {
+            this.recordLocalCelebrationKey(celebKey);
+          }
+
           const clonedMessages = hydratedConv.messages.map((m) => ({ ...m }));
           const pending = pendingByConvId.get(hydratedConv.id);
           if (pending && pending.length > 0) {
@@ -2071,6 +2105,8 @@ class AppStateManager {
                 ? `🎭 ملصق: ${latest.stickerTitle || latest.stickerEmoji || 'مياو'}`
                 : latest.type === 'image'
                 ? '📷 صورة'
+                : latest.type === 'video'
+                ? '🎬 فيديو'
                 : latest.type === 'audio'
                 ? '🎤 رسالة صوتية'
                 : latest.type === 'file'
@@ -2080,6 +2116,7 @@ class AppStateManager {
 
           return {
             ...hydratedConv,
+            welcomeCelebrated,
             messages: clonedMessages,
             unreadCount,
             updatedAt,
@@ -2107,6 +2144,11 @@ class AppStateManager {
         this.syncSelectedPetForDetailAfterSync();
         this.isUsingOfflineCacheState = false;
         this.persistOfflineSnapshotForCurrentUser();
+        scheduleDiscoveryAssetPreload([
+          ...this.userPets,
+          ...this.matingPets,
+          ...this.adoptionPets,
+        ]);
         this.notify();
         return true;
       } catch (err) {
@@ -2367,14 +2409,7 @@ class AppStateManager {
 
   private clearStoredOfflineCache(userId?: string | null): void {
     if (!this.canPersistLocalStorage() || typeof localStorage === 'undefined') return;
-    try {
-      if (userId) {
-        localStorage.removeItem(`${OFFLINE_CACHE_KEY_PREFIX}${userId}`);
-      }
-      localStorage.removeItem(OFFLINE_LAST_USER_ID_KEY);
-    } catch {
-      // Ignore storage cleanup errors
-    }
+    clearUserOfflineCache(userId, localStorage);
   }
 
   private persistOfflineSnapshotForCurrentUser(): void {
@@ -2387,55 +2422,41 @@ class AppStateManager {
     ) {
       return;
     }
-    try {
-      const userId = this.supabaseAuthUserId;
-      const savedAt = Date.now();
-      const snapshot: OfflineAccountCacheSnapshot = {
-        version: 1,
-        savedAt,
-        userId,
-        bundle: this.supabaseAccountBundle,
-        user: this.user,
-        userPets: this.userPets,
-        userGroupAdoptionListing: this.userGroupAdoptionListing,
-        matingPets: this.matingPets,
-        adoptionPets: this.adoptionPets,
-        savedPetIds: Array.from(this.savedPetIds),
-        contactRequests: this.contactRequests,
-        conversations: this.conversations,
-        notifications: this.notifications,
-        healthRecords: this.healthRecords,
-        blockedUsers: this.blockedUsers,
-        reports: this.reports,
-        customStickers: this.customStickers,
-      };
-      localStorage.setItem(`${OFFLINE_CACHE_KEY_PREFIX}${userId}`, JSON.stringify(snapshot));
-      localStorage.setItem(OFFLINE_LAST_USER_ID_KEY, userId);
+    const userId = this.supabaseAuthUserId;
+    const savedAt = Date.now();
+    const snapshot: OfflineAccountCacheSnapshot = {
+      version: 1,
+      savedAt,
+      userId,
+      bundle: this.supabaseAccountBundle,
+      user: this.user,
+      userPets: this.userPets,
+      userGroupAdoptionListing: this.userGroupAdoptionListing,
+      matingPets: this.matingPets,
+      adoptionPets: this.adoptionPets,
+      savedPetIds: Array.from(this.savedPetIds),
+      contactRequests: this.contactRequests,
+      conversations: this.conversations,
+      notifications: this.notifications,
+      healthRecords: this.healthRecords,
+      blockedUsers: this.blockedUsers,
+      reports: [],
+      customStickers: this.customStickers,
+    };
+    const res = saveUserOfflineSnapshot(snapshot, {
+      storage: localStorage,
+      now: savedAt,
+    });
+    if (res.saved) {
       this.offlineCacheSavedAt = savedAt;
-    } catch {
-      // Ignore quota / serialization errors
     }
   }
 
   private readOfflineSnapshot(userId: string): OfflineAccountCacheSnapshot | null {
     if (!this.canPersistLocalStorage() || !userId || typeof localStorage === 'undefined') return null;
-    try {
-      const raw = localStorage.getItem(`${OFFLINE_CACHE_KEY_PREFIX}${userId}`);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as OfflineAccountCacheSnapshot;
-      if (
-        !parsed ||
-        parsed.version !== 1 ||
-        parsed.userId !== userId ||
-        !parsed.bundle?.onboardingDone ||
-        !parsed.user?.id
-      ) {
-        return null;
-      }
-      return parsed;
-    } catch {
-      return null;
-    }
+    return readUserOfflineSnapshot<OfflineAccountCacheSnapshot>(userId, {
+      storage: localStorage,
+    });
   }
 
   private tryRestoreOfflineSnapshotForUser(userId: string): boolean {
@@ -2455,7 +2476,7 @@ class AppStateManager {
     this.notifications = Array.isArray(snapshot.notifications) ? snapshot.notifications : [];
     this.healthRecords = Array.isArray(snapshot.healthRecords) ? snapshot.healthRecords : [];
     this.blockedUsers = Array.isArray(snapshot.blockedUsers) ? snapshot.blockedUsers : [];
-    this.reports = Array.isArray(snapshot.reports) ? snapshot.reports : [];
+    this.reports = [];
     this.customStickers = Array.isArray(snapshot.customStickers) ? snapshot.customStickers : [];
     this.ownerDetailsCompleted = true;
     this.termsAcceptedInOnboarding = true;
@@ -5042,8 +5063,25 @@ class AppStateManager {
     );
   }
 
+  private getScopedCelebrationKey(key: string): string {
+    const uid = (this.supabaseAuthUserId || this.user.id || '').trim();
+    return uid ? `${uid}:${key}` : key;
+  }
+
+  private recordLocalCelebrationKey(key: string): void {
+    const scopedKey = this.getScopedCelebrationKey(key);
+    if (!this.celebratedApprovals.has(scopedKey)) {
+      this.celebratedApprovals.add(scopedKey);
+      this.persistCelebratedApprovals();
+    }
+  }
+
   public hasCelebratedApproval(key: string): boolean {
-    return this.celebratedApprovals.has(key);
+    const scopedKey = this.getScopedCelebrationKey(key);
+    return (
+      this.celebratedApprovals.has(scopedKey) ||
+      (!this.supabaseAuthUserId && this.celebratedApprovals.has(key))
+    );
   }
 
   public getActiveConfettiBurstKey(): string | null {
@@ -5070,20 +5108,38 @@ class AppStateManager {
   public triggerMatingCelebrationIfNeeded(conv: Conversation): boolean {
     if (!this.isConversationApprovedForCelebration(conv)) return false;
     const key = this.getCelebrationKeyForConversation(conv);
-    if (this.celebratedApprovals.has(key)) {
+    const alreadyCelebrated =
+      conv.welcomeCelebrated ||
+      this.hasCelebratedApproval(key) ||
+      (conv.id !== key && this.hasCelebratedApproval(conv.id));
+    if (alreadyCelebrated) {
+      conv.welcomeCelebrated = true;
+      this.recordLocalCelebrationKey(key);
+      if (conv.id !== key) {
+        this.recordLocalCelebrationKey(conv.id);
+      }
+      if (this.activeConfettiBurstKey === key || this.activeConfettiBurstKey === conv.id) {
+        this.activeConfettiBurstKey = null;
+      }
       return false;
     }
-    this.celebratedApprovals.add(key);
+    conv.welcomeCelebrated = true;
+    this.recordLocalCelebrationKey(key);
+    if (conv.id !== key) {
+      this.recordLocalCelebrationKey(conv.id);
+    }
     this.activeConfettiBurstKey = key;
-    this.persistCelebratedApprovals();
-    if (conv.requestId) {
-      if (this.canSyncToSupabase()) {
-        void markContactRequestCelebratedInSupabase(conv.requestId, this.user.id);
-      } else if (this.canSyncToFirestore()) {
-        void markMatingCelebratedInFirestore(conv.requestId).catch((err) =>
-          console.warn('Firestore mating celebration sync skipped:', err)
-        );
+    this.persistOfflineSnapshotForCurrentUser();
+    const remoteUid = this.supabaseAuthUserId || this.user.id;
+    if (this.canSyncToSupabase()) {
+      void markConversationWelcomeCelebratedInSupabase(conv.id, remoteUid);
+      if (conv.requestId) {
+        void markContactRequestCelebratedInSupabase(conv.requestId, remoteUid);
       }
+    } else if (conv.requestId && this.canSyncToFirestore()) {
+      void markMatingCelebratedInFirestore(conv.requestId).catch((err) =>
+        console.warn('Firestore mating celebration sync skipped:', err)
+      );
     }
     return true;
   }
@@ -5138,7 +5194,9 @@ class AppStateManager {
 
   public setActiveConversationId(id: string | null): void {
     this.activeConversationId = id;
-    if (id) {
+    if (!id) {
+      this.activeConfettiBurstKey = null;
+    } else {
       const conv = this.conversations.find((c) => c.id === id);
       if (conv) {
         conv.unreadCount = 0;
@@ -6096,21 +6154,28 @@ class AppStateManager {
 
   // Filtered Lists — Ranked from highest compatibility/match to lowest without dropping valid candidates
   public getFilteredMatingPets(): Pet[] {
-    const ownedIds = this.getOwnedPetIdSet();
-    const currentUserId = this.user.id;
     const f = this.matingFilters;
     const isRecommended = Boolean(f.recommendedMatchEnabled);
     const refPet = isRecommended ? this.getRecommendedReferencePet() : undefined;
 
+    const dedupedMap = new Map<string, Pet>();
+    this.matingPets.forEach((pet) => {
+      if (pet.status !== 'mating') return;
+      if (this.isUserBlocked(pet.ownerId)) return;
+      dedupedMap.set(pet.id, pet);
+    });
+    this.userPets.forEach((pet) => {
+      if (pet.status !== 'mating') return;
+      dedupedMap.set(pet.id, pet);
+    });
+
     // Hard exclusions ONLY for invalid / impossible mating candidates:
-    // - Not listed for mating
-    // - Own pet / blocked user
+    // - Not listed for mating / blocked user
     // - Cross-species mismatch (biological impossibility when species or reference pet is fixed)
     // - Same-gender mismatch (biological impossibility when target gender or reference pet is fixed)
     const hasExplicitAgeRange = hasAgeRangeCriteria(f);
-    const eligible = this.matingPets.filter((pet) => {
+    const eligible = Array.from(dedupedMap.values()).filter((pet) => {
       if (pet.status !== 'mating') return false;
-      if (pet.ownerId === currentUserId || ownedIds.has(pet.id)) return false;
       if (this.isUserBlocked(pet.ownerId)) return false;
 
       if (f.species && f.species !== 'all' && pet.species !== f.species) return false;
@@ -6193,14 +6258,11 @@ class AppStateManager {
   }
 
   public getFilteredAdoptionPets(): Pet[] {
-    const ownedIds = this.getOwnedPetIdSet();
-    const currentUserId = this.user.id;
     const dedupedMap = new Map<string, Pet>();
 
-    // 1. Public adoption listings from other users
+    // 1. Discovery adoption listings (other users & any remote user listings, deduplicated below)
     this.adoptionPets.forEach((pet) => {
       if (pet.status !== 'adoption') return;
-      if (pet.ownerId === currentUserId || ownedIds.has(pet.id)) return;
       if (this.isUserBlocked(pet.ownerId)) return;
       dedupedMap.set(pet.id, pet);
     });
@@ -6535,15 +6597,11 @@ class AppStateManager {
       };
     });
 
-    if (members.some((m) => m.individualPhotos.length === 0)) {
-      return false;
-    }
-
     const sharedPhotos = config.sharedGroupPhotos.filter(Boolean);
     const totalCount =
       members.reduce((acc, m) => acc + m.individualPhotos.length, 0) + sharedPhotos.length;
 
-    if (totalCount < 3 || totalCount > 10) {
+    if (totalCount < 1 || totalCount > 10) {
       return false;
     }
 
@@ -6606,7 +6664,9 @@ class AppStateManager {
       p.status = 'adoption';
       p.adoptionType = 'group';
       p.alsoListedIndividually = publishMode === 'both';
-      p.photos = members[idx].individualPhotos.slice(0, 3);
+      if (members[idx].individualPhotos.length > 0) {
+        p.photos = members[idx].individualPhotos.slice(0, 3);
+      }
     });
     this.groupEditorPublishMode = publishMode;
 
@@ -6905,10 +6965,10 @@ class AppStateManager {
       memberPhotosMap[m.petId] = m.individualPhotos;
     });
 
-    // Rebuild if total stays >= 3, otherwise dissolve cleanly
+    // Rebuild if total stays >= 1, otherwise dissolve cleanly
     const total =
       remainingMembers.reduce((sum, m) => sum + m.individualPhotos.length, 0) + sharedPhotos.length;
-    if (total < 3) {
+    if (total < 1) {
       remainingPets.forEach((p) => {
         p.adoptionType = 'individual';
         p.alsoListedIndividually = false;
@@ -7935,25 +7995,37 @@ class AppStateManager {
     req: ContactRequest,
     conv: Conversation
   ): Promise<void> {
-    if (req.type !== 'mating' && conv.petType !== 'mating') return;
+    // Strictly mating conversations only, and strictly sent by the approving user (receiver)
+    if (req.type !== 'mating' || conv.petType !== 'mating') return;
+    const actorUid = this.supabaseAuthUserId || this.user.id;
+    if (req.senderId && req.senderId === actorUid) return;
+    if (req.receiverOwnerId && req.receiverOwnerId !== actorUid && req.receiverOwnerId !== this.user.id) {
+      return;
+    }
     if (this.sentMatingGreetingRequestIds.has(req.id)) return;
+
+    const deterministicLegacyId = `auto_mating_greeting:${req.id}`;
     if (
       conv.messages.some(
-        (m) => !m.deletedAt && (m.text || '').trim() === AUTO_MATING_GREETING_TEXT
+        (m) =>
+          !m.deletedAt &&
+          (m.legacyId === deterministicLegacyId ||
+            (m.text || '').trim() === AUTO_MATING_GREETING_TEXT)
       )
     ) {
       this.markMatingGreetingSent(req.id);
       return;
     }
 
-    // Mark sent before sending to prevent duplicate auto-greetings across concurrent triggers
+    // Mark sent before dispatching to prevent duplicate auto-greetings across concurrent opens/calls
     this.markMatingGreetingSent(req.id);
 
     const nowMs = Date.now();
     const greetingMsg: ChatMessage = {
       id: generateUuid(),
+      legacyId: deterministicLegacyId,
       conversationId: conv.id,
-      senderId: this.user.id || conv.otherUserId,
+      senderId: actorUid || conv.otherUserId,
       senderName: this.user.name || 'Meow',
       text: AUTO_MATING_GREETING_TEXT,
       type: 'text',
@@ -7977,12 +8049,14 @@ class AppStateManager {
       const sendRes = await sendExtendedChatMessageInSupabase({
         id: greetingMsg.id,
         conversationId: conv.id,
-        senderId: this.user.id,
+        senderId: actorUid,
         message: greetingMsg,
       });
       if (sendRes.success && sendRes.data) {
         const target = conv.messages.find((m) => m.id === greetingMsg.id);
         if (target) {
+          target.id = sendRes.data.id || target.id;
+          target.legacyId = sendRes.data.legacyId || deterministicLegacyId;
           target.timestamp = sendRes.data.timestamp || target.timestamp;
           target.createdAtMs = sendRes.data.createdAtMs || target.createdAtMs;
           target.status = sendRes.data.status || 'sent';
@@ -8660,7 +8734,7 @@ class AppStateManager {
     if (this.canSyncToSupabase()) {
       const uploadRes = await uploadChatMediaInSupabase({
         conversationId: conv.id,
-        senderId: this.user.id,
+        senderId: this.supabaseAuthUserId || this.user.id,
         blob,
         mimeType,
         fileName: params.file.name || 'image.jpg',
@@ -8739,7 +8813,7 @@ class AppStateManager {
     if (this.canSyncToSupabase()) {
       const uploadRes = await uploadChatMediaInSupabase({
         conversationId: conv.id,
-        senderId: this.user.id,
+        senderId: this.supabaseAuthUserId || this.user.id,
         blob: params.file,
         mimeType: params.file.type || 'application/octet-stream',
         fileName: params.file.name,
@@ -8809,7 +8883,7 @@ class AppStateManager {
     if (this.canSyncToSupabase()) {
       const uploadRes = await uploadChatMediaInSupabase({
         conversationId: conv.id,
-        senderId: this.user.id,
+        senderId: this.supabaseAuthUserId || this.user.id,
         blob: params.audioBlob,
         mimeType: params.mimeType || params.audioBlob.type || 'audio/webm',
       });
