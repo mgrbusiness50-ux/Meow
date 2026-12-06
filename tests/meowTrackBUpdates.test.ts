@@ -31,7 +31,7 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
   };
 }
 
-describe('Meow Track B Updates (Optional group photo, own listings + حيوانك, smart cache, gender order, logo haptics)', () => {
+describe('Meow Track B Updates (Optional group photo, own listings + الكل, smart cache, gender order, logo haptics)', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
@@ -202,18 +202,21 @@ describe('Meow Track B Updates (Optional group photo, own listings + حيوان�
     expect(adoptionIds).toContain('other-adopt-1');
     expect(adoptionIds.filter((id) => id === myAdoptionDog.id)).toHaveLength(1);
 
-    // Header button shows "حيوانك" with data-species-tab="all" and preserves display functionality
+    // Header button shows "الكل" with data-species-tab="all" and resets all active filters inside current section
     state.setCurrentTab('mating');
-    state.setMatingFilters({ species: 'cat' });
+    state.setMatingFilters({ species: 'cat', gender: 'female', breed: 'شيرازي', minAgeYears: 1 });
     document.body.innerHTML = renderHeader();
     attachHeaderEvents();
 
-    const yourPetBtn = document.querySelector<HTMLButtonElement>('[data-species-tab="all"]');
-    expect(yourPetBtn).not.toBeNull();
-    expect(yourPetBtn!.textContent?.trim()).toBe('حيوانك');
+    const allBtn = document.querySelector<HTMLButtonElement>('[data-species-tab="all"]');
+    expect(allBtn).not.toBeNull();
+    expect(allBtn!.textContent?.trim()).toBe('الكل');
 
-    yourPetBtn!.click();
+    allBtn!.click();
     expect(state.getMatingFilters().species).toBe('all');
+    expect(state.getMatingFilters().gender).toBe('all');
+    expect(state.getMatingFilters().breed).toBe('');
+    expect(state.getMatingFilters().minAgeYears).toBeUndefined();
     expect(state.getFilteredMatingPets().map((p) => p.id)).toEqual(
       expect.arrayContaining([myMatingCat.id, 'other-mating-1'])
     );

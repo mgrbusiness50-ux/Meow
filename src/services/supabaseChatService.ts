@@ -199,10 +199,18 @@ export async function uploadChatMediaInSupabase(params: {
     };
   }
 
-  const cleanMime = (params.mimeType || params.blob.type || 'application/octet-stream')
+  const rawMime = (params.mimeType || params.blob.type || 'application/octet-stream')
     .split(';')[0]
     .trim()
     .toLowerCase();
+  const cleanMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  if (typeof params.blob?.size === 'number' && params.blob.size > 26_214_400) {
+    return {
+      success: false,
+      errorCategory: 'file_too_large',
+      errorMessage: 'حجم الملف أكبر من الحد المسموح في السيرفر (25 MB).',
+    };
+  }
   const ext = inferChatMediaExtension(cleanMime, params.fileName, params.extension);
   const filePath = `${params.conversationId}/${params.senderId}/${Date.now()}-${generateUuid().slice(0, 8)}.${ext}`;
 

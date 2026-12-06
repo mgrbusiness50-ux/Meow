@@ -57,6 +57,10 @@ import {
   syncNotificationsModalInPlace,
 } from './modals/NotificationsModal.ts';
 import {
+  renderPermissionModal,
+  attachPermissionModalEvents,
+} from './modals/PermissionModal.ts';
+import {
   renderBlockConfirmModal,
   attachBlockConfirmModalEvents,
   renderReportModal,
@@ -83,6 +87,7 @@ type SharedModalSlotKey =
   | 'delete-conv'
   | 'report-modal'
   | 'notifications'
+  | 'permission'
   | 'report-toast'
   | 'ota-notice'
   | 'apk-update';
@@ -100,6 +105,7 @@ const SHARED_MODAL_SLOT_KEYS: SharedModalSlotKey[] = [
   'delete-conv',
   'report-modal',
   'notifications',
+  'permission',
   'report-toast',
   'ota-notice',
   'apk-update',
@@ -460,6 +466,9 @@ export class MeowApp {
         </div>
       `;
       attachOnboardingEvents();
+      if (onboardingStep === 'welcome') {
+        state.scheduleStartupPermissionsIfEligible();
+      }
       if (isLeavingSplash && onboardingStep === 'welcome') {
         runSplashLogoFlipTransition({
           fromRect: splashFromRect,
@@ -475,6 +484,7 @@ export class MeowApp {
       ? this.captureSplashLogoRect()
       : null;
     this.currentRenderedStep = 'completed';
+    state.scheduleStartupPermissionsIfEligible();
 
     if (!this.hasRestoredAddPetDraft) {
       this.hasRestoredAddPetDraft = true;
@@ -710,6 +720,7 @@ export class MeowApp {
         ['delete-conv', renderDeleteConversationConfirmModal()],
         ['report-modal', renderReportModal()],
         ['notifications', renderNotificationsModal()],
+        ['permission', renderPermissionModal()],
         ['report-toast', renderReportSubmittedToast()],
         ['ota-notice', this.renderOtaUpdateNotice()],
         ['apk-update', this.renderApkUpdateModal()],
@@ -828,6 +839,9 @@ export class MeowApp {
       }
       if (updatedSharedSlots.has('notifications') && state.isNotificationsOpen()) {
         attachNotificationsModalEvents();
+      }
+      if (updatedSharedSlots.has('permission') && state.getPermissionModalState()) {
+        attachPermissionModalEvents();
       }
       if (updatedSharedSlots.has('report-toast') && state.getLastSubmittedReportNotice()) {
         attachReportToastEvents();

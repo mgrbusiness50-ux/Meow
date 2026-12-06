@@ -1,0 +1,386 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { APP_VERSION_INFO } from '../config/appVersion.ts';
+import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient.ts';
+import { isValidUuid } from '../utils/uuid.ts';
+
+export type PushPermissionState = 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
+
+export interface NativePushTokenEvent {
+  value: string;
+}
+
+export interface NativePushNotificationSchema {
+  id?: string;
+  title?: string;
+  body?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface NativePushActionPerformed {
+  actionId: string;
+  notification?: NativePushNotificationSchema;
+}
+
+export interface NativePluginListenerHandle {
+  remove: () => Promise<void> | void;
+}
+
+export interface NativePushNotificationsPlugin {
+  checkPermissions: () => Promise<{ receive: PushPermissionState }>;
+  requestPermissions: () => Promise<{ receive: PushPermissionState }>;
+  register: () => Promise<void>;
+  addListener: (
+    eventName: string,
+    listenerFunc: (event: unknown) => void
+  ) => Promise<NativePluginListenerHandle> | NativePluginListenerHandle;
+  removeAllListeners?: () => Promise<void>;
+}
+
+export interface PushNotificationTapPayload {
+  notificationId?: string;
+  type?: string;
+  targetTab?: string;
+  targetSubTab?: 'chats' | 'requests';
+  targetConversationId?: string;
+  targetRequestId?: string;
+  targetPetId?: string;
+}
+
+export interface PushForegroundContext {
+  activeConversationId: string | null;
+  currentTab: string;
+  notificationsEnabled: boolean;
+}
+
+export interface InitAndroidPushOptions {
+  getContext: () => PushForegroundContext;
+  onTokenReceived: (token: string) => void | Promise<void>;
+  onNotificationTap: (payload: PushNotificationTapPayload) => void;
+  onForegroundNotification?: (payload: PushNotificationTapPayload) => void;
+  pluginOverride?: NativePushNotificationsPlugin | null;
+}
+
+let cachedPushToken: string | null = null;
+let cachedPluginInstance: NativePushNotificationsPlugin | null = null;
+let activeListenersCleanup: (() => void) | null = null;
+
+export function getCachedAndroidPushToken(): string | null {
+  return cachedPushToken;
+}
+
+export function setCachedAndroidPushTokenForTests(token: string | null): void {
+  cachedPushToken = token;
+}
+
+export function isAndroidNativePushAvailable(
+  pluginOverride?: NativePushNotificationsPlugin | null
+): boolean {
+  if (pluginOverride) return true;
+  try {
+    return (
+      typeof Capacitor !== 'undefined' &&
+      Capacitor.isNativePlatform() &&
+      Capacitor.getPlatform() === 'android'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function resolveNativePushPlugin(
+  pluginOverride?: NativePushNotificationsPlugin | null
+): NativePushNotificationsPlugin | null {
+  if (pluginOverride) return pluginOverride;
+  if (!isAndroidNativePushAvailable()) return null;
+
+  if (cachedPluginInstance) return cachedPluginInstance;
+
+  try {
+    const capWithPlugins = Capacitor as unknown as {
+      Plugins?: { PushNotifications?: NativePushNotificationsPlugin };
+    };
+    if (capWithPlugins.Plugins?.PushNotifications) {
+      cachedPluginInstance = capWithPlugins.Plugins.PushNotifications;
+      return cachedPluginInstance;
+    }
+
+    const globalPlugins = (
+      globalThis as unknown as {
+        Capacitor?: { Plugins?: { PushNotifications?: NativePushNotificationsPlugin } };
+      }
+    ).Capacitor?.Plugins?.PushNotifications;
+    if (globalPlugins) {
+      cachedPluginInstance = globalPlugins;
+      return cachedPluginInstance;
+    }
+
+    cachedPluginInstance = registerPlugin<NativePushNotificationsPlugin>('PushNotifications');
+    return cachedPluginInstance;
+  } catch {
+    return null;
+  }
+}
+
+export function parsePushTapPayload(
+  rawData: Record<string, unknown> | undefined | null
+): PushNotificationTapPayload | null {
+  if (!rawData || typeof rawData !== 'object') return null;
+
+  const str = (key: string): string | undefined => {
+    const val = rawData[key];
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    return trimmed ? trimmed : undefined;
+  };
+
+  const targetSubTabRaw = str('targetSubTab') || str('target_sub_tab');
+  const targetSubTab =
+    targetSubTabRaw === 'chats' || targetSubTabRaw === 'requests' ? targetSubTabRaw : undefined;
+
+  const payload: PushNotificationTapPayload = {
+    notificationId: str('notificationId') || str('notification_id'),
+    type: str('type'),
+    targetTab: str('targetTab') || str('target_tab'),
+    targetSubTab,
+    targetConversationId: str('targetConversationId') || str('target_conversation_id'),
+    targetRequestId: str('targetRequestId') || str('target_request_id'),
+    targetPetId: str('targetPetId') || str('target_pet_id'),
+  };
+
+  if (
+    !payload.notificationId &&
+    !payload.targetConversationId &&
+    !payload.targetRequestId &&
+    !payload.targetTab
+  ) {
+    return null;
+  }
+
+  return payload;
+}
+
+export function shouldSuppressForegroundPush(
+  payload: PushNotificationTapPayload | null,
+  context: PushForegroundContext
+): boolean {
+  if (!context.notificationsEnabled) {
+    return true;
+  }
+  if (
+    payload?.type === 'new_message' &&
+    context.currentTab === 'chat' &&
+    Boolean(payload.targetConversationId) &&
+    context.activeConversationId === payload.targetConversationId
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export async function initAndroidPushNotifications(
+  options: InitAndroidPushOptions
+): Promise<() => void> {
+  if (activeListenersCleanup) {
+    activeListenersCleanup();
+    activeListenersCleanup = null;
+  }
+
+  const plugin = resolveNativePushPlugin(options.pluginOverride);
+  if (!plugin || typeof plugin.addListener !== 'function') {
+    return () => {};
+  }
+
+  const handles: NativePluginListenerHandle[] = [];
+  let disposed = false;
+
+  try {
+    const regHandle = await plugin.addListener('registration', (ev) => {
+      if (disposed) return;
+      const tokenValue =
+        typeof (ev as NativePushTokenEvent | null)?.value === 'string'
+          ? (ev as NativePushTokenEvent).value.trim()
+          : '';
+      if (!tokenValue) return;
+      cachedPushToken = tokenValue;
+      void Promise.resolve(options.onTokenReceived(tokenValue)).catch(() => {
+        // Non-fatal: next registration or reconnect retries upsert
+      });
+    });
+    if (regHandle) handles.push(regHandle);
+
+    const errHandle = await plugin.addListener('registrationError', () => {
+      if (disposed) return;
+      console.warn('[Meow Push] Native FCM registration failed on device.');
+    });
+    if (errHandle) handles.push(errHandle);
+
+    const fgHandle = await plugin.addListener('pushNotificationReceived', (ev) => {
+      if (disposed) return;
+      const notif = ev as NativePushNotificationSchema | undefined;
+      const payload = parsePushTapPayload(notif?.data);
+      const ctx = options.getContext();
+      if (shouldSuppressForegroundPush(payload, ctx)) {
+        return;
+      }
+      if (payload && options.onForegroundNotification) {
+        options.onForegroundNotification(payload);
+      }
+    });
+    if (fgHandle) handles.push(fgHandle);
+
+    const actionHandle = await plugin.addListener('pushNotificationActionPerformed', (ev) => {
+      if (disposed) return;
+      const action = ev as NativePushActionPerformed | undefined;
+      const payload = parsePushTapPayload(action?.notification?.data);
+      if (payload) {
+        options.onNotificationTap(payload);
+      }
+    });
+    if (actionHandle) handles.push(actionHandle);
+  } catch (err) {
+    console.warn(
+      '[Meow Push] Listener attachment skipped:',
+      err instanceof Error ? err.message : ''
+    );
+  }
+
+  const cleanup = () => {
+    disposed = true;
+    for (const h of handles) {
+      try {
+        void h.remove();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    handles.length = 0;
+    if (activeListenersCleanup === cleanup) {
+      activeListenersCleanup = null;
+    }
+  };
+
+  activeListenersCleanup = cleanup;
+  return cleanup;
+}
+
+export async function ensureAndroidPushRegistered(options: {
+  userId: string;
+  notificationsEnabled: boolean;
+  promptIfNeeded?: boolean;
+  pluginOverride?: NativePushNotificationsPlugin | null;
+}): Promise<{
+  registered: boolean;
+  reason?: string;
+  permissionState?: PushPermissionState;
+  token?: string;
+}> {
+  if (!options.notificationsEnabled) {
+    return { registered: false, reason: 'notifications_disabled' };
+  }
+  if (!isValidUuid(options.userId)) {
+    return { registered: false, reason: 'invalid_user' };
+  }
+  const plugin = resolveNativePushPlugin(options.pluginOverride);
+  if (!plugin) {
+    return { registered: false, reason: 'native_push_unavailable' };
+  }
+
+  try {
+    let perm = await plugin.checkPermissions();
+    const shouldPrompt = options.promptIfNeeded !== false;
+    if (shouldPrompt && (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale')) {
+      perm = await plugin.requestPermissions();
+    }
+    if (perm.receive !== 'granted') {
+      return {
+        registered: false,
+        reason: perm.receive === 'denied' ? 'permission_denied' : 'permission_prompt_deferred',
+        permissionState: perm.receive,
+      };
+    }
+
+    await plugin.register();
+    if (cachedPushToken) {
+      await upsertPushTokenInSupabase({
+        userId: options.userId,
+        token: cachedPushToken,
+        platform: 'android',
+      });
+    }
+    return {
+      registered: true,
+      permissionState: 'granted',
+      token: cachedPushToken || undefined,
+    };
+  } catch {
+    return { registered: false, reason: 'registration_failed' };
+  }
+}
+
+export async function upsertPushTokenInSupabase(params: {
+  userId: string;
+  token: string;
+  platform?: 'android' | 'ios' | 'web';
+}): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  const client = getSupabaseClient();
+  const cleanToken = (params.token || '').trim();
+  if (!client || !isValidUuid(params.userId) || cleanToken.length < 16) {
+    return false;
+  }
+
+  try {
+    const nowIso = new Date().toISOString();
+    const { error } = await client.from('user_push_tokens').upsert(
+      {
+        user_id: params.userId,
+        token: cleanToken,
+        platform: params.platform || 'android',
+        app_version: APP_VERSION_INFO.appVersion,
+        is_active: true,
+        last_seen_at: nowIso,
+      },
+      { onConflict: 'user_id,token' }
+    );
+    if (error) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function deactivatePushTokenInSupabase(params: {
+  userId?: string | null;
+  token?: string | null;
+}): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  const client = getSupabaseClient();
+  const userId = (params.userId || '').trim();
+  const token = (params.token || cachedPushToken || '').trim();
+  if (!client || !isValidUuid(userId)) {
+    return false;
+  }
+
+  try {
+    let query = client
+      .from('user_push_tokens')
+      .update({
+        is_active: false,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('user_id', userId);
+
+    if (token) {
+      query = query.eq('token', token);
+    } else {
+      query = query.eq('is_active', true);
+    }
+
+    const { error } = await query;
+    return !error;
+  } catch {
+    return false;
+  }
+}

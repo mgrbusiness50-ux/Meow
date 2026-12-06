@@ -127,7 +127,7 @@ export function renderHeader(): string {
                 </button>
               </div>
 
-              <!-- 1. Category: Your Pet / All (حيوانك) - الأول دائماً -->
+              <!-- 1. Category: All (الكل) - الأول دائماً -->
               <button
                 data-species-tab="all"
                 class="category-species-btn min-h-[42px] h-[42px] px-4 sm:px-[18px] rounded-2xl ${
@@ -137,7 +137,7 @@ export function renderHeader(): string {
                 } text-xs sm:text-[13px] flex items-center justify-center shrink-0 transition-all cursor-pointer font-baloo"
                 type="button"
               >
-                <span>حيوانك</span>
+                <span>الكل</span>
               </button>
 
               <!-- 2. Category: Cats (قطط) - الثاني -->
@@ -222,12 +222,20 @@ export function attachHeaderEvents(): void {
   const speciesBtns = document.querySelectorAll<HTMLButtonElement>('.category-species-btn');
   speciesBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
-      const sp = btn.getAttribute('data-species-tab') as any;
+      const sp = btn.getAttribute('data-species-tab') as 'all' | 'cat' | 'dog';
       const currentTab = state.getCurrentTab();
       if (currentTab === 'mating') {
-        state.setMatingFilters({ species: sp });
+        if (sp === 'all') {
+          state.resetMatingFilters();
+        } else {
+          state.setMatingFilters({ species: sp });
+        }
       } else if (currentTab === 'adoption') {
-        state.setAdoptionFilters({ species: sp });
+        if (sp === 'all') {
+          state.resetAdoptionFilters();
+        } else {
+          state.setAdoptionFilters({ species: sp });
+        }
       }
     });
   });

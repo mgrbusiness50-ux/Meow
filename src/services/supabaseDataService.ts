@@ -17,6 +17,7 @@ import {
   DbSavedPetRow,
   DbUserCustomStickerRow,
   MappedContactRequest,
+  filterVisibleMessagesForUserState,
   formatArabicClock,
   isConversationVisibleToUser,
   mapContactFormToSupportInsert,
@@ -27,6 +28,7 @@ import {
   mapDbConversationToModel,
   mapDbCustomStickerToModel,
   mapDbHealthRecordToModel,
+  mapDbMessageToModel,
   mapDbNotificationToModel,
   mapDbPetToModel,
   mapDbReportToModel,
@@ -1447,6 +1449,71 @@ export async function deleteCustomStickerInSupabase(
   }
 }
 
+export async function fetchConversationMessagesInSupabase(
+  conversationId: string,
+  currentUserId: string,
+  options?: {
+    otherUserName?: string;
+    currentUserName?: string;
+  }
+): Promise<SupabaseActionResult<ChatMessage[]>> {
+  if (!isSupabaseConfigured()) {
+    return { success: false, errorMessage: 'Supabase غير مُعد.' };
+  }
+  const client = getSupabaseClient();
+  if (!client || !isValidUuid(conversationId) || !isValidUuid(currentUserId)) {
+    return { success: false, errorMessage: 'بيانات المحادثة غير صالحة.' };
+  }
+
+  try {
+    const [stateRes, msgRes] = await Promise.all([
+      client
+        .from('conversation_user_state')
+        .select('*')
+        .eq('conversation_id', conversationId)
+        .eq('user_id', currentUserId)
+        .maybeSingle(),
+      client
+        .from('messages')
+        .select('*')
+        .eq('conversation_id', conversationId)
+        .order('created_at', { ascending: true })
+        .limit(400),
+    ]);
+
+    if (msgRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(msgRes.error, 'تعذر تحديث رسائل المحادثة.'),
+      };
+    }
+
+    const userState = (!stateRes.error
+      ? (stateRes.data as unknown as DbConversationUserStateRow | null)
+      : null);
+    const rawRows = (msgRes.data as unknown as DbMessageRow[]) || [];
+    const visibleRows = filterVisibleMessagesForUserState(rawRows, userState);
+
+    const mapped = visibleRows.map((row) => {
+      const msg = mapDbMessageToModel(row, currentUserId);
+      if (msg.senderId !== 'system') {
+        msg.senderName = msg.isFromUser
+          ? options?.currentUserName || 'أنت'
+          : options?.otherUserName || 'مستخدم Meow';
+      }
+      return msg;
+    });
+
+    await resolveConversationMediaUrls(mapped);
+    return { success: true, data: mapped };
+  } catch (err) {
+    return {
+      success: false,
+      errorMessage: getDbErrorMessage(err, 'تعذر تحديث رسائل المحادثة.'),
+    };
+  }
+}
+
 export function updateRealtimeAuthToken(accessToken?: string | null): void {
   if (!isSupabaseConfigured()) return;
   const token = (accessToken || '').trim();
@@ -1473,6 +1540,8 @@ export interface SupabaseRealtimeHandlers {
   onNotificationEvent?: () => void;
   onReconnectCatchup?: () => void;
 }
+
+let realtimeChannelCounter = 0;
 
 export function subscribeToSupabaseWorkspaceRealtime(
   userId: string,
@@ -1516,18 +1585,34 @@ export function subscribeToSupabaseWorkspaceRealtime(
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       if (!disposed) {
-        connect();
+        void connect();
       }
     }, delay);
   };
 
-  const connect = () => {
+  const connect = async () => {
     if (disposed) return;
     cleanupChannel();
 
     try {
+      if (typeof client.auth?.getSession === 'function') {
+        const { data } = await client.auth.getSession();
+        if (disposed) return;
+        if (data?.session?.access_token) {
+          updateRealtimeAuthToken(data.session.access_token);
+        }
+      }
+    } catch {
+      // Non-fatal: continue with current Realtime auth token
+    }
+
+    if (disposed) return;
+
+    try {
+      realtimeChannelCounter += 1;
+      const channelTopic = `meow_workspace_${userId}_${realtimeChannelCounter}`;
       const nextChannel = client
-        .channel(`meow_workspace_${userId}`)
+        .channel(channelTopic)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'contact_requests', filter: `receiver_id=eq.${userId}` },
@@ -1623,7 +1708,7 @@ export function subscribeToSupabaseWorkspaceRealtime(
       channel = nextChannel;
       const isCurrentChannel = () => !disposed && channel === nextChannel;
 
-      nextChannel.subscribe((status) => {
+      nextChannel.subscribe((status, err) => {
         if (!isCurrentChannel()) return;
         if (status === 'SUBSCRIBED') {
           const isReconnect = hasSubscribedOnce || retryAttempt > 0;
@@ -1636,7 +1721,14 @@ export function subscribeToSupabaseWorkspaceRealtime(
               triggerRefresh();
             }
           }
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          const safeErrMsg =
+            err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+          console.warn(
+            `[Meow Realtime] subscription ${status}${safeErrMsg ? `: ${safeErrMsg}` : ''}`
+          );
+          scheduleReconnect();
+        } else if (status === 'CLOSED') {
           scheduleReconnect();
         }
       });
@@ -1645,7 +1737,7 @@ export function subscribeToSupabaseWorkspaceRealtime(
     }
   };
 
-  connect();
+  void connect();
 
   return () => {
     disposed = true;

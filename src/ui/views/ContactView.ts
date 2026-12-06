@@ -3,6 +3,9 @@ import type { SupportMessageCategory } from '../../types.ts';
 import { escapeAttr, escapeHtml, sanitizeImageSrc, validateUploadedFile } from '../../utils/sanitize.ts';
 import { showMobileToast } from '../../utils/touchGestures.ts';
 
+let pendingContactSubject = '';
+let pendingContactMessage = '';
+let pendingContactCategory: SupportMessageCategory = 'general';
 let pendingContactAttachmentFile: File | null = null;
 let pendingContactAttachmentPreviewUrl = '';
 
@@ -16,6 +19,13 @@ function clearPendingContactAttachment(): void {
   }
   pendingContactAttachmentFile = null;
   pendingContactAttachmentPreviewUrl = '';
+}
+
+function clearContactFormDraft(): void {
+  pendingContactSubject = '';
+  pendingContactMessage = '';
+  pendingContactCategory = 'general';
+  clearPendingContactAttachment();
 }
 
 const SUBJECT_QUICK_CHIPS: Array<{ label: string; category: SupportMessageCategory }> = [
@@ -81,7 +91,7 @@ export function renderContactView(): string {
 
           <!-- Read-only Account Name + Hidden Auto-Filled Email & Category -->
           <input type="hidden" id="contact-sender-email" value="${escapeAttr(displayEmail)}" />
-          <input type="hidden" id="contact-category" value="general" />
+          <input type="hidden" id="contact-category" value="${escapeAttr(pendingContactCategory)}" />
 
           <div class="space-y-1">
             <label for="contact-sender-name" class="block text-[11px] font-black text-brand-subtleGray pr-1">
@@ -111,16 +121,23 @@ export function renderContactView(): string {
             </label>
             <div id="contact-subject-chips" class="flex flex-wrap gap-1.5">
               ${SUBJECT_QUICK_CHIPS.map(
-                (chip) => `
+                (chip) => {
+                  const isSelected = pendingContactSubject.trim() === chip.label;
+                  return `
                   <button
                     type="button"
-                    class="contact-subject-chip px-3 py-1.5 rounded-xl bg-white border border-brand-peachBorder text-brand-dark/85 hover:border-brand-orange hover:text-brand-orange text-[11px] font-black transition cursor-pointer font-baloo active:scale-95"
+                    class="contact-subject-chip px-3 py-1.5 rounded-xl ${
+                      isSelected
+                        ? 'bg-brand-orange text-white border-brand-orange'
+                        : 'bg-white text-brand-dark/85 border-brand-peachBorder'
+                    } border hover:border-brand-orange hover:text-brand-orange text-[11px] font-black transition cursor-pointer font-baloo active:scale-95"
                     data-subject-chip="${escapeAttr(chip.label)}"
                     data-category="${escapeAttr(chip.category)}"
                   >
                     ${escapeHtml(chip.label)}
                   </button>
-                `
+                `;
+                }
               ).join('')}
             </div>
             <input
@@ -128,6 +145,7 @@ export function renderContactView(): string {
               id="contact-subject"
               required
               maxlength="140"
+              value="${escapeAttr(pendingContactSubject)}"
               placeholder="اختار موضوع من فوق أو اكتبه بنفسك..."
               class="w-full h-12 px-4 rounded-2xl bg-white border-2 border-brand-peachBorder text-brand-dark placeholder-brand-subtleGray text-sm font-bold focus:outline-none focus:border-brand-orange focus:ring-2 focus:ring-brand-orange/20 transition-all font-baloo shadow-sm"
             />
@@ -145,7 +163,7 @@ export function renderContactView(): string {
               rows="4"
               placeholder="احكيلنا مشكلتك أو ملاحظاتك..."
               class="w-full p-3.5 rounded-2xl bg-white border-2 border-brand-peachBorder text-brand-dark placeholder-brand-subtleGray text-sm font-bold focus:outline-none focus:border-brand-orange focus:ring-2 focus:ring-brand-orange/20 transition-all font-baloo resize-none leading-relaxed shadow-sm"
-            ></textarea>
+            >${escapeHtml(pendingContactMessage)}</textarea>
           </div>
 
           <!-- Optional Image Attachment -->
@@ -233,7 +251,7 @@ export function attachContactEvents(): void {
   const backBtn = document.getElementById('contact-back-btn');
   if (backBtn) {
     backBtn.addEventListener('click', () => {
-      clearPendingContactAttachment();
+      clearContactFormDraft();
       state.closeContactView();
     });
   }
@@ -248,6 +266,7 @@ export function attachContactEvents(): void {
   const submitLabel = document.getElementById('contact-submit-label');
   const submitIcon = document.getElementById('contact-submit-icon');
   const subjectInput = document.getElementById('contact-subject') as HTMLInputElement | null;
+  const messageInput = document.getElementById('contact-message') as HTMLTextAreaElement | null;
   const categoryInput = document.getElementById('contact-category') as
     | HTMLInputElement
     | HTMLSelectElement
@@ -262,6 +281,16 @@ export function attachContactEvents(): void {
   const attachFileName = document.getElementById('contact-attachment-file-name');
   const attachRemoveBtn = document.getElementById('contact-attachment-remove-btn');
 
+  if (subjectInput && subjectInput.value !== pendingContactSubject) {
+    subjectInput.value = pendingContactSubject;
+  }
+  if (messageInput && messageInput.value !== pendingContactMessage) {
+    messageInput.value = pendingContactMessage;
+  }
+  if (categoryInput && categoryInput.value !== pendingContactCategory) {
+    categoryInput.value = pendingContactCategory;
+  }
+
   const syncSubjectChipsUi = (activeLabel: string) => {
     subjectChips.forEach((chip) => {
       const chipLabel = chip.getAttribute('data-subject-chip') || '';
@@ -275,10 +304,14 @@ export function attachContactEvents(): void {
     });
   };
 
+  syncSubjectChipsUi(pendingContactSubject);
+
   subjectChips.forEach((chip) => {
     chip.addEventListener('click', () => {
       const chipLabel = chip.getAttribute('data-subject-chip') || '';
       const chipCategory = (chip.getAttribute('data-category') || 'general') as SupportMessageCategory;
+      pendingContactSubject = chipLabel;
+      pendingContactCategory = chipCategory;
       if (subjectInput) {
         subjectInput.value = chipLabel;
         subjectInput.focus();
@@ -291,12 +324,18 @@ export function attachContactEvents(): void {
   });
 
   subjectInput?.addEventListener('input', () => {
+    pendingContactSubject = subjectInput.value;
     const val = subjectInput.value.trim();
     const matchedChip = SUBJECT_QUICK_CHIPS.find((c) => c.label === val);
+    pendingContactCategory = matchedChip ? matchedChip.category : 'general';
     if (categoryInput) {
-      categoryInput.value = matchedChip ? matchedChip.category : 'general';
+      categoryInput.value = pendingContactCategory;
     }
     syncSubjectChipsUi(val);
+  });
+
+  messageInput?.addEventListener('input', () => {
+    pendingContactMessage = messageInput.value;
   });
 
   const syncAttachmentUi = () => {
@@ -317,6 +356,8 @@ export function attachContactEvents(): void {
       if (attachInput) attachInput.value = '';
     }
   };
+
+  syncAttachmentUi();
 
   attachTrigger?.addEventListener('click', () => {
     attachInput?.click();
@@ -355,11 +396,13 @@ export function attachContactEvents(): void {
   if (form) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const messageInput = document.getElementById('contact-message') as HTMLTextAreaElement | null;
 
-      const subject = subjectInput?.value.trim() || '';
-      const message = messageInput?.value.trim() || '';
-      const category = (categoryInput?.value || 'general') as SupportMessageCategory;
+      const subject = (subjectInput?.value ?? pendingContactSubject).trim();
+      const message = (messageInput?.value ?? pendingContactMessage).trim();
+      const category = (categoryInput?.value || pendingContactCategory || 'general') as SupportMessageCategory;
+      pendingContactSubject = subjectInput?.value ?? pendingContactSubject;
+      pendingContactMessage = messageInput?.value ?? pendingContactMessage;
+      pendingContactCategory = category;
 
       if (errorBox) {
         errorBox.classList.add('hidden');
@@ -394,10 +437,12 @@ export function attachContactEvents(): void {
         return;
       }
 
+      clearContactFormDraft();
       form.reset();
+      if (subjectInput) subjectInput.value = '';
+      if (messageInput) messageInput.value = '';
       if (categoryInput) categoryInput.value = 'general';
       syncSubjectChipsUi('');
-      clearPendingContactAttachment();
       syncAttachmentUi();
       if (submitBtn) submitBtn.disabled = false;
       if (submitLabel) submitLabel.textContent = 'ابعت الرسالة';

@@ -206,10 +206,11 @@ export async function uploadBlobToPublicBucket(params: {
     return { success: false, errorMessage: 'يجب تسجيل الدخول قبل رفع الملف.' };
   }
 
-  const cleanMime = (params.mimeType || params.blob.type || 'image/jpeg')
+  const rawMime = (params.mimeType || params.blob.type || 'image/jpeg')
     .split(';')[0]
     .trim()
     .toLowerCase();
+  const cleanMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
   const ext = params.extension || inferExtensionFromMimeOrName(cleanMime);
   const folderPrefix = params.subFolder
     ? `${params.userId}/${params.subFolder.replace(/^\/+|\/+$/g, '')}`
@@ -338,10 +339,11 @@ async function uploadPrivateAttachmentInSupabase(params: {
     return { success: false, errorMessage: 'يجب تسجيل الدخول قبل إرفاق صورة.' };
   }
 
-  const cleanMime = (params.mimeType || params.blob.type || 'image/jpeg')
+  const rawMime = (params.mimeType || params.blob.type || 'image/jpeg')
     .split(';')[0]
     .trim()
     .toLowerCase();
+  const cleanMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
   const ext = inferExtensionFromMimeOrName(cleanMime, params.fileName);
   const filePath = `${params.userId}/${Date.now()}-${generateUuid().slice(0, 8)}.${ext}`;
 

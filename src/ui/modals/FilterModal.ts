@@ -1010,11 +1010,13 @@ export function attachFilterModalEvents(onApply?: () => void): void {
         villageId: '',
         locationId: '',
         vaccinationStatus: 'all' as const,
+        adoptionType: 'all' as const,
         minAgeYears: undefined,
         maxAgeYears: undefined,
         ageYears: undefined,
         ageMonths: undefined,
         recommendedMatchEnabled: false,
+        recommendedForPetId: undefined,
         sortBy: 'newest' as const,
       };
       if (currentTab === 'mating') {

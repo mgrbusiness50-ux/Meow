@@ -882,18 +882,10 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
               `
               : activeModalType === 'privacy'
               ? `
-              <div class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 space-y-2 max-h-56 overflow-y-auto pl-1 shadow-sm">
-                <p><strong>1. سرية بيانات التواصل:</strong> رقم موبايلك أو وسيلة التواصل مش بتظهر لأي حد غير لما تشغلها بنفسك من إعدادات الخصوصية.</p>
-                <p><strong>2. صور الحيوانات:</strong> كل الصور اللي بترفعها ملك لأصحابها وبتستخدم جوا التطبيق بس.</p>
-                <p><strong>3. الأمان والمصداقية:</strong> كل مستخدم مسؤول عن صحة بيانات أليفه وحالة تطعيماته.</p>
-              </div>
+              <div id="privacy-policy-modal-body" class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 min-h-[140px] max-h-56 overflow-y-auto pl-1 shadow-sm"></div>
               `
               : `
-              <div class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 space-y-2 max-h-56 overflow-y-auto pl-1 shadow-sm">
-                <p><strong>1. التبني الخيري:</strong> التبني على Meow لوجه الله ومن غير أي مقابل مادي.</p>
-                <p><strong>2. رعاية الحيوان:</strong> لازم توفر الرعاية الصحية والبيئة الآمنة للحيوان.</p>
-                <p><strong>3. الاحترام المتبادل:</strong> الالتزام بالذوق والاحترام في الشات والتعامل بين الأعضاء.</p>
-              </div>
+              <div id="terms-modal-body" class="p-4 rounded-[28px] bg-white border-2 border-brand-peachBorder/70 min-h-[140px] max-h-56 overflow-y-auto pl-1 shadow-sm"></div>
               `
           }
         </div>

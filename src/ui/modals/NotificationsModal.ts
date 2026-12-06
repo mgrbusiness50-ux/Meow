@@ -1,8 +1,5 @@
 import { state } from '../../state.ts';
-import {
-  getBrowserNotificationPermission,
-  requestBrowserNotificationPermission,
-} from '../../services/notificationService.ts';
+import { getBrowserNotificationPermission } from '../../services/notificationService.ts';
 import { AppNotification } from '../../types.ts';
 import { escapeAttr, escapeHtml } from '../../utils/sanitize.ts';
 import {
@@ -186,7 +183,14 @@ export function renderNotificationsModal(): string {
   const notifications = state.getNotifications();
   const unreadCount = state.getUnreadNotificationsCount();
   const browserPerm = state.canSyncRemotely() ? getBrowserNotificationPermission() : 'granted';
+  const managedNotifStatus = state.getManagedPermissionStatus('notifications');
   const notificationsEnabled = state.getNotificationsEnabled();
+  const showPermissionBanner =
+    notificationsEnabled &&
+    state.canSyncRemotely() &&
+    managedNotifStatus !== 'granted' &&
+    (browserPerm !== 'granted' || managedNotifStatus === 'permanently-denied' || managedNotifStatus === 'prompt-with-rationale');
+  const isPermBlocked = managedNotifStatus === 'permanently-denied' || browserPerm === 'denied';
 
   return `
     <div
@@ -210,19 +214,27 @@ export function renderNotificationsModal(): string {
 
         <!-- Browser / Device Notification Permission Banner -->
         ${
-          notificationsEnabled && browserPerm === 'default'
+          showPermissionBanner
             ? `
-              <div class="shrink-0 mx-4 mt-3 p-3.5 rounded-[26px] bg-white border-2 border-brand-orange/35 flex items-center justify-between gap-3 shadow-sm">
+              <div class="shrink-0 mx-4 mt-3 p-3.5 rounded-[26px] bg-white border-2 ${
+                isPermBlocked ? 'border-rose-300' : 'border-brand-orange/35'
+              } flex items-center justify-between gap-3 shadow-sm">
                 <div class="min-w-0">
-                  <p class="text-xs font-black text-brand-dark font-baloo m-0">تفعيل تنبيهات الجهاز</p>
-                  <p class="text-[11px] font-bold text-brand-subtleGray m-0 mt-0.5">اسمح بالإشعارات عشان توصلك تنبيهات الموافقة والرسايل على طول.</p>
+                  <p class="text-xs font-black text-brand-dark font-baloo m-0">${
+                    isPermBlocked ? 'إذن الإشعارات مقفول من إعدادات الهاتف' : 'تفعيل تنبيهات الجهاز'
+                  }</p>
+                  <p class="text-[11px] font-bold text-brand-subtleGray m-0 mt-0.5">${
+                    isPermBlocked
+                      ? 'فعّل الإشعارات من إعدادات التطبيق عشان توصلك رسايل الشات وطلبات التزاوج والتبني.'
+                      : 'اسمح بالإشعارات عشان توصلك تنبيهات الموافقة والرسايل على طول.'
+                  }</p>
                 </div>
                 <button
                   id="enable-browser-notifications-btn"
                   type="button"
                   class="h-10 px-4 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white text-xs font-black shrink-0 shadow-soft transition active:scale-95 cursor-pointer font-baloo"
                 >
-                  تفعيل
+                  ${isPermBlocked ? 'الإعدادات' : managedNotifStatus === 'prompt-with-rationale' ? 'إعادة المحاولة' : 'تفعيل'}
                 </button>
               </div>
             `
@@ -411,9 +423,7 @@ export function attachNotificationsModalEvents(): void {
   if (enableBrowserBtn) {
     enableBrowserBtn.addEventListener('click', () => {
       if (!state.canSyncRemotely()) return;
-      void requestBrowserNotificationPermission().then(() => {
-        state.setNotificationsOpen(true);
-      });
+      void state.triggerNotificationPermissionFlow();
     });
   }
 

@@ -715,7 +715,6 @@ export function renderOnboardingView(): string {
       <footer class="w-full max-w-md pt-2 sm:pt-4 pb-1 sm:pb-4 text-center relative z-0 shrink-0 mt-auto pointer-events-none select-none">
         <span dir="ltr" class="inline-block text-[11px] sm:text-xs font-bold text-[#8C827A] tracking-wide font-baloo">@Meow2026</span>
       </footer>
-
     </div>
   `;
 }
@@ -3837,14 +3836,14 @@ function attachRemainingOnboardingEvents(): void {
           petFormError.classList.remove('hidden');
           petFormError.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
-      } finally {
-        isCompletingOnboarding = false;
-        if (petSubmitBtn) {
-          petSubmitBtn.disabled = false;
-          petSubmitBtn.classList.remove('opacity-70', 'cursor-wait');
-          if (originalLabel) petSubmitBtn.innerHTML = originalLabel;
+        } finally {
+          isCompletingOnboarding = false;
+          if (petSubmitBtn) {
+            petSubmitBtn.disabled = false;
+            petSubmitBtn.classList.remove('opacity-70', 'cursor-wait');
+            if (originalLabel) petSubmitBtn.innerHTML = originalLabel;
+          }
         }
-      }
-    });
+      });
   }
 }

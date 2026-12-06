@@ -3504,10 +3504,14 @@ export function attachChatEvents(): void {
       const file = filePicker.files?.[0];
       if (!file) return;
 
-      const isImage = file.type.startsWith('image/');
+      const lowerMime = (file.type || '').toLowerCase().trim();
+      const isImage =
+        lowerMime.startsWith('image/') ||
+        ((lowerMime === '' || lowerMime === 'application/octet-stream') &&
+          /\.(?:jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.test(file.name || ''));
       const isVideo =
         !isImage &&
-        (file.type.startsWith('video/') || /\.(?:mp4|webm|mov|m4v|3gp)$/i.test(file.name));
+        (lowerMime.startsWith('video/') || /\.(?:mp4|webm|mov|m4v|3gp)$/i.test(file.name || ''));
       const validationKind = isImage ? 'image' : isVideo ? 'video' : 'document';
       const check = validateUploadedFile(file, validationKind);
       if (!check.valid) {
@@ -3606,6 +3610,8 @@ export function attachChatEvents(): void {
   // Start real Audio Recording via MediaRecorder with Android WebView MIME negotiation
   const startAudioRecording = async () => {
     if (isRecordingAudio) return;
+    let acquiredStream: MediaStream | null = null;
+    let micPromptStartedAt = 0;
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
         if (import.meta.env.DEV) {
@@ -3616,12 +3622,30 @@ export function attachChatEvents(): void {
         return;
       }
 
+      const micPolicyStatus = state.getManagedPermissionStatus('microphone');
+      if (micPolicyStatus === 'permanently-denied' || state.canRunNativeMicPreflight()) {
+        const permRes = await state.requestMicrophonePermissionBeforeRecord();
+        if (!permRes.requiresBrowserGetUserMedia) {
+          if (!permRes.permanentlyDenied && !permRes.granted) {
+            showMobileToast(
+              'تم رفض إذن الميكروفون. اضغط على زر التسجيل تاني لو حابب تسمح بيه.',
+              'danger',
+              3200
+            );
+          }
+          return;
+        }
+      }
+
+      micPromptStartedAt = Date.now();
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
         },
       });
+      acquiredStream = stream;
+      void state.recordMicrophoneGranted();
       audioChunks = [];
       const preferredMimeTypes = [
         'audio/webm;codecs=opus',
@@ -3665,27 +3689,41 @@ export function attachChatEvents(): void {
         }
       }, 1000);
     } catch (err) {
+      if (acquiredStream) {
+        try {
+          acquiredStream.getTracks().forEach((track) => track.stop());
+        } catch {
+          // Ignore track stop errors
+        }
+      }
       const errorName = err instanceof Error ? err.name : '';
+      const isPermissionDenied =
+        errorName === 'NotAllowedError' ||
+        errorName === 'PermissionDeniedError' ||
+        errorName.includes('NotAllowed') ||
+        errorName.includes('PermissionDenied');
       console.warn('Microphone permission or recording error:', err);
-      if (import.meta.env.DEV && !errorName.includes('NotAllowed')) {
+      if (import.meta.env.DEV && !isPermissionDenied) {
         sendFallbackVoiceNote();
         return;
       }
-      if (errorName === 'NotAllowedError' || errorName === 'PermissionDeniedError') {
+      if (isPermissionDenied) {
+        const elapsedMs = micPromptStartedAt > 0 ? Date.now() - micPromptStartedAt : undefined;
         showMobileToast(
-          'إذن الميكروفون اترفض. شغّل صلاحية الميكروفون من إعدادات التطبيق.',
+          'تم رفض إذن الميكروفون. تقدر تعيد المحاولة أو تفعّله من إعدادات الهاتف.',
           'danger',
-          3200
+          3400
         );
+        void state.handleMicrophoneDenied({ elapsedMs });
       } else if (errorName === 'NotFoundError' || errorName === 'DevicesNotFoundError') {
         showMobileToast('مفيش ميكروفون شغال على الجهاز ده.', 'danger', 2800);
       } else if (errorName === 'NotReadableError') {
         showMobileToast('الميكروفون مستخدم دلوقتي في تطبيق تاني.', 'danger', 2800);
       } else {
         showMobileToast(
-          'ماقدرناش نشغل التسجيل الصوتي. اتأكد من إذن الميكروفون في الجهاز.',
+          'ماقدرناش نشغل التسجيل الصوتي. اتأكد من إذن الميكروفون في إعدادات الهاتف.',
           'danger',
-          2800
+          3200
         );
       }
     }

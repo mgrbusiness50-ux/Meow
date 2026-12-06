@@ -708,13 +708,6 @@ export function attachLongPress(
         timer = null;
         fired = true;
         suppressClickUntil = Date.now() + 450;
-        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-          try {
-            navigator.vibrate(14);
-          } catch {
-            // Ignore vibration restrictions
-          }
-        }
         onTrigger(el);
       }, delayMs);
     },

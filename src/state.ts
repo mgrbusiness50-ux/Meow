@@ -31,6 +31,7 @@ import {
   createReportInSupabase,
   deleteCustomStickerInSupabase,
   dismissNotificationInSupabase,
+  fetchConversationMessagesInSupabase,
   hideConversationInSupabase,
   hydrateSupabaseWorkspace,
   markContactRequestCelebratedInSupabase,
@@ -121,9 +122,34 @@ import {
 } from './services/firestoreService.ts';
 import {
   initNotificationService,
-  requestBrowserNotificationPermission,
   showSystemNotification,
 } from './services/notificationService.ts';
+import {
+  deactivatePushTokenInSupabase,
+  ensureAndroidPushRegistered,
+  getCachedAndroidPushToken,
+  initAndroidPushNotifications,
+  type PushNotificationTapPayload,
+  upsertPushTokenInSupabase,
+} from './services/pushNotificationService.ts';
+import {
+  getNativePermissionsPlugin,
+  getStoredPermissionRecord,
+  handleMicrophonePermissionDenied,
+  hasCompletedStartupPermissionsSequence,
+  type ManagedPermissionId,
+  type MeowPermissionStatus,
+  type PermissionModalKind,
+  type PermissionModalPhase,
+  type PermissionRequestOutcome,
+  recordMicrophonePermissionSuccess,
+  refreshAllPermissionsFromOs,
+  requestMicrophonePermissionWithPolicy,
+  requestNotificationPermissionWithPolicy,
+  runStartupPermissionsSequenceIfNeeded,
+  syncPermissionStatusFromOs,
+  verifyMicrophoneAfterSettings,
+} from './services/permissionPolicyService.ts';
 import type { Session } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
@@ -554,6 +580,16 @@ class AppStateManager {
   private activeConfettiBurstKey: string | null = null;
   private firestoreNotificationsUnsub: (() => void) | null = null;
   private workspaceRealtimeUnsub: (() => void) | null = null;
+  private workspaceRealtimeUserId: string | null = null;
+  private activeConvRefreshInFlightId: string | null = null;
+  private androidPushUnsub: (() => void) | null = null;
+  private permissionModalState: {
+    kind: PermissionModalKind;
+    phase: PermissionModalPhase;
+    feedbackMessage?: string;
+  } | null = null;
+  private startupPermissionsTimer: ReturnType<typeof setTimeout> | null = null;
+  private startupPermissionsInFlight: boolean = false;
   private isWorkspaceHydrating: boolean = false;
   private hasCompletedInitialWorkspaceLoad: boolean =
     !isSupabaseConfigured() || this.isAppPreviewSession || this.isInternalReviewSession;
@@ -1290,6 +1326,33 @@ class AppStateManager {
       }
     });
 
+    void initAndroidPushNotifications({
+      getContext: () => ({
+        activeConversationId: this.activeConversationId,
+        currentTab: this.currentTab,
+        notificationsEnabled: this.notificationsEnabled,
+      }),
+      onTokenReceived: async (token) => {
+        if (this.supabaseAuthUserId && this.notificationsEnabled && this.canSyncToSupabase()) {
+          await upsertPushTokenInSupabase({
+            userId: this.supabaseAuthUserId,
+            token,
+            platform: 'android',
+          });
+        }
+      },
+      onForegroundNotification: () => {
+        if (this.supabaseAuthUserId && this.canSyncToSupabase()) {
+          void this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
+        }
+      },
+      onNotificationTap: (payload) => {
+        this.handleExternalPushTap(payload);
+      },
+    }).then((unsub) => {
+      this.androidPushUnsub = unsub;
+    });
+
     window.addEventListener('meow:open-notification', ((event: CustomEvent<{ notificationId?: string }>) => {
       if (event.detail?.notificationId) {
         this.openNotification(event.detail.notificationId);
@@ -1794,6 +1857,14 @@ class AppStateManager {
       this.persistOfflineSnapshotForCurrentUser();
       void this.hydrateSupabaseWorkspaceForUser(userId);
       this.ensureWorkspaceRealtime(userId);
+      if (res.bundle.onboardingDone) {
+        void ensureAndroidPushRegistered({
+          userId,
+          notificationsEnabled: this.notificationsEnabled,
+          promptIfNeeded: false,
+        });
+        this.scheduleStartupPermissionsIfEligible();
+      }
       this.cleanupWebAuthCallbackParams();
       this.notify();
       return res;
@@ -2210,7 +2281,11 @@ class AppStateManager {
       mapped.status = 'read';
     }
 
-    const existingIdx = conv.messages.findIndex((m) => m.id === mapped.id);
+    const existingIdx = conv.messages.findIndex(
+      (m) =>
+        m.id === mapped.id ||
+        Boolean(mapped.legacyId && m.legacyId === mapped.legacyId)
+    );
     if (existingIdx !== -1) {
       const existing = conv.messages[existingIdx];
       const isDeletedRow = Boolean(mapped.deletedAt);
@@ -2287,15 +2362,20 @@ class AppStateManager {
     this.notify();
   }
 
-  private ensureWorkspaceRealtime(userId: string): void {
+  private ensureWorkspaceRealtime(userId: string, force = false): void {
     if (!this.canSyncRemotely() || !isSupabaseConfigured() || !isValidUuid(userId)) {
+      return;
+    }
+    if (!force && this.workspaceRealtimeUnsub && this.workspaceRealtimeUserId === userId) {
       return;
     }
     if (this.workspaceRealtimeUnsub) {
       this.workspaceRealtimeUnsub();
       this.workspaceRealtimeUnsub = null;
+      this.workspaceRealtimeUserId = null;
     }
     try {
+      this.workspaceRealtimeUserId = userId;
       this.workspaceRealtimeUnsub = subscribeToSupabaseWorkspaceRealtime(
         userId,
         () => {
@@ -2334,6 +2414,7 @@ class AppStateManager {
       );
     } catch {
       this.workspaceRealtimeUnsub = null;
+      this.workspaceRealtimeUserId = null;
     }
   }
 
@@ -2346,6 +2427,8 @@ class AppStateManager {
       this.workspaceRealtimeUnsub();
       this.workspaceRealtimeUnsub = null;
     }
+    this.workspaceRealtimeUserId = null;
+    this.activeConvRefreshInFlightId = null;
     this.activeWorkspaceHydratePromise = null;
     this.isWorkspaceHydrating = false;
     this.hasCompletedInitialWorkspaceLoad =
@@ -2731,6 +2814,9 @@ class AppStateManager {
       void this.restartForStagedOtaUpdate();
       return;
     }
+
+    // Refresh Android/Browser OS permissions in case user enabled them in Settings
+    void this.syncPermissionsOnAppResume();
 
     // Throttled automatic background check on resume
     if (
@@ -3240,6 +3326,13 @@ class AppStateManager {
 
     this.isSigningOutSupabase = true;
     try {
+      const signedOutUserId = this.supabaseAuthUserId || this.loadedSupabaseUserId;
+      if (signedOutUserId) {
+        await deactivatePushTokenInSupabase({
+          userId: signedOutUserId,
+          token: getCachedAndroidPushToken(),
+        });
+      }
       const result = await signOutFromSupabase();
       if (!result.success) {
         this.supabaseAuthError = result.errorMessage ?? 'ماقدرناش نسجّل خروجك دلوقتي.';
@@ -3247,7 +3340,6 @@ class AppStateManager {
         return result;
       }
 
-      const signedOutUserId = this.supabaseAuthUserId || this.loadedSupabaseUserId;
       this.activeSupabaseAuthVersion += 1;
       this.inFlightSupabaseProfileFetch = null;
       this.handledDeepLinkUrls.clear();
@@ -3311,6 +3403,369 @@ class AppStateManager {
     return this.notificationsEnabled;
   }
 
+  public getPermissionModalState(): {
+    kind: PermissionModalKind;
+    phase: PermissionModalPhase;
+    feedbackMessage?: string;
+  } | null {
+    return this.permissionModalState ? { ...this.permissionModalState } : null;
+  }
+
+  public getManagedPermissionStatus(permission: ManagedPermissionId): MeowPermissionStatus {
+    return getStoredPermissionRecord(permission).status;
+  }
+
+  public canRunNativeMicPreflight(): boolean {
+    return Boolean(getNativePermissionsPlugin());
+  }
+
+  public scheduleStartupPermissionsIfEligible(): void {
+    if (
+      this.isReviewOrPreviewMode() ||
+      !this.canPersistLocalStorage() ||
+      this.startupPermissionsInFlight ||
+      this.startupPermissionsTimer !== null ||
+      hasCompletedStartupPermissionsSequence() ||
+      (this.onboardingStep !== 'welcome' && this.onboardingStep !== 'completed')
+    ) {
+      return;
+    }
+
+    this.startupPermissionsTimer = setTimeout(() => {
+      this.startupPermissionsTimer = null;
+      void this.runStartupPermissionsSequenceNow();
+    }, 350);
+  }
+
+  public async runStartupPermissionsSequenceNow(): Promise<{
+    ran: boolean;
+    microphone?: PermissionRequestOutcome;
+    notifications?: PermissionRequestOutcome;
+  }> {
+    if (
+      this.isReviewOrPreviewMode() ||
+      !this.canPersistLocalStorage() ||
+      this.startupPermissionsInFlight ||
+      hasCompletedStartupPermissionsSequence()
+    ) {
+      return { ran: false };
+    }
+
+    this.startupPermissionsInFlight = true;
+    try {
+      const result = await runStartupPermissionsSequenceIfNeeded();
+      if (result.ran && result.notifications?.granted && this.notificationsEnabled) {
+        const activeUid = this.supabaseAuthUserId || this.user.id;
+        if (activeUid && this.canSyncToSupabase()) {
+          void ensureAndroidPushRegistered({
+            userId: activeUid,
+            notificationsEnabled: true,
+            promptIfNeeded: false,
+          });
+        }
+      }
+      if (result.ran) {
+        this.notify();
+      }
+      return result;
+    } finally {
+      this.startupPermissionsInFlight = false;
+    }
+  }
+
+  public async triggerNotificationPermissionFlow(): Promise<{
+    granted: boolean;
+    status: MeowPermissionStatus;
+    permanentlyDenied: boolean;
+  }> {
+    const status = await syncPermissionStatusFromOs('notifications');
+    if (status === 'granted') {
+      const activeUid = this.supabaseAuthUserId || this.user.id;
+      if (activeUid && this.canSyncToSupabase()) {
+        void ensureAndroidPushRegistered({
+          userId: activeUid,
+          notificationsEnabled: true,
+          promptIfNeeded: false,
+        });
+      }
+      if (this.permissionModalState?.kind === 'notifications') {
+        this.permissionModalState = null;
+        this.notify();
+      }
+      return { granted: true, status: 'granted', permanentlyDenied: false };
+    }
+
+    if (status === 'permanently-denied') {
+      this.permissionModalState = { kind: 'notifications', phase: 'permanently-denied' };
+      this.notify();
+      return { granted: false, status: 'permanently-denied', permanentlyDenied: true };
+    }
+
+    // Request directly from Android / Browser OS (never via an internal substitute button)
+    const outcome = await requestNotificationPermissionWithPolicy();
+    if (outcome.granted) {
+      const activeUid = this.supabaseAuthUserId || this.user.id;
+      if (activeUid && this.canSyncToSupabase()) {
+        void ensureAndroidPushRegistered({
+          userId: activeUid,
+          notificationsEnabled: true,
+          promptIfNeeded: false,
+        });
+      }
+      if (this.permissionModalState?.kind === 'notifications') {
+        this.permissionModalState = null;
+      }
+      this.pushActionFeedback('تم تفعيل الإشعارات بنجاح 🔔', 'success');
+      this.notify();
+      return { granted: true, status: 'granted', permanentlyDenied: false };
+    }
+
+    if (outcome.permanentlyDenied) {
+      this.permissionModalState = {
+        kind: 'notifications',
+        phase: 'permanently-denied',
+      };
+      this.notify();
+    } else {
+      this.pushActionFeedback(
+        'تم رفض إذن الإشعارات. تقدر تعيد المحاولة من أيقونة الإشعارات في أي وقت.',
+        'info'
+      );
+      this.notify();
+    }
+    return {
+      granted: false,
+      status: outcome.status,
+      permanentlyDenied: outcome.permanentlyDenied,
+    };
+  }
+
+  public async requestMicrophonePermissionBeforeRecord(): Promise<{
+    granted: boolean;
+    status: MeowPermissionStatus;
+    permanentlyDenied: boolean;
+    requiresBrowserGetUserMedia: boolean;
+  }> {
+    const status = await syncPermissionStatusFromOs('microphone');
+    if (status === 'permanently-denied') {
+      this.permissionModalState = {
+        kind: 'microphone',
+        phase: 'permanently-denied',
+      };
+      this.notify();
+      return {
+        granted: false,
+        status: 'permanently-denied',
+        permanentlyDenied: true,
+        requiresBrowserGetUserMedia: false,
+      };
+    }
+
+    if (status === 'granted') {
+      return {
+        granted: true,
+        status: 'granted',
+        permanentlyDenied: false,
+        requiresBrowserGetUserMedia: true,
+      };
+    }
+
+    const nativePerms = getNativePermissionsPlugin();
+    if (nativePerms) {
+      const outcome = await requestMicrophonePermissionWithPolicy();
+      if (outcome.granted) {
+        if (this.permissionModalState?.kind === 'microphone') {
+          this.permissionModalState = null;
+        }
+        this.notify();
+        return {
+          granted: true,
+          status: 'granted',
+          permanentlyDenied: false,
+          requiresBrowserGetUserMedia: true,
+        };
+      }
+      if (outcome.permanentlyDenied) {
+        this.permissionModalState = {
+          kind: 'microphone',
+          phase: 'permanently-denied',
+        };
+      }
+      this.notify();
+      return {
+        granted: false,
+        status: outcome.status,
+        permanentlyDenied: outcome.permanentlyDenied,
+        requiresBrowserGetUserMedia: false,
+      };
+    }
+
+    // Non-native Web browser: caller requests getUserMedia directly on click
+    return {
+      granted: false,
+      status,
+      permanentlyDenied: false,
+      requiresBrowserGetUserMedia: true,
+    };
+  }
+
+  public async recordMicrophoneGranted(): Promise<void> {
+    await recordMicrophonePermissionSuccess();
+    if (this.permissionModalState?.kind === 'microphone') {
+      this.permissionModalState = null;
+      this.notify();
+    }
+  }
+
+  public async handleMicrophoneDenied(options?: {
+    elapsedMs?: number;
+  }): Promise<PermissionRequestOutcome> {
+    const outcome = await handleMicrophonePermissionDenied({
+      elapsedMs: options?.elapsedMs,
+    });
+    if (outcome.permanentlyDenied) {
+      this.permissionModalState = {
+        kind: 'microphone',
+        phase: 'permanently-denied',
+      };
+      this.notify();
+    } else if (this.permissionModalState?.kind === 'microphone') {
+      this.permissionModalState = null;
+      this.notify();
+    }
+    return outcome;
+  }
+
+  public async verifyPermissionModalAfterSettings(): Promise<void> {
+    if (!this.permissionModalState) return;
+    const { kind } = this.permissionModalState;
+
+    if (kind === 'notifications') {
+      const status = await syncPermissionStatusFromOs('notifications');
+      if (status === 'granted') {
+        this.permissionModalState = null;
+        const activeUid = this.supabaseAuthUserId || this.user.id;
+        if (activeUid && this.canSyncToSupabase()) {
+          void ensureAndroidPushRegistered({
+            userId: activeUid,
+            notificationsEnabled: true,
+            promptIfNeeded: false,
+          });
+        }
+        this.pushActionFeedback('تم تفعيل الإشعارات بنجاح 🔔', 'success');
+        this.notify();
+        return;
+      }
+      if (status === 'prompt' || status === 'prompt-with-rationale') {
+        // Android now permits asking again — trigger the actual system dialog directly
+        this.permissionModalState = null;
+        this.notify();
+        await this.triggerNotificationPermissionFlow();
+        return;
+      }
+      this.permissionModalState = {
+        kind: 'notifications',
+        phase: 'permanently-denied',
+        feedbackMessage:
+          'لسه الإشعارات مقفولة من إعدادات الهاتف. فعّلها من الإعدادات ← التطبيقات ← Meow ← الإشعارات ثم جرب تاني.',
+      };
+      this.notify();
+      return;
+    }
+
+    if (kind === 'microphone') {
+      const outcome = await verifyMicrophoneAfterSettings();
+      if (outcome.granted) {
+        this.permissionModalState = null;
+        this.pushActionFeedback('تم تفعيل الميكروفون! تقدر تسجّل رسالتك الصوتية دلوقتي 🎙️', 'success');
+        this.notify();
+        return;
+      }
+      if (outcome.canRetry && getNativePermissionsPlugin()) {
+        // Android now permits asking again — trigger the actual RECORD_AUDIO OS dialog
+        this.permissionModalState = null;
+        this.notify();
+        await this.requestMicrophonePermissionBeforeRecord();
+        return;
+      }
+      this.permissionModalState = {
+        kind: 'microphone',
+        phase: 'permanently-denied',
+        feedbackMessage:
+          'لسه إذن الميكروفون مقفول في إعدادات الهاتف. فعّله من الإعدادات ← التطبيقات ← Meow ← الأذونات ثم اضغط «تحققتُ بعد التفعيل».',
+      };
+      this.notify();
+    }
+  }
+
+  public dismissPermissionModal(): void {
+    if (!this.permissionModalState) return;
+    this.permissionModalState = null;
+    this.notify();
+  }
+
+  public async syncPermissionsOnAppResume(): Promise<void> {
+    const synced = await refreshAllPermissionsFromOs();
+    let updated = false;
+
+    if (
+      synced.notifications === 'granted' &&
+      this.notificationsEnabled &&
+      this.supabaseAuthUserId &&
+      this.canSyncToSupabase()
+    ) {
+      void ensureAndroidPushRegistered({
+        userId: this.supabaseAuthUserId,
+        notificationsEnabled: true,
+        promptIfNeeded: false,
+      });
+    }
+
+    if (this.permissionModalState?.kind === 'notifications' && synced.notifications === 'granted') {
+      this.permissionModalState = null;
+      this.pushActionFeedback('تم تفعيل الإشعارات بنجاح 🔔', 'success');
+      updated = true;
+    } else if (this.permissionModalState?.kind === 'microphone' && synced.microphone === 'granted') {
+      this.permissionModalState = null;
+      this.pushActionFeedback('تم تفعيل الميكروفون! تقدر تسجّل رسالتك الصوتية دلوقتي 🎙️', 'success');
+      updated = true;
+    }
+
+    if (updated) {
+      this.notify();
+    }
+  }
+
+  public async requestDeviceNotificationPermission(): Promise<{
+    granted: boolean;
+    denied: boolean;
+    canRetry?: boolean;
+    isNativeAndroid: boolean;
+  }> {
+    let isNative = false;
+    try {
+      isNative = Capacitor.isNativePlatform();
+    } catch {
+      isNative = false;
+    }
+
+    const res = await this.triggerNotificationPermissionFlow();
+    if (res.granted && isNative) {
+      const activeUid = this.supabaseAuthUserId || this.user.id;
+      await ensureAndroidPushRegistered({
+        userId: activeUid,
+        notificationsEnabled: this.notificationsEnabled,
+        promptIfNeeded: false,
+      });
+    }
+    return {
+      granted: res.granted,
+      denied: res.permanentlyDenied,
+      canRetry: res.status === 'prompt-with-rationale' || res.status === 'prompt',
+      isNativeAndroid: isNative,
+    };
+  }
+
   public setNotificationsEnabled(enabled: boolean): void {
     const next = Boolean(enabled);
     this.notificationsEnabled = next;
@@ -3319,7 +3774,15 @@ class AppStateManager {
       localStorage.setItem('meow_notifications_enabled', next ? 'true' : 'false');
     }
     if (next && this.canSyncRemotely()) {
-      void requestBrowserNotificationPermission();
+      void this.triggerNotificationPermissionFlow();
+    } else if (!next && this.canSyncToSupabase()) {
+      const activeUid = this.supabaseAuthUserId || this.user.id;
+      if (activeUid) {
+        void deactivatePushTokenInSupabase({
+          userId: activeUid,
+          token: getCachedAndroidPushToken(),
+        });
+      }
     }
     if (this.canSyncToSupabase()) {
       void this.persistSupabasePreferences({ notificationsEnabled: next });
@@ -3514,6 +3977,50 @@ class AppStateManager {
       }
     }
     this.notify();
+  }
+
+  public handleExternalPushTap(payload: PushNotificationTapPayload): void {
+    this.isNotificationsModalOpen = false;
+    this.isSettingsDrawerOpen = false;
+    this.isContactViewOpen = false;
+
+    if (payload.notificationId && this.notifications.some((n) => n.id === payload.notificationId)) {
+      this.openNotification(payload.notificationId);
+      return;
+    }
+
+    if (payload.targetConversationId) {
+      this.currentTab = 'chat';
+      this.chatSubTab = 'chats';
+      const existing = this.conversations.find((c) => c.id === payload.targetConversationId);
+      if (existing) {
+        this.setActiveConversationId(existing.id);
+        return;
+      }
+      this.activeConversationId = payload.targetConversationId;
+      if (this.supabaseAuthUserId && this.canSyncToSupabase()) {
+        void this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
+      }
+      this.notify();
+      return;
+    }
+
+    if (payload.targetRequestId || payload.targetSubTab === 'requests') {
+      this.currentTab = 'chat';
+      this.chatSubTab = 'requests';
+      this.activeConversationId = null;
+      if (this.supabaseAuthUserId && this.canSyncToSupabase()) {
+        void this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
+      }
+      this.notify();
+      return;
+    }
+
+    if (payload.targetTab === 'chat') {
+      this.currentTab = 'chat';
+      this.chatSubTab = payload.targetSubTab || 'chats';
+      this.notify();
+    }
   }
 
   public getChatSubTab(): 'chats' | 'requests' {
@@ -3941,6 +4448,7 @@ class AppStateManager {
       void this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
       this.ensureWorkspaceRealtime(this.supabaseAuthUserId);
     }
+    this.scheduleStartupPermissionsIfEligible();
     this.notify();
     return { success: true };
   }
@@ -4208,6 +4716,9 @@ class AppStateManager {
       if (this.canSyncToSupabase()) {
         void this.persistSupabasePreferences({ onboardingDone: true });
       }
+    }
+    if (step === 'welcome' || step === 'completed') {
+      this.scheduleStartupPermissionsIfEligible();
     }
     this.notify();
   }
@@ -4853,6 +5364,66 @@ class AppStateManager {
     });
   }
 
+  public resetMatingFilters(): void {
+    this.matingFilters = {
+      species: 'all',
+      gender: 'all',
+      breed: '',
+      hybridBreed: '',
+      minAgeYears: undefined,
+      maxAgeYears: undefined,
+      ageYears: undefined,
+      ageMonths: undefined,
+      color: '',
+      vaccinationStatus: 'all',
+      healthStatus: '',
+      governorate: '',
+      markaz: '',
+      city: '',
+      village: '',
+      governorateId: '',
+      markazId: '',
+      cityId: '',
+      villageId: '',
+      locationId: '',
+      smartMatchingEnabled: true,
+      recommendedMatchEnabled: false,
+      recommendedForPetId: undefined,
+      sortBy: 'newest',
+    };
+    this.recalculateAllCompatibilities();
+    this.notify();
+  }
+
+  public resetAdoptionFilters(): void {
+    this.adoptionFilters = {
+      species: 'all',
+      gender: 'all',
+      breed: '',
+      hybridBreed: '',
+      minAgeYears: undefined,
+      maxAgeYears: undefined,
+      ageYears: undefined,
+      ageMonths: undefined,
+      color: '',
+      vaccinationStatus: 'all',
+      healthStatus: '',
+      governorate: '',
+      markaz: '',
+      city: '',
+      village: '',
+      governorateId: '',
+      markazId: '',
+      cityId: '',
+      villageId: '',
+      locationId: '',
+      adoptionType: 'all',
+      smartMatchingEnabled: true,
+      sortBy: 'newest',
+    };
+    this.notify();
+  }
+
   public getSelectedPetForDetail(): Pet | null {
     return this.selectedPetForDetail;
   }
@@ -5192,6 +5763,66 @@ class AppStateManager {
     };
   }
 
+  private async refreshActiveConversationMessagesInSupabase(conversationId: string): Promise<void> {
+    if (
+      !this.canSyncToSupabase() ||
+      this.isNetworkCurrentlyOffline() ||
+      !isValidUuid(conversationId) ||
+      this.activeConvRefreshInFlightId === conversationId
+    ) {
+      return;
+    }
+    const actorId = this.supabaseAuthUserId || this.user.id;
+    const conv = this.conversations.find((c) => c.id === conversationId);
+    if (!conv || !isValidUuid(actorId)) return;
+
+    this.activeConvRefreshInFlightId = conversationId;
+    try {
+      const res = await fetchConversationMessagesInSupabase(conversationId, actorId, {
+        otherUserName: conv.otherUserName,
+        currentUserName: this.user.name || 'أنت',
+      });
+      if (!res.success || !res.data || this.supabaseAuthUserId !== actorId) return;
+
+      const targetConv = this.conversations.find((c) => c.id === conversationId);
+      if (!targetConv) return;
+
+      const pendingLocal = targetConv.messages.filter(
+        (m) => m.localStatus === 'sending' || m.localStatus === 'failed'
+      );
+      const existingById = new Map<string, ChatMessage>(
+        targetConv.messages.map((m) => [m.id, m])
+      );
+      const merged = res.data.map((srvMsg) => {
+        const local = existingById.get(srvMsg.id);
+        return local
+          ? {
+              ...srvMsg,
+              status: this.getMonotonicMessageStatus(local.status, srvMsg.status),
+              fileUrl: srvMsg.fileUrl || local.fileUrl,
+            }
+          : srvMsg;
+      });
+      const mergedIds = new Set(merged.map((m) => m.id));
+      for (const pendingMsg of pendingLocal) {
+        if (!mergedIds.has(pendingMsg.id)) {
+          merged.push(pendingMsg);
+        }
+      }
+      merged.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
+      targetConv.messages = merged;
+      if (this.activeConversationId === conversationId && this.currentTab === 'chat') {
+        targetConv.unreadCount = 0;
+      }
+      this.persistOfflineSnapshotForCurrentUser();
+      this.notify();
+    } finally {
+      if (this.activeConvRefreshInFlightId === conversationId) {
+        this.activeConvRefreshInFlightId = null;
+      }
+    }
+  }
+
   public setActiveConversationId(id: string | null): void {
     this.activeConversationId = id;
     if (!id) {
@@ -5214,6 +5845,7 @@ class AppStateManager {
         this.triggerMatingCelebrationIfNeeded(conv);
         if (this.canSyncToSupabase() && !this.isNetworkCurrentlyOffline()) {
           void markConversationReadInSupabase(conv.id);
+          void this.refreshActiveConversationMessagesInSupabase(conv.id);
         }
       }
     }
@@ -8504,6 +9136,9 @@ class AppStateManager {
     const conv = this.conversations.find((c) => c.id === this.activeConversationId);
     if (!conv || this.isUserBlocked(conv.otherUserId)) return;
 
+    const actorId = this.canSyncToSupabase()
+      ? this.supabaseAuthUserId || this.user.id
+      : this.user.id;
     const msgId = generateUuid();
     const nowMs = Date.now();
     const resolvedReply =
@@ -8515,7 +9150,7 @@ class AppStateManager {
       newMsg = {
         id: msgId,
         conversationId: conv.id,
-        senderId: this.user.id,
+        senderId: actorId,
         senderName: this.user.name,
         text: payload.trim(),
         type: 'text',
@@ -8533,7 +9168,7 @@ class AppStateManager {
       newMsg = {
         id: msgId,
         conversationId: conv.id,
-        senderId: this.user.id,
+        senderId: actorId,
         senderName: this.user.name,
         text: payload.text || '',
         type: payload.type || 'text',
@@ -8584,7 +9219,7 @@ class AppStateManager {
         void sendExtendedChatMessageInSupabase({
           id: newMsg.id,
           conversationId: conv.id,
-          senderId: this.user.id,
+          senderId: actorId,
           message: newMsg,
         }).then((res) => {
           const targetMsg = conv.messages.find((m) => m.id === newMsg.id);
@@ -8934,10 +9569,12 @@ class AppStateManager {
     this.notify();
 
     if (this.canSyncToSupabase()) {
+      const actorId = this.supabaseAuthUserId || this.user.id;
+      targetMsg.senderId = actorId;
       const res = await sendExtendedChatMessageInSupabase({
         id: targetMsg.id,
         conversationId: conv.id,
-        senderId: this.user.id,
+        senderId: actorId,
         message: targetMsg,
       });
       if (res.success && res.data) {
@@ -9902,6 +10539,10 @@ class AppStateManager {
   }
 
   public handleHardwareBack(): boolean {
+    if (this.permissionModalState) {
+      this.dismissPermissionModal();
+      return true;
+    }
     if (this.isApkUpdateModalOpen) {
       if (!this.updateCheckResult.apkUpdate?.isMandatory) {
         this.dismissApkUpdateModal();

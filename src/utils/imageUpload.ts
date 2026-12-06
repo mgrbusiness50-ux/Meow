@@ -221,6 +221,14 @@ export async function processImageFileForUpload(
     };
   }
 
+  if (/^data:image\/(?:heic|heif|avif|bmp);base64,/i.test(safeRaw)) {
+    return {
+      success: false,
+      errorMessage:
+        'صيغة الصورة دي محتاجة تتحول لـ JPG أو PNG عشان تترفع على السيرفر، اختار صورة JPG أو PNG أو WEBP.',
+    };
+  }
+
   if (safeRaw.length > MAX_STORED_DATA_URL_CHARS * 2) {
     return {
       success: false,
