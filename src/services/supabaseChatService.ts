@@ -133,7 +133,7 @@ export interface UploadChatMediaResult {
   errorMessage?: string;
 }
 
-const CHAT_MIME_TO_EXT: Record<string, string> = {
+export const CHAT_MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
   'image/png': 'png',
@@ -147,13 +147,18 @@ const CHAT_MIME_TO_EXT: Record<string, string> = {
   'video/webm': 'webm',
   'video/quicktime': 'mov',
   'video/3gpp': '3gp',
+  'video/x-m4v': 'm4v',
   'audio/webm': 'webm',
   'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
   'audio/ogg': 'ogg',
   'audio/mpeg': 'mp3',
   'audio/mp3': 'mp3',
   'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
   'audio/aac': 'aac',
+  'audio/3gpp': '3gp',
+  'audio/amr': 'amr',
   'application/pdf': 'pdf',
   'application/msword': 'doc',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',

@@ -32,6 +32,8 @@ export interface NativeMeowPermissionSingleResult {
 export interface NativeMeowPermissionsStatusResult {
   microphone: MeowPermissionStatus | 'denied';
   notifications: MeowPermissionStatus | 'denied';
+  askedMicrophone?: boolean;
+  askedNotifications?: boolean;
   androidApiLevel?: number;
 }
 
@@ -39,7 +41,12 @@ export interface NativeMeowPermissionsPlugin {
   checkPermissions: () => Promise<NativeMeowPermissionsStatusResult>;
   requestMicrophonePermission: () => Promise<NativeMeowPermissionSingleResult>;
   requestNotificationsPermission: () => Promise<NativeMeowPermissionSingleResult>;
-  openAppSettings: () => Promise<{ opened?: boolean }>;
+  recheckAfterSettings?: (options: {
+    permission: ManagedPermissionId;
+  }) => Promise<NativeMeowPermissionSingleResult>;
+  openAppSettings: (options?: {
+    permission?: ManagedPermissionId;
+  }) => Promise<{ opened?: boolean; screen?: string }>;
 }
 
 export interface PermissionEnvironmentAdapter {
@@ -655,17 +662,17 @@ export async function runStartupPermissionsSequenceIfNeeded(): Promise<{
     return { ran: false };
   }
 
-  // Step 1: RECORD_AUDIO (wait for user choice in official Android dialog)
+  // Step 1: RECORD_AUDIO — only ask automatically if never denied/asked before ('prompt')
   const micInitial = await syncPermissionStatusFromOs('microphone');
   const micOutcome =
-    micInitial === 'prompt' || micInitial === 'prompt-with-rationale'
+    micInitial === 'prompt'
       ? await requestMicrophonePermissionWithPolicy()
       : buildOutcome('microphone', micInitial);
 
-  // Step 2: POST_NOTIFICATIONS on Android 13+ (wait for user choice after step 1 finishes)
+  // Step 2: POST_NOTIFICATIONS on Android 13+ — wait until Step 1 completes, only ask if 'prompt'
   const notifInitial = await syncPermissionStatusFromOs('notifications');
   const notifOutcome =
-    notifInitial === 'prompt' || notifInitial === 'prompt-with-rationale'
+    notifInitial === 'prompt'
       ? await requestNotificationPermissionWithPolicy()
       : buildOutcome('notifications', notifInitial);
 
@@ -675,10 +682,40 @@ export async function runStartupPermissionsSequenceIfNeeded(): Promise<{
   savePermissionPolicyState(updated);
 
   return {
-    ran: true,
+    ran: micInitial === 'prompt' || notifInitial === 'prompt',
     microphone: micOutcome,
     notifications: notifOutcome,
   };
+}
+
+export async function recheckPermissionAfterSettingsWithPolicy(
+  permission: ManagedPermissionId
+): Promise<PermissionRequestOutcome> {
+  const nativePerms = getNativePermissionsPlugin();
+  if (nativePerms && typeof nativePerms.recheckAfterSettings === 'function') {
+    try {
+      const res = await nativePerms.recheckAfterSettings({ permission });
+      const resolved = normalizeNativeOsStatus(res.state);
+      const state = loadPermissionPolicyState();
+      state[permission] = {
+        ...state[permission],
+        status: resolved,
+        softDenialCount: resolved === 'granted' ? 0 : state[permission].softDenialCount,
+        hasAskedOnce: resolved !== 'prompt' ? true : state[permission].hasAskedOnce,
+        lastPromptAt: nowMs(),
+      };
+      savePermissionPolicyState(state);
+      return buildOutcome(permission, resolved);
+    } catch {
+      // Fall through to standard OS check
+    }
+  }
+
+  if (permission === 'microphone') {
+    return verifyMicrophoneAfterSettings();
+  }
+  const synced = await syncPermissionStatusFromOs('notifications');
+  return buildOutcome('notifications', synced);
 }
 
 export async function recordMicrophonePermissionSuccess(): Promise<void> {
@@ -786,7 +823,9 @@ export async function verifyMicrophoneAfterSettings(): Promise<PermissionRequest
   return buildOutcome('microphone', synced);
 }
 
-export async function openAppPermissionsSettings(): Promise<OpenSettingsResult> {
+export async function openAppPermissionsSettings(
+  permission?: ManagedPermissionId
+): Promise<OpenSettingsResult> {
   if (activeEnvAdapter?.openNativeAppSettings) {
     try {
       const opened = await activeEnvAdapter.openNativeAppSettings();
@@ -805,7 +844,7 @@ export async function openAppPermissionsSettings(): Promise<OpenSettingsResult> 
   const plugin = getNativePermissionsPlugin();
   if (plugin && typeof plugin.openAppSettings === 'function') {
     try {
-      const res = await plugin.openAppSettings();
+      const res = await plugin.openAppSettings(permission ? { permission } : undefined);
       if (res?.opened !== false) {
         return {
           openedNative: true,

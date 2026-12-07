@@ -2,6 +2,8 @@ package com.meow.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -30,10 +32,60 @@ import com.getcapacitor.annotation.PermissionCallback;
 )
 public class MeowPermissionsPlugin extends Plugin {
 
+    public static final String CHANNEL_GENERAL_ID = "meow_general";
+    public static final String CHANNEL_MESSAGES_ID = "meow_messages";
+    public static final String CHANNEL_NOTIFICATIONS_ID = "meow_notifications";
+
     private static final String ASKED_PREFS_NAME = "meow_native_permissions_asked";
     private static final String CAPACITOR_PERM_PREFS_NAME = "PluginPermStates";
     private static final String KEY_ASKED_MICROPHONE = "asked_record_audio";
     private static final String KEY_ASKED_NOTIFICATIONS = "asked_post_notifications";
+
+    @Override
+    public void load() {
+        super.load();
+        ensureNotificationChannels(getContext());
+    }
+
+    public static void ensureNotificationChannels(Context context) {
+        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
+        try {
+            NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager == null) {
+                return;
+            }
+            NotificationChannel generalChannel = new NotificationChannel(
+                CHANNEL_GENERAL_ID,
+                "إشعارات Meow العامة",
+                NotificationManager.IMPORTANCE_DEFAULT
+            );
+            generalChannel.setDescription("تنبيهات التزاوج والتبني والنشاط داخل تطبيق Meow");
+
+            NotificationChannel messagesChannel = new NotificationChannel(
+                CHANNEL_MESSAGES_ID,
+                "الرسائل وطلبات التواصل",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            messagesChannel.setDescription("إشعارات الرسائل الصوتية والنصية وطلبات التواصل");
+            messagesChannel.enableVibration(true);
+
+            NotificationChannel fcmNotificationsChannel = new NotificationChannel(
+                CHANNEL_NOTIFICATIONS_ID,
+                "تنبيهات Meow الفورية",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            fcmNotificationsChannel.setDescription("إشعارات الرسائل وطلبات التواصل والموافقات الخارجية عبر FCM");
+            fcmNotificationsChannel.enableVibration(true);
+
+            manager.createNotificationChannel(generalChannel);
+            manager.createNotificationChannel(messagesChannel);
+            manager.createNotificationChannel(fcmNotificationsChannel);
+        } catch (Exception ignored) {
+            // Non-fatal on restricted OEM profiles
+        }
+    }
 
     private boolean hasAskedBefore(Context context, String key) {
         SharedPreferences prefs = context.getSharedPreferences(ASKED_PREFS_NAME, Context.MODE_PRIVATE);
@@ -43,6 +95,13 @@ public class MeowPermissionsPlugin extends Plugin {
     private void markAsked(Context context, String key) {
         SharedPreferences prefs = context.getSharedPreferences(ASKED_PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit().putBoolean(key, true).apply();
+    }
+
+    private void clearAsked(Context context, String key) {
+        SharedPreferences prefs = context.getSharedPreferences(ASKED_PREFS_NAME, Context.MODE_PRIVATE);
+        if (prefs.contains(key)) {
+            prefs.edit().remove(key).apply();
+        }
     }
 
     private void clearCapacitorDeniedCacheIfGranted(Context context, String androidPermission) {
@@ -60,6 +119,8 @@ public class MeowPermissionsPlugin extends Plugin {
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             clearCapacitorDeniedCacheIfGranted(context, Manifest.permission.RECORD_AUDIO);
+            // Clear asked flag on grant so Android 11+ "Only this time" expiration won't read as permanently denied
+            clearAsked(context, KEY_ASKED_MICROPHONE);
             return PermissionState.GRANTED.toString();
         }
         if (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)) {
@@ -87,6 +148,7 @@ public class MeowPermissionsPlugin extends Plugin {
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
             clearCapacitorDeniedCacheIfGranted(context, Manifest.permission.POST_NOTIFICATIONS);
+            clearAsked(context, KEY_ASKED_NOTIFICATIONS);
             return PermissionState.GRANTED.toString();
         }
         if (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)) {
@@ -103,11 +165,14 @@ public class MeowPermissionsPlugin extends Plugin {
     }
 
     private JSObject buildStatusResult() {
+        Context context = getContext();
         String micState = resolveMicrophoneState();
         String notifState = resolveNotificationsState();
         JSObject result = new JSObject();
         result.put("microphone", micState);
         result.put("notifications", notifState);
+        result.put("askedMicrophone", context != null && hasAskedBefore(context, KEY_ASKED_MICROPHONE));
+        result.put("askedNotifications", context != null && hasAskedBefore(context, KEY_ASKED_NOTIFICATIONS));
         result.put("androidApiLevel", Build.VERSION.SDK_INT);
         return result;
     }
@@ -191,6 +256,45 @@ public class MeowPermissionsPlugin extends Plugin {
         call.resolve(buildSinglePermissionResult("notifications", state));
     }
 
+    /**
+     * Explicit verification triggered by user after visiting App Settings.
+     * Allows Android to display the system dialog if the user switched Settings to "Ask every time",
+     * or resolves immediately as permanently-denied if still blocked in Settings.
+     */
+    @PluginMethod
+    public void recheckAfterSettings(PluginCall call) {
+        Context context = getContext();
+        if (context == null || getActivity() == null) {
+            call.reject("Android Activity unavailable.", "activity_unavailable");
+            return;
+        }
+        String permission = call.getString("permission", "microphone");
+        if ("notifications".equals(permission)) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                boolean enabled = NotificationManagerCompat.from(context).areNotificationsEnabled();
+                String state = enabled ? PermissionState.GRANTED.toString() : "permanently-denied";
+                call.resolve(buildSinglePermissionResult("notifications", state));
+                return;
+            }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                call.resolve(buildSinglePermissionResult("notifications", PermissionState.GRANTED.toString()));
+                return;
+            }
+            clearCapacitorDeniedCacheIfGranted(context, Manifest.permission.POST_NOTIFICATIONS);
+            markAsked(context, KEY_ASKED_NOTIFICATIONS);
+            requestPermissionForAlias("notifications", call, "handleNotificationsPermissionResult");
+            return;
+        }
+
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            call.resolve(buildSinglePermissionResult("microphone", PermissionState.GRANTED.toString()));
+            return;
+        }
+        clearCapacitorDeniedCacheIfGranted(context, Manifest.permission.RECORD_AUDIO);
+        markAsked(context, KEY_ASKED_MICROPHONE);
+        requestPermissionForAlias("microphone", call, "handleMicrophonePermissionResult");
+    }
+
     @PluginMethod
     public void openAppSettings(PluginCall call) {
         Activity activity = getActivity();
@@ -198,13 +302,27 @@ public class MeowPermissionsPlugin extends Plugin {
             call.resolve(new JSObject().put("opened", false));
             return;
         }
+        String permission = call.getString("permission", "");
+        if ("notifications".equals(permission) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ensureNotificationChannels(activity);
+            try {
+                Intent notifIntent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                notifIntent.putExtra(Settings.EXTRA_APP_PACKAGE, activity.getPackageName());
+                notifIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(notifIntent);
+                call.resolve(new JSObject().put("opened", true).put("screen", "notification_settings"));
+                return;
+            } catch (Exception ignored) {
+                // Fall back to App Details settings below
+            }
+        }
         try {
             Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
             Uri uri = Uri.fromParts("package", activity.getPackageName(), null);
             intent.setData(uri);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             activity.startActivity(intent);
-            call.resolve(new JSObject().put("opened", true));
+            call.resolve(new JSObject().put("opened", true).put("screen", "app_details"));
         } catch (Exception ex) {
             call.resolve(new JSObject().put("opened", false));
         }

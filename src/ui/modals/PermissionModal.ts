@@ -151,7 +151,7 @@ export function attachPermissionModalEvents(): void {
 
   if (openSettingsBtn) {
     openSettingsBtn.addEventListener('click', () => {
-      void openAppPermissionsSettings().then((res) => {
+      void openAppPermissionsSettings(modal.kind).then((res) => {
         if (!res.openedNative) {
           if (feedbackEl) {
             feedbackEl.textContent = res.instructionsAr;

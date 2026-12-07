@@ -13,6 +13,9 @@ const config: CapacitorConfig = {
     backgroundColor: '#FFF9E9',
   },
   plugins: {
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert'],
+    },
     CapacitorUpdater: {
       autoUpdate: false,
       resetWhenUpdate: true,

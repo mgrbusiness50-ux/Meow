@@ -77,9 +77,21 @@ import {
   type CustomStickerModel,
   type DbConversationUserStateRow,
   type DbMessageRow,
+  type ProfileRole,
   formatDbMessagePreview,
   mapDbMessageToModel,
 } from './services/supabaseMappers.ts';
+import {
+  type AccountDeletionConfirmResult,
+  type AccountDeletionOtpRequestResult,
+  type AdminModerationActionResult,
+  type AdminModerationOverviewResult,
+  adminDeletePetInSupabase,
+  adminDeleteUserInSupabase,
+  confirmAccountDeletionOtpInSupabase,
+  fetchAdminModerationOverviewInSupabase,
+  requestAccountDeletionOtpInSupabase,
+} from './services/accountManagementService.ts';
 import { processImageFileForUpload } from './utils/imageUpload.ts';
 import { validateUploadedFile } from './utils/sanitize.ts';
 import { generateUuid, isValidUuid } from './utils/uuid.ts';
@@ -130,6 +142,7 @@ import {
   getCachedAndroidPushToken,
   initAndroidPushNotifications,
   type PushNotificationTapPayload,
+  unregisterAndroidPushNotifications,
   upsertPushTokenInSupabase,
 } from './services/pushNotificationService.ts';
 import {
@@ -142,6 +155,7 @@ import {
   type PermissionModalKind,
   type PermissionModalPhase,
   type PermissionRequestOutcome,
+  recheckPermissionAfterSettingsWithPolicy,
   recordMicrophonePermissionSuccess,
   refreshAllPermissionsFromOs,
   requestMicrophonePermissionWithPolicy,
@@ -3328,7 +3342,7 @@ class AppStateManager {
     try {
       const signedOutUserId = this.supabaseAuthUserId || this.loadedSupabaseUserId;
       if (signedOutUserId) {
-        await deactivatePushTokenInSupabase({
+        await unregisterAndroidPushNotifications({
           userId: signedOutUserId,
           token: getCachedAndroidPushToken(),
         });
@@ -3357,6 +3371,183 @@ class AppStateManager {
     } finally {
       this.isSigningOutSupabase = false;
     }
+  }
+
+  public getCurrentUserRole(): ProfileRole {
+    if (this.isReviewOrPreviewMode() || !this.supabaseAuthUserId) {
+      return 'user';
+    }
+    return this.supabaseAccountBundle?.role ?? 'user';
+  }
+
+  public isCurrentUserAdmin(): boolean {
+    if (this.isReviewOrPreviewMode() || !this.supabaseAuthUserId) {
+      return false;
+    }
+    const role = this.getCurrentUserRole();
+    return role === 'admin' || role === 'moderator';
+  }
+
+  public async requestAccountDeletionOtp(): Promise<AccountDeletionOtpRequestResult> {
+    if (this.isReviewOrPreviewMode() || this.isOnboardingPreviewSession) {
+      return {
+        success: false,
+        errorMessage: 'حذف الحساب غير متاح في وضع المعاينة.',
+      };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return {
+        success: false,
+        errorMessage: 'يجب الاتصال بالإنترنت لإرسال رمز تأكيد الحذف.',
+      };
+    }
+    if (!this.supabaseAuthUserId) {
+      return {
+        success: false,
+        errorMessage: 'يجب تسجيل الدخول أولًا لإتمام حذف الحساب.',
+      };
+    }
+    return requestAccountDeletionOtpInSupabase();
+  }
+
+  public async confirmAccountDeletionWithOtp(
+    otp: string,
+    acknowledged: boolean
+  ): Promise<AccountDeletionConfirmResult> {
+    if (this.isReviewOrPreviewMode() || this.isOnboardingPreviewSession) {
+      return {
+        success: false,
+        errorMessage: 'حذف الحساب غير متاح في وضع المعاينة.',
+      };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return {
+        success: false,
+        errorMessage: 'يجب الاتصال بالإنترنت لإتمام حذف الحساب.',
+      };
+    }
+    const deletingUserId = this.supabaseAuthUserId || this.loadedSupabaseUserId;
+    if (!deletingUserId) {
+      return {
+        success: false,
+        errorMessage: 'يجب تسجيل الدخول أولًا لإتمام حذف الحساب.',
+      };
+    }
+
+    const res = await confirmAccountDeletionOtpInSupabase({ otp, acknowledged });
+    if (!res.success) {
+      return res;
+    }
+
+    try {
+      await unregisterAndroidPushNotifications({
+        userId: deletingUserId,
+        token: getCachedAndroidPushToken(),
+      });
+    } catch {
+      // Server already cleared user_push_tokens
+    }
+    try {
+      await signOutFromSupabase();
+    } catch {
+      // Auth record already deleted on server; clean local session below
+    }
+
+    this.activeSupabaseAuthVersion += 1;
+    this.inFlightSupabaseProfileFetch = null;
+    this.handledDeepLinkUrls.clear();
+    this.clearStoredOfflineCache(deletingUserId);
+    this.clearLocalSupabaseSessionState({
+      errorMessage: null,
+      markReady: true,
+      preserveOnboardingSubstep: false,
+    });
+    this.onboardingStep = 'auth_method';
+    this.isSettingsDrawerOpen = false;
+    this.isEditOwnerModalOpen = false;
+    this.pushActionFeedback('تم حذف حسابك وجميع بياناتك نهائيًا.', 'info');
+    this.notify();
+    return { success: true };
+  }
+
+  public async loadAdminModerationOverview(
+    query = ''
+  ): Promise<AdminModerationOverviewResult> {
+    if (!this.isCurrentUserAdmin()) {
+      return {
+        success: false,
+        users: [],
+        pets: [],
+        errorMessage: 'غير مصرح لك بالوصول إلى أدوات الإدارة.',
+      };
+    }
+    return fetchAdminModerationOverviewInSupabase(query);
+  }
+
+  public async adminDeletePetListing(
+    petId: string,
+    reason = ''
+  ): Promise<AdminModerationActionResult> {
+    if (!this.isCurrentUserAdmin()) {
+      return { success: false, errorMessage: 'غير مصرح لك بتنفيذ هذا الإجراء.' };
+    }
+    const res = await adminDeletePetInSupabase({ petId, reason });
+    if (!res.success) {
+      return res;
+    }
+
+    this.userPets = this.userPets.filter((p) => p.id !== petId);
+    this.matingPets = this.matingPets.filter((p) => p.id !== petId);
+    this.adoptionPets = this.adoptionPets.filter((p) => p.id !== petId);
+    this.savedPetIds.delete(petId);
+    if (this.selectedPetForDetail?.id === petId) {
+      this.selectedPetForDetail = null;
+    }
+    this.persistOfflineSnapshotForCurrentUser();
+    this.pushActionFeedback('تم حذف ملف الحيوان إداريًا بنجاح.', 'success');
+    this.notify();
+    if (this.supabaseAuthUserId && this.canSyncToSupabase()) {
+      void this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
+    }
+    return { success: true };
+  }
+
+  public async adminDeleteUserAccount(
+    targetUserId: string,
+    reason = ''
+  ): Promise<AdminModerationActionResult> {
+    if (!this.isCurrentUserAdmin()) {
+      return { success: false, errorMessage: 'غير مصرح لك بتنفيذ هذا الإجراء.' };
+    }
+    if (targetUserId === this.supabaseAuthUserId) {
+      return {
+        success: false,
+        errorMessage: 'لا يمكن حذف حسابك من لوحة الإدارة. استخدم خيار حذف الحساب الشخصي.',
+      };
+    }
+    const res = await adminDeleteUserInSupabase({ targetUserId, reason });
+    if (!res.success) {
+      return res;
+    }
+
+    const removedPetIds = new Set(
+      [...this.matingPets, ...this.adoptionPets]
+        .filter((p) => p.ownerId === targetUserId)
+        .map((p) => p.id)
+    );
+    this.matingPets = this.matingPets.filter((p) => p.ownerId !== targetUserId);
+    this.adoptionPets = this.adoptionPets.filter((p) => p.ownerId !== targetUserId);
+    removedPetIds.forEach((pid) => this.savedPetIds.delete(pid));
+    if (this.selectedPetForDetail?.ownerId === targetUserId) {
+      this.selectedPetForDetail = null;
+    }
+    this.persistOfflineSnapshotForCurrentUser();
+    this.pushActionFeedback('تم حذف حساب المستخدم وجميع بياناته إداريًا بنجاح.', 'success');
+    this.notify();
+    if (this.supabaseAuthUserId && this.canSyncToSupabase()) {
+      void this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
+    }
+    return { success: true };
   }
 
   public subscribe(listener: Listener): () => void {
@@ -3641,8 +3832,9 @@ class AppStateManager {
     const { kind } = this.permissionModalState;
 
     if (kind === 'notifications') {
-      const status = await syncPermissionStatusFromOs('notifications');
-      if (status === 'granted') {
+      const hasNativeRecheck = Boolean(getNativePermissionsPlugin()?.recheckAfterSettings);
+      const outcome = await recheckPermissionAfterSettingsWithPolicy('notifications');
+      if (outcome.granted) {
         this.permissionModalState = null;
         const activeUid = this.supabaseAuthUserId || this.user.id;
         if (activeUid && this.canSyncToSupabase()) {
@@ -3656,11 +3848,18 @@ class AppStateManager {
         this.notify();
         return;
       }
-      if (status === 'prompt' || status === 'prompt-with-rationale') {
-        // Android now permits asking again — trigger the actual system dialog directly
+      if (outcome.canRetry) {
         this.permissionModalState = null;
-        this.notify();
-        await this.triggerNotificationPermissionFlow();
+        if (hasNativeRecheck) {
+          this.pushActionFeedback(
+            'تمت إتاحة طلب إذن الإشعارات مرة أخرى. تقدر تفعّله من أيقونة الإشعارات.',
+            'info'
+          );
+          this.notify();
+        } else {
+          this.notify();
+          await this.triggerNotificationPermissionFlow();
+        }
         return;
       }
       this.permissionModalState = {
@@ -3674,18 +3873,29 @@ class AppStateManager {
     }
 
     if (kind === 'microphone') {
-      const outcome = await verifyMicrophoneAfterSettings();
+      const nativePlugin = getNativePermissionsPlugin();
+      const hasNativeRecheck = Boolean(nativePlugin?.recheckAfterSettings);
+      const outcome = nativePlugin
+        ? await recheckPermissionAfterSettingsWithPolicy('microphone')
+        : await verifyMicrophoneAfterSettings();
       if (outcome.granted) {
         this.permissionModalState = null;
         this.pushActionFeedback('تم تفعيل الميكروفون! تقدر تسجّل رسالتك الصوتية دلوقتي 🎙️', 'success');
         this.notify();
         return;
       }
-      if (outcome.canRetry && getNativePermissionsPlugin()) {
-        // Android now permits asking again — trigger the actual RECORD_AUDIO OS dialog
+      if (outcome.canRetry && nativePlugin) {
         this.permissionModalState = null;
-        this.notify();
-        await this.requestMicrophonePermissionBeforeRecord();
+        if (hasNativeRecheck) {
+          this.pushActionFeedback(
+            'تمت إتاحة طلب الميكروفون. اضغط على زر الميكروفون عند الرغبة في التسجيل.',
+            'info'
+          );
+          this.notify();
+        } else {
+          this.notify();
+          await this.requestMicrophonePermissionBeforeRecord();
+        }
         return;
       }
       this.permissionModalState = {

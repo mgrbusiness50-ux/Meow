@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { PushNotifications } from '@capacitor/push-notifications';
 import { APP_VERSION_INFO } from '../config/appVersion.ts';
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient.ts';
 import { isValidUuid } from '../utils/uuid.ts';
@@ -29,6 +30,17 @@ export interface NativePushNotificationsPlugin {
   checkPermissions: () => Promise<{ receive: PushPermissionState }>;
   requestPermissions: () => Promise<{ receive: PushPermissionState }>;
   register: () => Promise<void>;
+  unregister?: () => Promise<void>;
+  createChannel?: (channel: {
+    id: string;
+    name: string;
+    description?: string;
+    importance?: 0 | 1 | 2 | 3 | 4 | 5;
+    visibility?: -1 | 0 | 1;
+    vibration?: boolean;
+    lights?: boolean;
+  }) => Promise<void>;
+  removeAllDeliveredNotifications?: () => Promise<void>;
   addListener: (
     eventName: string,
     listenerFunc: (event: unknown) => void
@@ -111,6 +123,11 @@ export function resolveNativePushPlugin(
     ).Capacitor?.Plugins?.PushNotifications;
     if (globalPlugins) {
       cachedPluginInstance = globalPlugins;
+      return cachedPluginInstance;
+    }
+
+    if (PushNotifications && typeof PushNotifications.register === 'function') {
+      cachedPluginInstance = PushNotifications as unknown as NativePushNotificationsPlugin;
       return cachedPluginInstance;
     }
 
@@ -299,6 +316,20 @@ export async function ensureAndroidPushRegistered(options: {
       };
     }
 
+    try {
+      await plugin.createChannel?.({
+        id: 'meow_notifications',
+        name: 'تنبيهات Meow الفورية',
+        description: 'إشعارات الرسائل وطلبات التواصل والموافقات الخارجية عبر FCM',
+        importance: 4,
+        visibility: 1,
+        vibration: true,
+        lights: true,
+      });
+    } catch {
+      // Non-fatal if OS/SDK < Android 8 or channel is already created natively
+    }
+
     await plugin.register();
     if (cachedPushToken) {
       await upsertPushTokenInSupabase({
@@ -315,6 +346,34 @@ export async function ensureAndroidPushRegistered(options: {
   } catch {
     return { registered: false, reason: 'registration_failed' };
   }
+}
+
+export async function unregisterAndroidPushNotifications(params: {
+  userId?: string | null;
+  token?: string | null;
+  pluginOverride?: NativePushNotificationsPlugin | null;
+}): Promise<void> {
+  if (params.userId) {
+    await deactivatePushTokenInSupabase({
+      userId: params.userId,
+      token: params.token,
+    });
+  }
+
+  const plugin = resolveNativePushPlugin(params.pluginOverride);
+  if (!plugin) return;
+
+  try {
+    await plugin.unregister?.();
+  } catch {
+    // Non-fatal if google-services.json isn't present or native unregister fails
+  }
+  try {
+    await plugin.removeAllDeliveredNotifications?.();
+  } catch {
+    // Non-fatal cleanup
+  }
+  cachedPushToken = null;
 }
 
 export async function upsertPushTokenInSupabase(params: {

@@ -1,16 +1,28 @@
 {
   "files": {
+    "assets/chat-wallpaper.jpg": {
+      "sha256": "89bbb7ad23fe401e14a85ef41a0958b5434d5dca701a1d55c63f18793bdc39b6",
+      "size": 90958
+    },
     "assets/data-locations-BoFVS0Tf.js": {
       "sha256": "46e8c0d278678ea75358bc9e1199ea5aede85e2f90360b39fc9a49d9ab4b1baf",
       "size": 51382
     },
-    "assets/index-BoYXTgVg.css": {
-      "sha256": "4aaadf887bf9ecc8c8a9d805f3e77c409d1ae1de1dfefba36487ef9d53bf82c0",
-      "size": 135652
+    "assets/index-CahlAiqG.css": {
+      "sha256": "10c82990d608e29ac6924384971ab80573dd80f42feabbe433e3b3439a719732",
+      "size": 151517
     },
-    "assets/index-DPiCIiyZ.js": {
-      "sha256": "ed04007c801cb2a6469be9f97e7e1cb3bf0d69676b2836af9dd629b63b210ddb",
-      "size": 1343955
+    "assets/index-CscQuspI.js": {
+      "sha256": "d4d027bf86f29fc6e467be278b39efd8041d5c52b514655cd4c7cb7f1af527d1",
+      "size": 1623811
+    },
+    "assets/meow-logo-click.ogg": {
+      "sha256": "a2424cd11fe762b62ff2133d0d6c3be7b5122281f4c5dfeb347534f7b0c73087",
+      "size": 9754
+    },
+    "assets/meow-logo-wink-sheet.webp": {
+      "sha256": "520d4c5da818001a8efe5c1e8b09e4e7e136cf5dfa2b9d8e3f5bd4bb32bdbf86",
+      "size": 452372
     },
     "assets/meow-logo.png": {
       "sha256": "87f60500a325f1490eff13b33b3492d39ee059454c5c5743d67999576ce30461",
@@ -20,17 +32,21 @@
       "sha256": "a526d1bb3288ef04d001028843220a24b0867a4edf8c685b69506d6525af36ff",
       "size": 158
     },
-    "assets/vendor-capacitor-DgQkvH3s.js": {
-      "sha256": "8e36632eba2f384d735cfcf350c8b295bb3f86f33e45acb99dc70c042627f312",
-      "size": 10995
+    "assets/vendor-capacitor-xYAPHWFu.js": {
+      "sha256": "45a37efd0c22a2082c642b4b22258396ce138e96d14637d2010a2b1eb76ecffd",
+      "size": 12143
     },
     "assets/vendor-supabase-Dg3zCikB.js": {
       "sha256": "b1a7bc97bcb0c209ac90545d108a1851259a30b10e9e376b5c2c5fd2eb4a2a06",
       "size": 217556
     },
-    "assets/vendor-updater-quL8yv58.js": {
-      "sha256": "8e5b28f856c32fd60dd0f09cb68762249257d89197a05d91bdd7b79bb154cf46",
+    "assets/vendor-updater-DFVXPN1_.js": {
+      "sha256": "2b633bf924863d72fa7d0929792208ae42ffc7f25bb227f0d707a182947d8923",
       "size": 9017
+    },
+    "assets/waffaq-two-tails-icon.png": {
+      "sha256": "188823115c76777fa303e6a90131850a52897a477548bddaa7bfe2ec02ea3582",
+      "size": 10140
     },
     "cordova.js": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -41,12 +57,12 @@
       "size": 0
     },
     "index.html": {
-      "sha256": "91a63d0384b2edefa9d683361e73f43386a8c1d1d58f422a8732d20db8332813",
-      "size": 6691
+      "sha256": "649bb413a4ea580869fb26baf72dc964dcf1c4ce054bdfaca1b726ed38699cc0",
+      "size": 7196
     },
     "sw.js": {
-      "sha256": "7618cd68a13691fe295222834b5f54d35f89d447b8fcbc627df42047e33b295e",
-      "size": 758
+      "sha256": "8bfa8c052374b9a9861432f4525efdfe08f1dc24128819762bc016629820e28f",
+      "size": 3399
     },
     "updates/apk-release.json": {
       "sha256": "a41c16a496ed5f0adf16bb16107e617d5aaf6e23a9ef8571307c5ce5977eecf9",

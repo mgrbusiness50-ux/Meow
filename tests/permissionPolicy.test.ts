@@ -23,6 +23,7 @@ interface MockAndroidNativeController {
   micRequestCalls: number;
   notifRequestCalls: number;
   checkCalls: number;
+  recheckAfterSettingsCalls: number;
   openSettingsCalls: number;
   deferMicDialog?: boolean;
   deferNotifDialog?: boolean;
@@ -97,10 +98,38 @@ function createMockNativeAdapter(
         }
         return buildNativeResult('notifications', controller.notifState, controller.androidApiLevel);
       },
-      openAppSettings: async () => {
+      recheckAfterSettings: async ({ permission }) => {
+        controller.recheckAfterSettingsCalls += 1;
+        controller.callLog.push(`recheckAfterSettings:${permission}`);
+        if (permission === 'notifications') {
+          if (controller.androidApiLevel < 33 || controller.notifState === 'granted') {
+            return buildNativeResult('notifications', controller.notifState, controller.androidApiLevel);
+          }
+          if (controller.notifState === 'prompt' || controller.notifState === 'prompt-with-rationale') {
+            controller.notifState = applyDecision(controller.notifNextDecision);
+          }
+          return buildNativeResult('notifications', controller.notifState, controller.androidApiLevel);
+        }
+        if (controller.micState === 'granted') {
+          return buildNativeResult('microphone', 'granted', controller.androidApiLevel);
+        }
+        if (controller.micState === 'prompt' || controller.micState === 'prompt-with-rationale') {
+          controller.micState = applyDecision(controller.micNextDecision);
+        }
+        return buildNativeResult('microphone', controller.micState, controller.androidApiLevel);
+      },
+      openAppSettings: async (options) => {
         controller.openSettingsCalls += 1;
-        controller.callLog.push('openAppSettings');
-        return { opened: true };
+        controller.callLog.push(
+          options?.permission ? `openAppSettings:${options.permission}` : 'openAppSettings'
+        );
+        return {
+          opened: true,
+          screen:
+            options?.permission === 'notifications' && controller.androidApiLevel >= 26
+              ? 'notification_settings'
+              : 'app_details',
+        };
       },
     }),
     openNativeAppSettings: async () => {
@@ -131,6 +160,7 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
       micRequestCalls: 0,
       notifRequestCalls: 0,
       checkCalls: 0,
+      recheckAfterSettingsCalls: 0,
       openSettingsCalls: 0,
     };
   });
@@ -357,6 +387,8 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(manifest).toContain('android.permission.POST_NOTIFICATIONS');
     expect(manifest).toContain('android.permission.VIBRATE');
     expect(manifest).toContain('android.hardware.microphone');
+    expect(manifest).toContain('com.google.firebase.messaging.default_notification_channel_id');
+    expect(manifest).toContain('meow_notifications');
 
     // Forbidden permissions remain absent (no CAMERA, no broad storage)
     expect(manifest).not.toContain('android.permission.CAMERA');
@@ -365,15 +397,18 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(manifest).not.toContain('READ_EXTERNAL_STORAGE');
     expect(manifest).not.toContain('WRITE_EXTERNAL_STORAGE');
 
-    // MainActivity registers MeowPermissionsPlugin and no longer triggers unsequenced ensureMicrophonePermission
+    // MainActivity registers MeowPermissionsPlugin, creates NotificationChannels, and attaches MeowWebChromeClient
     const mainActivity = fs.readFileSync(
       path.resolve(process.cwd(), 'android/app/src/main/java/com/meow/app/MainActivity.java'),
       'utf8'
     );
     expect(mainActivity).toContain('registerPlugin(MeowPermissionsPlugin.class)');
+    expect(mainActivity).toContain('MeowPermissionsPlugin.ensureNotificationChannels(this)');
+    expect(mainActivity).toContain('new MeowWebChromeClient(getBridge())');
+    expect(mainActivity).toContain('setWebChromeClient(meowWebChromeClient)');
     expect(mainActivity).not.toContain('ensureMicrophonePermission');
 
-    // Native MeowPermissionsPlugin handles official RECORD_AUDIO, POST_NOTIFICATIONS (Android 13+), and Settings Intent
+    // Native MeowPermissionsPlugin handles official RECORD_AUDIO, POST_NOTIFICATIONS (Android 13+), NotificationChannels (API 26+), Settings Intents, and recheckAfterSettings
     const pluginJava = fs.readFileSync(
       path.resolve(process.cwd(), 'android/app/src/main/java/com/meow/app/MeowPermissionsPlugin.java'),
       'utf8'
@@ -382,8 +417,44 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(pluginJava).toContain('Manifest.permission.RECORD_AUDIO');
     expect(pluginJava).toContain('Manifest.permission.POST_NOTIFICATIONS');
     expect(pluginJava).toContain('Build.VERSION_CODES.TIRAMISU');
+    expect(pluginJava).toContain('Build.VERSION_CODES.O');
+    expect(pluginJava).toContain('NotificationChannel');
+    expect(pluginJava).toContain('ensureNotificationChannels');
+    expect(pluginJava).toContain('meow_notifications');
+    expect(pluginJava).toContain('NotificationManagerCompat');
+    expect(pluginJava).toContain('areNotificationsEnabled');
+    expect(pluginJava).toContain('clearAsked');
+    expect(pluginJava).toContain('askedMicrophone');
+    expect(pluginJava).toContain('askedNotifications');
+    expect(pluginJava).toContain('recheckAfterSettings');
+    expect(pluginJava).toContain('ACTION_APP_NOTIFICATION_SETTINGS');
     expect(pluginJava).toContain('ACTION_APPLICATION_DETAILS_SETTINGS');
     expect(pluginJava).not.toContain('CAMERA');
+
+    const sendPushFn = fs.readFileSync(
+      path.resolve(process.cwd(), 'supabase/functions/send-push-notification/index.ts'),
+      'utf8'
+    );
+    expect(sendPushFn).toContain("channel_id: 'meow_notifications'");
+
+    // MeowWebChromeClient enforces official Photo Picker + SAF fallback + URI permission retention + AUDIO_CAPTURE guard
+    const webChromeJava = fs.readFileSync(
+      path.resolve(process.cwd(), 'android/app/src/main/java/com/meow/app/MeowWebChromeClient.java'),
+      'utf8'
+    );
+    expect(webChromeJava).toContain('extends BridgeWebChromeClient');
+    expect(webChromeJava).toContain('PickVisualMedia.isPhotoPickerAvailable');
+    expect(webChromeJava).toContain('Intent.ACTION_OPEN_DOCUMENT');
+    expect(webChromeJava).toContain('Intent.ACTION_GET_CONTENT');
+    expect(webChromeJava).toContain('takePersistableUriPermission');
+    expect(webChromeJava).toContain('meow_picker_cache');
+    expect(webChromeJava).toContain('FileProvider.getUriForFile');
+    expect(webChromeJava).toContain('RESOURCE_AUDIO_CAPTURE');
+    expect(webChromeJava).toContain('RESOURCE_VIDEO_CAPTURE');
+    expect(webChromeJava).not.toContain('Manifest.permission.CAMERA');
+    expect(webChromeJava).not.toContain('ACTION_IMAGE_CAPTURE');
+    expect(webChromeJava).not.toContain('READ_EXTERNAL_STORAGE');
+    expect(webChromeJava).not.toContain('READ_MEDIA_IMAGES');
 
     // Verify all <input type="file"> across src/ use system picker without capture= or geolocation
     const srcRoot = path.resolve(process.cwd(), 'src');
@@ -406,5 +477,115 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
       expect(content).not.toContain('navigator.geolocation');
       expect(content).not.toMatch(/<input[^>]*type=["']file["'][^>]*capture=/i);
     }
+  });
+
+  it('never auto-repeats startup prompts for previously denied OS permissions even if localStorage was cleared', async () => {
+    os.micState = 'prompt-with-rationale';
+    os.notifState = 'permanently-denied';
+
+    const { policy, state } = await loadHarness();
+    // Simulate cleared localStorage (startupSequenceCompleted === false) while OS remembers prior denials
+    const res = await state.runStartupPermissionsSequenceNow();
+
+    expect(res.ran).toBe(false);
+    expect(os.micRequestCalls).toBe(0);
+    expect(os.notifRequestCalls).toBe(0);
+    expect(os.callLog).toEqual([]);
+    expect(policy.hasCompletedStartupPermissionsSequence()).toBe(true);
+    expect(state.getManagedPermissionStatus('microphone')).toBe('prompt-with-rationale');
+    expect(state.getManagedPermissionStatus('notifications')).toBe('permanently-denied');
+  });
+
+  it('recovers via recheckAfterSettings when Settings changes to Ask-Every-Time without double-prompting, and respects Android < 13 notifications', async () => {
+    // 1) Android < 13 (API 31): notifications default granted via NotificationManagerCompat; only RECORD_AUDIO prompts on startup
+    os.androidApiLevel = 31;
+    os.micState = 'prompt';
+    os.notifState = 'granted';
+    os.micNextDecision = 'grant';
+
+    const { policy, state } = await loadHarness();
+    const startupRes = await state.runStartupPermissionsSequenceNow();
+
+    expect(startupRes.ran).toBe(true);
+    expect(os.micRequestCalls).toBe(1);
+    expect(os.notifRequestCalls).toBe(0);
+    expect(state.getManagedPermissionStatus('notifications')).toBe('granted');
+
+    // If notifications were turned off in Android 12 system settings, flow redirects to Settings without calling TIRAMISU dialog
+    os.notifState = 'permanently-denied';
+    const notifBlocked = await state.triggerNotificationPermissionFlow();
+    expect(notifBlocked.permanentlyDenied).toBe(true);
+    expect(os.notifRequestCalls).toBe(0);
+    expect(state.getPermissionModalState()).toEqual({
+      kind: 'notifications',
+      phase: 'permanently-denied',
+    });
+
+    // 2) Android 13+: verify Settings recovery when user switches Microphone from "Don't allow" -> "Ask every time"
+    os.androidApiLevel = 35;
+    os.micState = 'permanently-denied';
+    await policy.syncPermissionStatusFromOs('microphone');
+    const micBlocked = await state.requestMicrophonePermissionBeforeRecord();
+    expect(micBlocked.permanentlyDenied).toBe(true);
+    expect(state.getPermissionModalState()?.kind).toBe('microphone');
+
+    // User hasn't changed Settings yet -> stays permanently denied
+    await state.verifyPermissionModalAfterSettings();
+    expect(os.recheckAfterSettingsCalls).toBe(1);
+    expect(state.getPermissionModalState()?.phase).toBe('permanently-denied');
+
+    // User switches Android Settings to "Ask every time" (prompt), then taps "تحققتُ بعد التفعيل" and denies once in the OS dialog
+    const prevMicRequestCalls = os.micRequestCalls;
+    os.micState = 'prompt';
+    os.micNextDecision = 'soft-deny';
+    await state.verifyPermissionModalAfterSettings();
+    expect(os.recheckAfterSettingsCalls).toBe(2);
+    expect(os.micRequestCalls).toBe(prevMicRequestCalls); // Does NOT fire a second dialog immediately
+    expect(state.getPermissionModalState()).toBeNull();
+    expect(state.getManagedPermissionStatus('microphone')).toBe('prompt-with-rationale');
+  });
+
+  it('supports Android 7.0+ media/audio codecs, file reader error recovery, and targeted notification settings intent', async () => {
+    const { policy } = await loadHarness();
+    const { validateUploadedFile } = await import('../src/utils/sanitize.ts');
+
+    // Legacy & modern audio/video/document MIME formats accepted across Android 7.0–16
+    expect(
+      validateUploadedFile({ name: 'voice.3gp', type: 'audio/3gpp', size: 12000 }, 'audio').valid
+    ).toBe(true);
+    expect(
+      validateUploadedFile({ name: 'voice.m4a', type: 'audio/x-m4a', size: 12000 }, 'audio').valid
+    ).toBe(true);
+    expect(
+      validateUploadedFile({ name: 'clip.3gp', type: 'video/3gpp', size: 250000 }, 'video').valid
+    ).toBe(true);
+    expect(
+      validateUploadedFile({ name: 'report.pdf', type: 'application/pdf', size: 42000 }, 'document').valid
+    ).toBe(true);
+    expect(
+      validateUploadedFile(
+        { name: 'notes.docx', type: '', size: 18000 },
+        'document'
+      ).valid
+    ).toBe(true);
+
+    // ChatView handles FileReader error recovery cleanly and Gradle minSdkVersion matches Android 7.0 (API 24)
+    const chatViewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/ui/views/ChatView.ts'),
+      'utf8'
+    );
+    expect(chatViewSrc).toContain('reader.onerror');
+    expect(chatViewSrc).toContain('video/3gpp');
+    expect(chatViewSrc).toContain('audio/3gpp');
+
+    const gradleVars = fs.readFileSync(
+      path.resolve(process.cwd(), 'android/variables.gradle'),
+      'utf8'
+    );
+    expect(gradleVars).toContain('minSdkVersion = 24');
+    expect(gradleVars).toContain('targetSdkVersion = 36');
+
+    const settingsRes = await policy.openAppPermissionsSettings('notifications');
+    expect(settingsRes.openedNative).toBe(true);
   });
 });

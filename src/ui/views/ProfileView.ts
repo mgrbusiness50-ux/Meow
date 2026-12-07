@@ -10,17 +10,83 @@ import {
 } from '../../utils/sanitize.ts';
 import { attachSheetDragToDismiss, attachSwipeToCloseDrawer } from '../../utils/touchGestures.ts';
 import { processImageFileForUpload } from '../../utils/imageUpload.ts';
+import type {
+  AdminModerationPetItem,
+  AdminModerationUserItem,
+} from '../../services/accountManagementService.ts';
 
 let activeModalType: 'settings' | 'blocked' | 'contact' | 'notifications' | 'privacy' | 'terms' | null = null;
 let isSignOutConfirmOpen = false;
 let isSigningOut = false;
 let signOutErrorMessage = '';
+let isDeleteAccountModalOpen = false;
+let deleteAccountOtpSent = false;
+let deleteAccountMaskedEmail = '';
+let deleteAccountOtpInput = '';
+let deleteAccountAcknowledged = false;
+let isSendingDeleteOtp = false;
+let isConfirmingDeleteAccount = false;
+let deleteAccountErrorMessage = '';
+let deleteAccountStatusMessage = '';
+let deleteAccountCooldownUntilMs = 0;
+let deleteAccountCooldownTimer: ReturnType<typeof setInterval> | null = null;
+
+let isAdminModerationOpen = false;
+let adminModerationTab: 'users' | 'pets' = 'users';
+let adminSearchQuery = '';
+let adminLoading = false;
+let adminActionBusy = false;
+let adminErrorMessage = '';
+let adminUsersList: AdminModerationUserItem[] = [];
+let adminPetsList: AdminModerationPetItem[] = [];
+let adminConfirmTarget: {
+  kind: 'user' | 'pet';
+  id: string;
+  title: string;
+  subtitle: string;
+} | null = null;
+let adminDeleteReasonInput = '';
+
 let isAvatarEditorOpen = false;
 let pendingAvatarPreviewDataUrl = '';
 let isSavingAvatar = false;
 let isProcessingAvatarFile = false;
 let avatarErrorMessage = '';
 let previousBodyOverflow: string | null = null;
+
+function stopDeleteAccountCooldownTimer(): void {
+  if (deleteAccountCooldownTimer !== null) {
+    clearInterval(deleteAccountCooldownTimer);
+    deleteAccountCooldownTimer = null;
+  }
+}
+
+function getDeleteAccountRemainingCooldownSec(): number {
+  const diff = deleteAccountCooldownUntilMs - Date.now();
+  return diff > 0 ? Math.ceil(diff / 1000) : 0;
+}
+
+function startDeleteAccountCooldownTimer(seconds: number): void {
+  stopDeleteAccountCooldownTimer();
+  deleteAccountCooldownUntilMs = Date.now() + Math.max(1, seconds) * 1000;
+  deleteAccountCooldownTimer = setInterval(() => {
+    const remaining = getDeleteAccountRemainingCooldownSec();
+    const btn = document.getElementById('send-delete-account-otp-btn') as HTMLButtonElement | null;
+    if (remaining <= 0) {
+      stopDeleteAccountCooldownTimer();
+      deleteAccountCooldownUntilMs = 0;
+      if (btn && !isSendingDeleteOtp && !isConfirmingDeleteAccount) {
+        btn.disabled = false;
+        btn.textContent = deleteAccountOtpSent ? 'إعادة إرسال الرمز' : 'إرسال رمز التحقق';
+      }
+      return;
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = `إعادة الإرسال بعد ${remaining}ث`;
+    }
+  }, 1000);
+}
 
 export function setProfileDrawerScrollLock(locked: boolean): void {
   if (typeof document === 'undefined' || !document.body) return;
@@ -379,6 +445,8 @@ export function renderProfileSubModalsHtml(): string {
     ${renderDeletePetConfirmModal()}
     ${renderStatusChangeConfirmModal()}
     ${renderAdoptionActionConfirmModal()}
+    ${renderDeleteAccountConfirmModal(user)}
+    ${renderAdminModerationModal()}
     ${renderSignOutConfirmModal(user)}
   `;
 }
@@ -707,6 +775,35 @@ function renderProfileSideDrawer(
               </div>
             </div>
 
+            ${
+              state.isCurrentUserAdmin()
+                ? `
+            <!-- Admin-Only Section -->
+            <div class="pt-2 pb-1 border-t-2 border-brand-peachBorder/50 space-y-2">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[11px] font-black text-amber-800 font-baloo">
+                أدوات الإدارة
+              </span>
+              <button
+                id="drawer-admin-moderation-btn"
+                type="button"
+                class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-[22px] bg-white/95 border-2 border-amber-300/90 hover:border-brand-orange hover:shadow-soft transition-all cursor-pointer group text-right shadow-sm active:scale-[0.98]"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="w-9 h-9 rounded-full bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform border border-amber-200/80">
+                    <span class="material-symbols-outlined text-lg">admin_panel_settings</span>
+                  </div>
+                  <div class="min-w-0">
+                    <span class="text-sm font-black font-baloo text-brand-dark block leading-tight">إدارة الحسابات والحيوانات</span>
+                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">حذف الحسابات والملفات المخالفة</span>
+                  </div>
+                </div>
+                <i class="fa-solid fa-chevron-left text-[11px] text-amber-600 group-hover:text-brand-orange transition"></i>
+              </button>
+            </div>
+            `
+                : ''
+            }
+
             <!-- 6.5 إعدادات الحساب -->
             <div class="pt-2 pb-1 border-t-2 border-brand-peachBorder/50 space-y-2">
               <button
@@ -721,7 +818,7 @@ function renderProfileSideDrawer(
                   </div>
                   <div class="min-w-0">
                     <span class="text-sm font-black font-baloo text-brand-dark block leading-tight">إعدادات الحساب</span>
-                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">بيانات الحساب وحالة الحذف</span>
+                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">بيانات الحساب وحذف الحساب</span>
                   </div>
                 </div>
                 <i class="fa-solid fa-chevron-left text-[11px] text-brand-subtleGray group-hover:text-brand-orange transition"></i>
@@ -808,27 +905,20 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
                 <p><strong>إظهار رقم الهاتف في الملف الشخصي:</strong> ${user.showPhoneInProfile ? 'شغال (ظاهر)' : 'مقفول افتراضيًا (مخفي)'}</p>
               </div>
               <button
-                id="settings-delete-account-coming-soon-btn"
+                id="open-delete-account-modal-btn"
                 type="button"
-                disabled
-                aria-disabled="true"
-                class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-[22px] bg-white/75 border-2 border-brand-peachBorder/75 opacity-85 cursor-not-allowed select-none text-right shadow-sm"
+                class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-[22px] bg-rose-50/90 border-2 border-rose-200 hover:border-rose-400 hover:bg-rose-50 text-right shadow-sm cursor-pointer transition active:scale-[0.98] group"
               >
                 <div class="flex items-center gap-2.5 min-w-0">
-                  <div class="w-9 h-9 rounded-full bg-brand-cream text-brand-subtleGray flex items-center justify-center shrink-0 border border-brand-peachBorder/80">
+                  <div class="w-9 h-9 rounded-full bg-rose-500/15 text-rose-600 flex items-center justify-center shrink-0 border border-rose-200">
                     <span class="material-symbols-outlined text-lg">delete_forever</span>
                   </div>
                   <div class="min-w-0">
-                    <span class="text-sm font-black font-baloo text-brand-dark/80 block leading-tight">حذف الحساب</span>
-                    <span class="text-[11px] font-bold text-brand-subtleGray block truncate">مقفول دلوقتي • هيتوفر قريبًا</span>
+                    <span class="text-sm font-black font-baloo text-rose-700 block leading-tight">حذف الحساب نهائيًا</span>
+                    <span class="text-[11px] font-bold text-rose-600/80 block truncate">يتطلب تأكيد الهوية برمز OTP عبر البريد</span>
                   </div>
                 </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <span class="px-2.5 py-0.5 rounded-full bg-brand-cream border border-brand-peachBorder text-[10px] font-black text-brand-orange font-baloo shadow-sm">
-                    قريبًا
-                  </span>
-                  <span class="text-xs text-amber-500 font-bold" aria-hidden="true">🔒</span>
-                </div>
+                <i class="fa-solid fa-chevron-left text-[11px] text-rose-400 group-hover:text-rose-600 transition shrink-0"></i>
               </button>
               `
               : activeModalType === 'blocked'
@@ -1255,6 +1345,31 @@ export function attachProfileDrawerEvents(): void {
     });
   });
 
+  // Admin Moderation Panel Button in Drawer (Admin/Moderator ONLY)
+  const adminModerationBtn = document.getElementById('drawer-admin-moderation-btn');
+  if (adminModerationBtn) {
+    adminModerationBtn.addEventListener('click', () => {
+      if (!state.isCurrentUserAdmin()) return;
+      isAdminModerationOpen = true;
+      adminConfirmTarget = null;
+      adminDeleteReasonInput = '';
+      adminErrorMessage = '';
+      adminLoading = true;
+      state.setCurrentTab('profile');
+      void state.loadAdminModerationOverview(adminSearchQuery).then((res) => {
+        adminLoading = false;
+        if (res.success) {
+          adminUsersList = res.users;
+          adminPetsList = res.pets;
+          adminErrorMessage = '';
+        } else {
+          adminErrorMessage = res.errorMessage || 'تعذر تحميل بيانات الإدارة.';
+        }
+        state.setCurrentTab('profile');
+      });
+    });
+  }
+
   // Sign Out Button in Drawer
   const signOutBtn = document.getElementById('drawer-sign-out-btn');
   if (signOutBtn) {
@@ -1352,6 +1467,26 @@ export function attachProfileSubModalEvents(): void {
       }
     });
   });
+
+  // Open OTP Account Deletion modal from Account Settings modal
+  const openDeleteAccountBtn = document.getElementById('open-delete-account-modal-btn');
+  if (openDeleteAccountBtn) {
+    openDeleteAccountBtn.addEventListener('click', () => {
+      activeModalType = null;
+      isDeleteAccountModalOpen = true;
+      deleteAccountOtpSent = false;
+      deleteAccountMaskedEmail = '';
+      deleteAccountOtpInput = '';
+      deleteAccountAcknowledged = false;
+      isSendingDeleteOtp = false;
+      isConfirmingDeleteAccount = false;
+      deleteAccountErrorMessage = '';
+      deleteAccountStatusMessage = '';
+      stopDeleteAccountCooldownTimer();
+      deleteAccountCooldownUntilMs = 0;
+      state.setCurrentTab('profile');
+    });
+  }
 
   // Avatar Editor Modal Events
   const avatarBackdrop = document.getElementById('avatar-editor-backdrop');
@@ -1512,6 +1647,8 @@ export function attachProfileSubModalEvents(): void {
       if (result.success) {
         setProfileDrawerScrollLock(false);
         isSignOutConfirmOpen = false;
+        isDeleteAccountModalOpen = false;
+        isAdminModerationOpen = false;
         activeModalType = null;
         signOutErrorMessage = '';
       } else {
@@ -1519,6 +1656,270 @@ export function attachProfileSubModalEvents(): void {
           result.errorMessage || 'ماقدرناش نسجّل خروجك دلوقتي. جرب تاني.';
         state.setCurrentTab('profile');
       }
+    });
+  }
+
+  // Delete Account with OTP Modal Events
+  const deleteAccBackdrop = document.getElementById('delete-account-confirm-backdrop');
+  const cancelDeleteAccBtn = document.getElementById('cancel-delete-account-btn');
+  const sendDeleteOtpBtn = document.getElementById('send-delete-account-otp-btn') as HTMLButtonElement | null;
+  const otpInputEl = document.getElementById('delete-account-otp-input') as HTMLInputElement | null;
+  const ackCheckboxEl = document.getElementById('delete-account-ack-checkbox') as HTMLInputElement | null;
+  const confirmDeleteAccBtn = document.getElementById('confirm-delete-account-btn') as HTMLButtonElement | null;
+
+  const closeDeleteAccountModal = () => {
+    if (isSendingDeleteOtp || isConfirmingDeleteAccount) return;
+    isDeleteAccountModalOpen = false;
+    deleteAccountErrorMessage = '';
+    deleteAccountStatusMessage = '';
+    stopDeleteAccountCooldownTimer();
+    state.setCurrentTab('profile');
+  };
+
+  const syncDeleteConfirmButtonState = () => {
+    if (!confirmDeleteAccBtn) return;
+    const ready =
+      /^\d{6}$/.test(deleteAccountOtpInput.trim()) &&
+      deleteAccountAcknowledged &&
+      !isSendingDeleteOtp &&
+      !isConfirmingDeleteAccount;
+    confirmDeleteAccBtn.disabled = !ready;
+  };
+
+  if (cancelDeleteAccBtn) {
+    cancelDeleteAccBtn.addEventListener('click', closeDeleteAccountModal);
+  }
+  if (deleteAccBackdrop) {
+    deleteAccBackdrop.addEventListener('click', (e) => {
+      if (e.target === deleteAccBackdrop) closeDeleteAccountModal();
+    });
+  }
+  if (otpInputEl) {
+    otpInputEl.addEventListener('input', () => {
+      const cleaned = otpInputEl.value.replace(/\D/g, '').slice(0, 6);
+      if (otpInputEl.value !== cleaned) {
+        otpInputEl.value = cleaned;
+      }
+      deleteAccountOtpInput = cleaned;
+      syncDeleteConfirmButtonState();
+    });
+  }
+  if (ackCheckboxEl) {
+    ackCheckboxEl.addEventListener('change', () => {
+      deleteAccountAcknowledged = Boolean(ackCheckboxEl.checked);
+      syncDeleteConfirmButtonState();
+    });
+  }
+  if (sendDeleteOtpBtn) {
+    sendDeleteOtpBtn.addEventListener('click', async () => {
+      if (isSendingDeleteOtp || isConfirmingDeleteAccount || getDeleteAccountRemainingCooldownSec() > 0) {
+        return;
+      }
+      isSendingDeleteOtp = true;
+      deleteAccountErrorMessage = '';
+      deleteAccountStatusMessage = '';
+      state.setCurrentTab('profile');
+
+      const res = await state.requestAccountDeletionOtp();
+      isSendingDeleteOtp = false;
+      if (res.success) {
+        deleteAccountOtpSent = true;
+        deleteAccountMaskedEmail = res.maskedEmail || '';
+        deleteAccountStatusMessage = res.maskedEmail
+          ? `تم إرسال رمز التحقق (6 أرقام) إلى ${res.maskedEmail}`
+          : 'تم إرسال رمز التحقق (6 أرقام) إلى بريدك الإلكتروني المسجل.';
+        startDeleteAccountCooldownTimer(res.cooldownSeconds ?? 45);
+      } else {
+        deleteAccountErrorMessage =
+          res.errorMessage || 'تعذر إرسال رمز التأكيد حاليًا، حاول مرة أخرى.';
+        if (res.retryAfterSeconds && res.retryAfterSeconds > 0) {
+          startDeleteAccountCooldownTimer(res.retryAfterSeconds);
+        }
+      }
+      state.setCurrentTab('profile');
+    });
+  }
+  if (confirmDeleteAccBtn) {
+    confirmDeleteAccBtn.addEventListener('click', async () => {
+      if (isSendingDeleteOtp || isConfirmingDeleteAccount) return;
+      isConfirmingDeleteAccount = true;
+      deleteAccountErrorMessage = '';
+      state.setCurrentTab('profile');
+
+      const res = await state.confirmAccountDeletionWithOtp(
+        deleteAccountOtpInput,
+        deleteAccountAcknowledged
+      );
+      isConfirmingDeleteAccount = false;
+      if (res.success) {
+        stopDeleteAccountCooldownTimer();
+        setProfileDrawerScrollLock(false);
+        isDeleteAccountModalOpen = false;
+        isSignOutConfirmOpen = false;
+        isAdminModerationOpen = false;
+        activeModalType = null;
+        deleteAccountOtpInput = '';
+        deleteAccountAcknowledged = false;
+        deleteAccountOtpSent = false;
+        deleteAccountStatusMessage = '';
+        deleteAccountErrorMessage = '';
+      } else {
+        deleteAccountErrorMessage =
+          res.errorMessage || 'تعذر تأكيد حذف الحساب. تحقق من الرمز وحاول مرة أخرى.';
+        state.setCurrentTab('profile');
+      }
+    });
+  }
+
+  // Admin Moderation Modal Events (Admin/Moderator ONLY)
+  const adminBackdrop = document.getElementById('admin-moderation-backdrop');
+  const closeAdminBtn = document.getElementById('close-admin-moderation-btn');
+  const adminUsersTabBtn = document.getElementById('admin-tab-users');
+  const adminPetsTabBtn = document.getElementById('admin-tab-pets');
+  const adminSearchInputEl = document.getElementById('admin-moderation-search-input') as HTMLInputElement | null;
+  const adminSearchBtn = document.getElementById('admin-moderation-search-btn');
+  const adminReasonInputEl = document.getElementById('admin-delete-reason-input') as HTMLInputElement | null;
+  const confirmAdminDeleteBtn = document.getElementById('confirm-admin-delete-target-btn');
+  const cancelAdminDeleteBtn = document.getElementById('cancel-admin-delete-target-btn');
+
+  const closeAdminModal = () => {
+    if (adminActionBusy) return;
+    isAdminModerationOpen = false;
+    adminConfirmTarget = null;
+    adminDeleteReasonInput = '';
+    adminErrorMessage = '';
+    state.setCurrentTab('profile');
+  };
+
+  const refreshAdminOverview = async () => {
+    if (!state.isCurrentUserAdmin()) return;
+    adminLoading = true;
+    adminErrorMessage = '';
+    state.setCurrentTab('profile');
+    const res = await state.loadAdminModerationOverview(adminSearchQuery);
+    adminLoading = false;
+    if (res.success) {
+      adminUsersList = res.users;
+      adminPetsList = res.pets;
+    } else {
+      adminErrorMessage = res.errorMessage || 'تعذر تحديث قائمة الإدارة.';
+    }
+    state.setCurrentTab('profile');
+  };
+
+  if (closeAdminBtn) closeAdminBtn.addEventListener('click', closeAdminModal);
+  if (adminBackdrop) {
+    adminBackdrop.addEventListener('click', (e) => {
+      if (e.target === adminBackdrop) closeAdminModal();
+    });
+  }
+  if (adminUsersTabBtn) {
+    adminUsersTabBtn.addEventListener('click', () => {
+      if (adminActionBusy) return;
+      adminModerationTab = 'users';
+      adminConfirmTarget = null;
+      state.setCurrentTab('profile');
+    });
+  }
+  if (adminPetsTabBtn) {
+    adminPetsTabBtn.addEventListener('click', () => {
+      if (adminActionBusy) return;
+      adminModerationTab = 'pets';
+      adminConfirmTarget = null;
+      state.setCurrentTab('profile');
+    });
+  }
+  if (adminSearchInputEl) {
+    adminSearchInputEl.addEventListener('input', () => {
+      adminSearchQuery = adminSearchInputEl.value;
+    });
+  }
+  if (adminSearchBtn) {
+    adminSearchBtn.addEventListener('click', () => {
+      void refreshAdminOverview();
+    });
+  }
+  if (adminReasonInputEl) {
+    adminReasonInputEl.addEventListener('input', () => {
+      adminDeleteReasonInput = adminReasonInputEl.value;
+    });
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('.admin-delete-user-trigger').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (adminActionBusy) return;
+      const uid = btn.getAttribute('data-admin-user-id') || '';
+      const uname = btn.getAttribute('data-admin-user-name') || 'مستخدم';
+      const uemail = btn.getAttribute('data-admin-user-email') || '';
+      if (!uid) return;
+      adminConfirmTarget = {
+        kind: 'user',
+        id: uid,
+        title: `حذف حساب: ${uname}`,
+        subtitle: uemail || uid,
+      };
+      adminDeleteReasonInput = '';
+      adminErrorMessage = '';
+      state.setCurrentTab('profile');
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('.admin-delete-pet-trigger').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (adminActionBusy) return;
+      const pid = btn.getAttribute('data-admin-pet-id') || '';
+      const pname = btn.getAttribute('data-admin-pet-name') || 'حيوان أليف';
+      const ownerName = btn.getAttribute('data-admin-pet-owner') || '';
+      if (!pid) return;
+      adminConfirmTarget = {
+        kind: 'pet',
+        id: pid,
+        title: `حذف ملف الحيوان: ${pname}`,
+        subtitle: ownerName ? `المالك: ${ownerName}` : pid,
+      };
+      adminDeleteReasonInput = '';
+      adminErrorMessage = '';
+      state.setCurrentTab('profile');
+    });
+  });
+
+  if (cancelAdminDeleteBtn) {
+    cancelAdminDeleteBtn.addEventListener('click', () => {
+      if (adminActionBusy) return;
+      adminConfirmTarget = null;
+      adminDeleteReasonInput = '';
+      state.setCurrentTab('profile');
+    });
+  }
+
+  if (confirmAdminDeleteBtn) {
+    confirmAdminDeleteBtn.addEventListener('click', async () => {
+      if (adminActionBusy || !adminConfirmTarget) return;
+      adminActionBusy = true;
+      adminErrorMessage = '';
+      const target = adminConfirmTarget;
+      const reason = adminDeleteReasonInput;
+      state.setCurrentTab('profile');
+
+      const res =
+        target.kind === 'user'
+          ? await state.adminDeleteUserAccount(target.id, reason)
+          : await state.adminDeletePetListing(target.id, reason);
+
+      adminActionBusy = false;
+      if (res.success) {
+        if (target.kind === 'user') {
+          adminUsersList = adminUsersList.filter((u) => u.id !== target.id);
+          adminPetsList = adminPetsList.filter((p) => p.ownerId !== target.id);
+        } else {
+          adminPetsList = adminPetsList.filter((p) => p.id !== target.id);
+        }
+        adminConfirmTarget = null;
+        adminDeleteReasonInput = '';
+      } else {
+        adminErrorMessage = res.errorMessage || 'تعذر تنفيذ إجراء الحذف الإداري.';
+      }
+      state.setCurrentTab('profile');
     });
   }
 }
@@ -1709,6 +2110,304 @@ function renderSignOutConfirmModal(user: ReturnType<typeof state.getUser>): stri
           >
             إلغاء
           </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDeleteAccountConfirmModal(user: ReturnType<typeof state.getUser>): string {
+  if (!isDeleteAccountModalOpen) return '';
+  const remainingCooldown = getDeleteAccountRemainingCooldownSec();
+  const isOtpValid = /^\d{6}$/.test(deleteAccountOtpInput.trim());
+  const canConfirm = isOtpValid && deleteAccountAcknowledged && !isSendingDeleteOtp && !isConfirmingDeleteAccount;
+  const sendDisabled = isSendingDeleteOtp || isConfirmingDeleteAccount || remainingCooldown > 0;
+  const sendLabel = isSendingDeleteOtp
+    ? 'بنبعت الرمز...'
+    : remainingCooldown > 0
+    ? `إعادة الإرسال بعد ${remainingCooldown}ث`
+    : deleteAccountOtpSent
+    ? 'إعادة إرسال الرمز'
+    : 'إرسال رمز التحقق';
+
+  return `
+    <div id="delete-account-confirm-backdrop" class="fixed inset-0 z-[96] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in" dir="rtl">
+      <div class="bg-[#FFF9E9] w-full max-w-sm rounded-t-[32px] rounded-b-none sm:rounded-[32px] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border-2 border-b-0 sm:border-b-2 border-rose-300 shadow-2xl space-y-4 text-right animate-slide-up font-baloo text-[#2d221b] max-h-[90dvh] overflow-y-auto overscroll-contain">
+        <div class="flex items-center gap-3 pb-3 border-b border-rose-200/80">
+          <div class="w-12 h-12 rounded-2xl bg-rose-500/15 text-rose-600 flex items-center justify-center text-xl shrink-0 border border-rose-200">
+            <span class="material-symbols-outlined">delete_forever</span>
+          </div>
+          <div class="min-w-0">
+            <h3 class="text-lg font-black text-rose-800 m-0">حذف الحساب نهائيًا</h3>
+            <p class="text-xs font-bold text-[#786555] m-0 truncate">
+              ${escapeHtml(deleteAccountMaskedEmail || user.email || user.name || '')}
+            </p>
+          </div>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-white border border-rose-200 space-y-1.5">
+          <p class="text-xs sm:text-sm font-black text-rose-800 m-0">
+            تحذير: الإجراء ده نهائي ومش بيتراجع!
+          </p>
+          <p class="text-[11px] sm:text-xs font-bold text-[#786555] leading-relaxed m-0">
+            هيتم حذف حسابك، وملفات حيواناتك، والصور المحفوظة، وإيقاف تسجيل الدخول فورًا. لحمايتك، هنبعت رمز تحقق OTP من 6 أرقام على بريدك الإلكتروني.
+          </p>
+        </div>
+
+        <button
+          id="send-delete-account-otp-btn"
+          type="button"
+          ${sendDisabled ? 'disabled' : ''}
+          class="w-full h-11 rounded-2xl bg-brand-orange hover:bg-brand-orangeHover disabled:opacity-60 text-white font-black text-xs sm:text-sm shadow-sm transition cursor-pointer active:scale-95 font-baloo"
+        >
+          ${sendLabel}
+        </button>
+
+        ${
+          deleteAccountStatusMessage
+            ? `<div id="delete-account-status-msg" class="rounded-2xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800 leading-relaxed">${escapeHtml(deleteAccountStatusMessage)}</div>`
+            : ''
+        }
+
+        ${
+          deleteAccountErrorMessage
+            ? `<div id="delete-account-error-msg" role="alert" class="rounded-2xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700 leading-relaxed">${escapeHtml(deleteAccountErrorMessage)}</div>`
+            : ''
+        }
+
+        <div class="space-y-2">
+          <label for="delete-account-otp-input" class="block text-xs font-black text-[#2d221b]">
+            رمز التأكيد (6 أرقام)
+          </label>
+          <input
+            id="delete-account-otp-input"
+            type="text"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="6"
+            placeholder="000000"
+            value="${escapeAttr(deleteAccountOtpInput)}"
+            dir="ltr"
+            class="w-full h-12 px-4 rounded-2xl bg-white border-2 border-[#d6c7b2] focus:border-brand-orange focus:outline-none text-center text-lg font-black tracking-[0.35em] text-[#1a1612]"
+          />
+
+          <label class="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
+            <input
+              id="delete-account-ack-checkbox"
+              type="checkbox"
+              ${deleteAccountAcknowledged ? 'checked' : ''}
+              class="mt-0.5 w-4 h-4 rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+            />
+            <span class="text-[11px] sm:text-xs font-bold text-[#2d221b] leading-snug">
+              أؤكد رغبتي في حذف حسابي وجميع بياناتي وملفات حيواناتي نهائيًا.
+            </span>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <button
+            id="confirm-delete-account-btn"
+            type="button"
+            ${canConfirm ? '' : 'disabled'}
+            class="h-12 rounded-2xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-black text-sm shadow-sm transition active:scale-95 font-baloo cursor-pointer"
+          >
+            ${isConfirmingDeleteAccount ? 'بنحذف الحساب...' : 'تأكيد الحذف'}
+          </button>
+          <button
+            id="cancel-delete-account-btn"
+            type="button"
+            ${isSendingDeleteOtp || isConfirmingDeleteAccount ? 'disabled' : ''}
+            class="h-12 rounded-2xl bg-[#fffefc] hover:bg-[#faf6ed] border-2 border-[#d6c7b2] text-[#2d221b] font-black text-sm transition cursor-pointer active:scale-95 font-baloo"
+          >
+            إلغاء
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderAdminModerationModal(): string {
+  if (!isAdminModerationOpen || !state.isCurrentUserAdmin()) return '';
+
+  const currentUid = state.getUser().id;
+  const users = adminUsersList;
+  const pets = adminPetsList;
+
+  return `
+    <div id="admin-moderation-backdrop" class="fixed inset-0 z-[96] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in" dir="rtl">
+      <div class="bg-[#FFF9E9] w-full max-w-md rounded-t-[32px] rounded-b-none sm:rounded-[32px] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border-2 border-b-0 sm:border-b-2 border-amber-300 shadow-2xl space-y-3.5 text-right animate-slide-up font-baloo text-[#2d221b] max-h-[90dvh] flex flex-col">
+        <div class="flex items-center justify-between pb-3 border-b border-brand-peachBorder/60 shrink-0">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-700 flex items-center justify-center border border-amber-200 shrink-0">
+              <span class="material-symbols-outlined">admin_panel_settings</span>
+            </div>
+            <div class="min-w-0">
+              <h3 class="text-base sm:text-lg font-black text-[#1a1612] m-0">لوحة إدارة Meow</h3>
+              <p class="text-[11px] font-bold text-[#786555] m-0">إدارة وحذف الحسابات وملفات الحيوانات</p>
+            </div>
+          </div>
+          <button
+            id="close-admin-moderation-btn"
+            type="button"
+            aria-label="إغلاق لوحة الإدارة"
+            class="w-9 h-9 rounded-full bg-white border-2 border-brand-peachBorder text-brand-dark flex items-center justify-center cursor-pointer hover:border-brand-orange"
+          >
+            <i class="fa-solid fa-xmark text-sm"></i>
+          </button>
+        </div>
+
+        <!-- Tabs -->
+        <div class="grid grid-cols-2 gap-2 shrink-0">
+          <button
+            id="admin-tab-users"
+            type="button"
+            class="h-10 rounded-full text-xs font-black transition cursor-pointer ${
+              adminModerationTab === 'users'
+                ? 'bg-brand-orange text-white shadow-soft'
+                : 'bg-white border-2 border-brand-peachBorder text-brand-dark'
+            }"
+          >
+            الحسابات (${users.length})
+          </button>
+          <button
+            id="admin-tab-pets"
+            type="button"
+            class="h-10 rounded-full text-xs font-black transition cursor-pointer ${
+              adminModerationTab === 'pets'
+                ? 'bg-brand-orange text-white shadow-soft'
+                : 'bg-white border-2 border-brand-peachBorder text-brand-dark'
+            }"
+          >
+            ملفات الحيوانات (${pets.length})
+          </button>
+        </div>
+
+        <!-- Search Bar -->
+        <div class="flex items-center gap-2 shrink-0">
+          <input
+            id="admin-moderation-search-input"
+            type="text"
+            value="${escapeAttr(adminSearchQuery)}"
+            placeholder="بحث بالاسم أو البريد أو المعرف..."
+            class="flex-1 h-10 px-3.5 rounded-2xl bg-white border-2 border-brand-peachBorder focus:border-brand-orange focus:outline-none text-xs font-bold"
+          />
+          <button
+            id="admin-moderation-search-btn"
+            type="button"
+            class="h-10 px-4 rounded-2xl bg-[#2d221b] text-white text-xs font-black cursor-pointer shrink-0 active:scale-95"
+          >
+            بحث
+          </button>
+        </div>
+
+        ${
+          adminErrorMessage
+            ? `<div id="admin-moderation-error" role="alert" class="rounded-2xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 shrink-0">${escapeHtml(adminErrorMessage)}</div>`
+            : ''
+        }
+
+        ${
+          adminConfirmTarget
+            ? `
+            <div id="admin-delete-confirm-box" class="p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-2.5 shrink-0">
+              <div>
+                <p class="text-xs font-black text-rose-800 m-0">${escapeHtml(adminConfirmTarget.title)}</p>
+                <p class="text-[11px] font-bold text-rose-700/80 m-0 truncate">${escapeHtml(adminConfirmTarget.subtitle)}</p>
+              </div>
+              <input
+                id="admin-delete-reason-input"
+                type="text"
+                maxlength="180"
+                value="${escapeAttr(adminDeleteReasonInput)}"
+                placeholder="سبب الحذف (اختياري للمراجعة الإدارية)..."
+                class="w-full h-9 px-3 rounded-xl bg-white border border-rose-200 text-xs font-bold focus:outline-none"
+              />
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  id="confirm-admin-delete-target-btn"
+                  type="button"
+                  ${adminActionBusy ? 'disabled' : ''}
+                  class="h-10 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer disabled:opacity-60"
+                >
+                  ${adminActionBusy ? 'جاري الحذف...' : 'تأكيد الحذف النهائي'}
+                </button>
+                <button
+                  id="cancel-admin-delete-target-btn"
+                  type="button"
+                  ${adminActionBusy ? 'disabled' : ''}
+                  class="h-10 rounded-xl bg-white border border-rose-200 text-brand-dark text-xs font-black cursor-pointer"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+            `
+            : ''
+        }
+
+        <div class="flex-1 min-h-[180px] overflow-y-auto space-y-2 pl-1 overscroll-contain">
+          ${
+            adminLoading
+              ? `<div class="py-10 text-center text-xs font-black text-brand-subtleGray">بنحمّل البيانات من السيرفر...</div>`
+              : adminModerationTab === 'users'
+              ? users.length === 0
+                ? `<div class="py-10 text-center text-xs font-bold text-brand-subtleGray">لا توجد حسابات مطابقة حاليًا.</div>`
+                : users
+                    .map((u) => {
+                      const isSelf = u.id === currentUid;
+                      const isProtectedAdmin = u.role === 'admin';
+                      return `
+                      <div class="p-3 rounded-2xl bg-white border-2 border-brand-peachBorder/80 flex items-center justify-between gap-2 shadow-sm">
+                        <div class="min-w-0">
+                          <p class="text-xs font-black text-[#1a1612] m-0 truncate">${escapeHtml(u.name)}</p>
+                          <p class="text-[11px] font-bold text-[#786555] m-0 truncate">${escapeHtml(u.email || u.city || u.id)}</p>
+                          <span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-brand-cream border border-brand-peachBorder text-[10px] font-black text-brand-dark">
+                            ${escapeHtml(u.role)} • ${u.petsCount} أليف
+                          </span>
+                        </div>
+                        ${
+                          isSelf || isProtectedAdmin
+                            ? `<span class="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-black text-amber-700 shrink-0">${isSelf ? 'حسابك' : 'مدير'}</span>`
+                            : `<button
+                                type="button"
+                                data-admin-user-id="${escapeAttr(u.id)}"
+                                data-admin-user-name="${escapeAttr(u.name)}"
+                                data-admin-user-email="${escapeAttr(u.email || u.city || '')}"
+                                class="admin-delete-user-trigger h-9 px-3 rounded-xl bg-rose-50 hover:bg-rose-600 hover:text-white border border-rose-200 text-rose-700 text-[11px] font-black transition cursor-pointer shrink-0"
+                              >
+                                حذف الحساب
+                              </button>`
+                        }
+                      </div>`;
+                    })
+                    .join('')
+              : pets.length === 0
+              ? `<div class="py-10 text-center text-xs font-bold text-brand-subtleGray">لا توجد ملفات حيوانات مطابقة حاليًا.</div>`
+              : pets
+                  .map(
+                    (pet) => `
+                    <div class="p-3 rounded-2xl bg-white border-2 border-brand-peachBorder/80 flex items-center justify-between gap-2 shadow-sm">
+                      <div class="min-w-0">
+                        <p class="text-xs font-black text-[#1a1612] m-0 truncate">${escapeHtml(pet.name)} ${pet.breed ? `• ${escapeHtml(pet.breed)}` : ''}</p>
+                        <p class="text-[11px] font-bold text-[#786555] m-0 truncate">المالك: ${escapeHtml(pet.ownerName)}</p>
+                        <span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-brand-cream border border-brand-peachBorder text-[10px] font-black text-brand-dark">
+                          ${escapeHtml(pet.species)} • ${escapeHtml(pet.status)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        data-admin-pet-id="${escapeAttr(pet.id)}"
+                        data-admin-pet-name="${escapeAttr(pet.name)}"
+                        data-admin-pet-owner="${escapeAttr(pet.ownerName)}"
+                        class="admin-delete-pet-trigger h-9 px-3 rounded-xl bg-rose-50 hover:bg-rose-600 hover:text-white border border-rose-200 text-rose-700 text-[11px] font-black transition cursor-pointer shrink-0"
+                      >
+                        حذف الأليف
+                      </button>
+                    </div>`
+                  )
+                  .join('')
+          }
         </div>
       </div>
     </div>

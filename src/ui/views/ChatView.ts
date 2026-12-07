@@ -1949,7 +1949,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
         type="file" 
         id="chat-file-picker" 
         class="hidden" 
-        accept="image/*,video/mp4,video/webm,video/quicktime,application/pdf,.doc,.docx,.txt"
+        accept="image/*,video/mp4,video/webm,video/quicktime,video/3gpp,application/pdf,.doc,.docx,.txt"
       />
 
       <!-- Hidden File Input for Custom Sticker Creation (kept dormant while Coming Soon) -->
@@ -3569,6 +3569,15 @@ export function attachChatEvents(): void {
         updateMediaPreviewSlotInPlace();
       };
 
+      reader.onerror = () => {
+        showMobileToast('تعذر قراءة الصورة من الجهاز، حاول اختيارها مرة أخرى.', 'danger');
+        filePicker.value = '';
+      };
+
+      reader.onabort = () => {
+        filePicker.value = '';
+      };
+
       reader.readAsDataURL(file);
     });
   }
@@ -3653,6 +3662,7 @@ export function attachChatEvents(): void {
         'audio/mp4',
         'audio/aac',
         'audio/ogg;codecs=opus',
+        'audio/3gpp',
       ];
       const supportedMimeType =
         typeof MediaRecorder.isTypeSupported === 'function'

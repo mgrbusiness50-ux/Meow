@@ -17,13 +17,13 @@ VALUES (
   'support-attachments',
   false,
   12582912,
-  ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+  ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif']
 )
 ON CONFLICT (id) DO UPDATE
 SET
   public = false,
   file_size_limit = 12582912,
-  allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+  allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif'];
 
 DROP POLICY IF EXISTS support_attachments_select_owner ON storage.objects;
 CREATE POLICY support_attachments_select_owner ON storage.objects
@@ -67,9 +67,9 @@ VALUES (
   false,
   26214400,
   ARRAY[
-    'image/jpeg', 'image/png', 'image/webp', 'image/gif',
-    'video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp',
-    'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/aac',
+    'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif',
+    'video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp', 'video/x-m4v',
+    'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/x-m4a', 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/3gpp', 'audio/amr',
     'application/pdf', 'text/plain', 'application/msword',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   ]
@@ -79,9 +79,9 @@ SET
   public = false,
   file_size_limit = 26214400,
   allowed_mime_types = ARRAY[
-    'image/jpeg', 'image/png', 'image/webp', 'image/gif',
-    'video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp',
-    'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/aac',
+    'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif',
+    'video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp', 'video/x-m4v',
+    'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/x-m4a', 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/3gpp', 'audio/amr',
     'application/pdf', 'text/plain', 'application/msword',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   ];

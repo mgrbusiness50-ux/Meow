@@ -692,20 +692,37 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     const drawerDeleteBtn = document.getElementById(
       'drawer-delete-account-coming-soon-btn'
     ) as HTMLButtonElement | null;
-    const settingsDeleteBtn = document.getElementById(
+    const settingsComingSoonBtn = document.getElementById(
       'settings-delete-account-coming-soon-btn'
+    ) as HTMLButtonElement | null;
+    const openDeleteModalBtn = document.getElementById(
+      'open-delete-account-modal-btn'
     ) as HTMLButtonElement | null;
 
     expect(drawerDeleteBtn).toBeNull();
+    expect(settingsComingSoonBtn).toBeNull();
+    expect(document.getElementById('drawer-admin-moderation-btn')).toBeNull();
 
-    expect(settingsDeleteBtn).not.toBeNull();
-    expect(settingsDeleteBtn?.disabled).toBe(true);
-    expect(settingsDeleteBtn?.getAttribute('aria-disabled')).toBe('true');
-    expect(settingsDeleteBtn?.textContent).toContain('حذف الحساب');
-    expect(settingsDeleteBtn?.textContent).toContain('قريبًا');
+    expect(openDeleteModalBtn).not.toBeNull();
+    expect(openDeleteModalBtn?.disabled).toBe(false);
+    expect(openDeleteModalBtn?.textContent).toContain('حذف الحساب نهائيًا');
+    expect(openDeleteModalBtn?.textContent).toContain('OTP');
 
-    expect(document.getElementById('open-delete-account-modal-btn')).toBeNull();
     expect(document.getElementById('delete-account-confirm-backdrop')).toBeNull();
+
+    openDeleteModalBtn?.click();
+    subHost.innerHTML = renderProfileSubModalsHtml();
+    attachProfileSubModalEvents();
+
+    expect(document.getElementById('delete-account-confirm-backdrop')).not.toBeNull();
+    expect(document.getElementById('send-delete-account-otp-btn')).not.toBeNull();
+    expect(document.getElementById('delete-account-otp-input')).not.toBeNull();
+    expect(document.getElementById('delete-account-ack-checkbox')).not.toBeNull();
+    const confirmDeleteBtn = document.getElementById(
+      'confirm-delete-account-btn'
+    ) as HTMLButtonElement | null;
+    expect(confirmDeleteBtn).not.toBeNull();
+    expect(confirmDeleteBtn?.disabled).toBe(true);
   });
 
   it('Storage fallback: uploadPetPhotosToStorage preserves compressed inline image when pet-photos bucket is missing, and uses publicUrl when bucket exists', async () => {

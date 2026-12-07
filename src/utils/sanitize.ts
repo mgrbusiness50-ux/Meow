@@ -8,7 +8,7 @@ const SAFE_IMAGE_DATA_URL_RE =
   /^data:image\/(?:png|jpeg|jpg|webp|gif|bmp|avif|heic|heif);base64,[A-Za-z0-9+/=\s]+$/i;
 
 const SAFE_AUDIO_DATA_URL_RE =
-  /^data:audio\/(?:webm|ogg|mp4|mpeg|mp3|wav|aac);base64,[A-Za-z0-9+/=\s]+$/i;
+  /^data:audio\/(?:webm|ogg|mp4|x-m4a|mpeg|mp3|wav|aac|3gpp);base64,[A-Za-z0-9+/=\s]+$/i;
 
 export function escapeHtml(value: unknown): string {
   if (value === null || value === undefined) return '';
@@ -145,7 +145,7 @@ const UPLOAD_RULES: Record<
   video: {
     maxBytes: 25 * 1024 * 1024,
     mimePrefixes: [],
-    mimeExact: ['video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp'],
+    mimeExact: ['video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp', 'video/x-m4v'],
     labelAr: 'الفيديو (MP4 / WEBM / MOV بحد أقصى 25 ميجابايت)',
   },
   document: {
