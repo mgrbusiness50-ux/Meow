@@ -402,7 +402,7 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
       path.resolve(process.cwd(), 'android/app/src/main/java/com/meow/app/MainActivity.java'),
       'utf8'
     );
-    expect(mainActivity).toContain('registerPlugin(MeowPermissionsPlugin.class)');
+    expect(mainActivity).toContain('filteredPlugins.add(MeowPermissionsPlugin.class)');
     expect(mainActivity).toContain('MeowPermissionsPlugin.ensureNotificationChannels(this)');
     expect(mainActivity).toContain('new MeowWebChromeClient(getBridge())');
     expect(mainActivity).toContain('setWebChromeClient(meowWebChromeClient)');
