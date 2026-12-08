@@ -7,14 +7,9 @@ import {
   Auth,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import type { GoogleAuthAccount } from '../types.ts';
 
-export interface GoogleAuthAccount {
-  uid: string;
-  email: string;
-  displayName: string;
-  photoURL: string;
-  emailVerified: boolean;
-}
+export type { GoogleAuthAccount };
 
 export interface GoogleAuthResult {
   success: boolean;

@@ -186,6 +186,14 @@ export function isDataUrl(value?: string | null): boolean {
   return Boolean(value && /^data:/i.test(value.trim()));
 }
 
+export function isBlobUrl(value?: string | null): boolean {
+  return Boolean(value && /^blob:/i.test(value.trim()));
+}
+
+export function isInlineOrBlobUrl(value?: string | null): boolean {
+  return Boolean(value && /^(?:data|blob):/i.test(value.trim()));
+}
+
 export async function uploadBlobToPublicBucket(params: {
   bucket: PublicImageBucket;
   userId: string;
@@ -264,15 +272,25 @@ export async function uploadImageOrPassThrough(params: {
   userId: string;
   source: string;
   subFolder?: string;
-}): Promise<{ url: string; uploaded: boolean; usedInlineFallback?: boolean; errorMessage?: string }> {
+}): Promise<{ url: string; uploaded: boolean; errorMessage?: string }> {
   const trimmed = (params.source || '').trim();
-  if (!trimmed || !isDataUrl(trimmed)) {
+  if (!trimmed) {
+    return { url: '', uploaded: false };
+  }
+  if (isBlobUrl(trimmed)) {
+    return {
+      url: '',
+      uploaded: false,
+      errorMessage: 'رابط الصورة المحلي غير صالح للحفظ الدائم، يرجى إعادة اختيار الصورة.',
+    };
+  }
+  if (!isDataUrl(trimmed)) {
     return { url: trimmed, uploaded: false };
   }
 
   const parsed = dataUrlToBlob(trimmed);
   if (!parsed) {
-    return { url: trimmed, uploaded: false, errorMessage: 'صيغة الصورة غير صالحة.' };
+    return { url: '', uploaded: false, errorMessage: 'صيغة الصورة غير صالحة.' };
   }
 
   const res = await uploadBlobToPublicBucket({
@@ -284,10 +302,12 @@ export async function uploadImageOrPassThrough(params: {
   });
 
   if (!res.success || !res.publicUrl) {
-    if (res.bucketUnavailable || res.errorCategory === 'rls_denied') {
-      return { url: trimmed, uploaded: true, usedInlineFallback: true };
-    }
-    return { url: trimmed, uploaded: false, errorMessage: res.errorMessage };
+    return {
+      url: '',
+      uploaded: false,
+      errorMessage:
+        res.errorMessage || 'تعذر رفع الصورة إلى مخزن الملفات، لم يتم حفظ التغيير.',
+    };
   }
 
   return { url: res.publicUrl, uploaded: true };
@@ -308,7 +328,10 @@ export async function uploadPetPhotosToStorage(
       source: clean,
       subFolder: petId && isValidUuid(petId) ? petId : undefined,
     });
-    if (isDataUrl(clean) && !uploaded.uploaded) {
+    if (
+      isInlineOrBlobUrl(clean) &&
+      (!uploaded.uploaded || !uploaded.url || isInlineOrBlobUrl(uploaded.url))
+    ) {
       return {
         urls: photos,
         errorMessage: uploaded.errorMessage || 'تعذر رفع إحدى صور الأليف إلى السيرفر.',

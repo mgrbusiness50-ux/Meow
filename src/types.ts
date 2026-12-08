@@ -335,3 +335,11 @@ export interface FilterState {
   recommendedForPetId?: string;
   sortBy: 'distance' | 'newest' | 'recommended';
 }
+
+export interface GoogleAuthAccount {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  emailVerified: boolean;
+}

@@ -8,13 +8,13 @@
       "sha256": "46e8c0d278678ea75358bc9e1199ea5aede85e2f90360b39fc9a49d9ab4b1baf",
       "size": 51382
     },
+    "assets/index-CLoF07qX.js": {
+      "sha256": "517c9b58c8dc8f4b729bf7426ecb3634d2ff4e2e04319e90618343e8aa85cd3a",
+      "size": 1624079
+    },
     "assets/index-CahlAiqG.css": {
       "sha256": "10c82990d608e29ac6924384971ab80573dd80f42feabbe433e3b3439a719732",
       "size": 151517
-    },
-    "assets/index-CscQuspI.js": {
-      "sha256": "d4d027bf86f29fc6e467be278b39efd8041d5c52b514655cd4c7cb7f1af527d1",
-      "size": 1623811
     },
     "assets/meow-logo-click.ogg": {
       "sha256": "a2424cd11fe762b62ff2133d0d6c3be7b5122281f4c5dfeb347534f7b0c73087",
@@ -57,7 +57,7 @@
       "size": 0
     },
     "index.html": {
-      "sha256": "649bb413a4ea580869fb26baf72dc964dcf1c4ce054bdfaca1b726ed38699cc0",
+      "sha256": "1b487b91b3e0d75b74d7d9488e314a7322242e064a414f08711377f899385d61",
       "size": 7196
     },
     "sw.js": {

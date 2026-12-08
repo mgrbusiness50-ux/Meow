@@ -176,13 +176,8 @@ export function renderHeader(): string {
 }
 
 export function attachHeaderEvents(): void {
-  // Logo click -> go to mating
-  const logo = document.getElementById('header-logo-container');
-  if (logo) {
-    logo.addEventListener('click', () => {
-      state.setCurrentTab('mating');
-    });
-  }
+  // Header logo interactions (meow audio + haptics only, no tab navigation)
+  // are handled globally via [data-meow-logo] in globalInteractions.ts.
 
   // Grid/List View Switcher
   const btnGrid = document.getElementById('btn-grid-view');

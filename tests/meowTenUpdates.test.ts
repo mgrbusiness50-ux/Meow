@@ -725,15 +725,21 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     expect(confirmDeleteBtn?.disabled).toBe(true);
   });
 
-  it('Storage fallback: uploadPetPhotosToStorage preserves compressed inline image when pet-photos bucket is missing, and uses publicUrl when bucket exists', async () => {
+  it('Storage guard: uploadPetPhotosToStorage and uploadImageOrPassThrough reject inline base64 fallback with clear errors, and DB helpers refuse un-uploaded data URLs', async () => {
     const uploadMock = vi.fn();
     const getPublicUrlMock = vi.fn(() => ({
       data: { publicUrl: 'https://cdn.example.com/storage/v1/object/public/pet-photos/u1/p1.jpg' },
     }));
+    const upsertMock = vi.fn();
+    const insertMock = vi.fn();
 
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => true,
       getSupabaseClient: () => ({
+        from: () => ({
+          upsert: upsertMock,
+          insert: insertMock,
+        }),
         storage: {
           from: () => ({
             upload: uploadMock,
@@ -743,36 +749,71 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       }),
     }));
 
-    const { uploadPetPhotosToStorage, uploadImageOrPassThrough, AVATARS_BUCKET } = await import(
-      '../src/services/supabaseStorageService.ts'
-    );
+    const [
+      { uploadPetPhotosToStorage, uploadImageOrPassThrough, AVATARS_BUCKET },
+      { upsertPetInSupabase },
+      { sendExtendedChatMessageInSupabase },
+    ] = await Promise.all([
+      import('../src/services/supabaseStorageService.ts'),
+      import('../src/services/supabaseDataService.ts'),
+      import('../src/services/supabaseChatService.ts'),
+    ]);
 
     const sampleDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/';
     const uid = '11111111-1111-4111-8111-111111111111';
     const petId = '22222222-2222-4222-8222-222222222222';
+    const convId = '33333333-3333-4333-8333-333333333333';
 
-    // Case 1: Bucket not found on Supabase yet -> graceful fallback, zero blocker error
+    // Case 1: Bucket not found -> clear error returned, user draft photos preserved, no silent base64 save
     uploadMock.mockResolvedValueOnce({
       error: { message: 'Bucket not found', statusCode: '404' },
     });
     const missingBucketRes = await uploadPetPhotosToStorage([sampleDataUrl], uid, petId);
-    expect(missingBucketRes.errorMessage).toBeUndefined();
+    expect(missingBucketRes.errorMessage).toContain('pet-photos');
     expect(missingBucketRes.urls).toEqual([sampleDataUrl]);
 
-    // Case 2: Storage RLS policy missing on avatars -> graceful fallback
+    // Case 2: Storage RLS policy denied on avatars -> uploaded=false, url='', clear error
     uploadMock.mockResolvedValueOnce({
       error: { message: 'new row violates row-level security policy', statusCode: '403' },
     });
-    const rlsFallbackRes = await uploadImageOrPassThrough({
+    const rlsRes = await uploadImageOrPassThrough({
       bucket: AVATARS_BUCKET,
       userId: uid,
       source: sampleDataUrl,
     });
-    expect(rlsFallbackRes.uploaded).toBe(true);
-    expect(rlsFallbackRes.errorMessage).toBeUndefined();
-    expect(rlsFallbackRes.url).toBe(sampleDataUrl);
+    expect(rlsRes.uploaded).toBe(false);
+    expect(rlsRes.url).toBe('');
+    expect(rlsRes.errorMessage).toContain('avatars');
 
-    // Case 3: Bucket provisioned -> returns Storage publicUrl
+    // Case 3: DB layers refuse inline data: URLs even if called directly
+    const petDbReject = await upsertPetInSupabase(
+      makePet({ id: petId, ownerId: uid, photos: [sampleDataUrl] }),
+      uid
+    );
+    expect(petDbReject.success).toBe(false);
+    expect(petDbReject.errorMessage).toContain('مخزن الملفات');
+    expect(upsertMock).not.toHaveBeenCalled();
+
+    const chatDbReject = await sendExtendedChatMessageInSupabase({
+      conversationId: convId,
+      senderId: uid,
+      message: {
+        id: '44444444-4444-4444-8444-444444444444',
+        conversationId: convId,
+        senderId: uid,
+        senderName: 'أحمد',
+        type: 'image',
+        fileUrl: sampleDataUrl,
+        timestamp: 'الآن',
+        isFromUser: true,
+        status: 'sent',
+      },
+    });
+    expect(chatDbReject.success).toBe(false);
+    expect(chatDbReject.errorMessage).toContain('مخزن الملفات');
+    expect(insertMock).not.toHaveBeenCalled();
+
+    // Case 4: Bucket provisioned -> returns Storage publicUrl
     uploadMock.mockResolvedValueOnce({ error: null });
     const uploadedRes = await uploadPetPhotosToStorage([sampleDataUrl], uid, petId);
     expect(uploadedRes.errorMessage).toBeUndefined();

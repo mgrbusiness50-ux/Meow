@@ -27,6 +27,7 @@ export interface NativePluginListenerHandle {
 }
 
 export interface NativePushNotificationsPlugin {
+  isConfigured?: () => Promise<{ configured: boolean }>;
   checkPermissions: () => Promise<{ receive: PushPermissionState }>;
   requestPermissions: () => Promise<{ receive: PushPermissionState }>;
   register: () => Promise<void>;
@@ -330,6 +331,21 @@ export async function ensureAndroidPushRegistered(options: {
       // Non-fatal if OS/SDK < Android 8 or channel is already created natively
     }
 
+    if (typeof plugin.isConfigured === 'function') {
+      try {
+        const cfg = await plugin.isConfigured();
+        if (!cfg?.configured) {
+          return {
+            registered: false,
+            reason: 'fcm_unconfigured',
+            permissionState: perm.receive,
+          };
+        }
+      } catch {
+        // Proceed with guarded native register() fallback
+      }
+    }
+
     await plugin.register();
     if (cachedPushToken) {
       await upsertPushTokenInSupabase({
@@ -364,7 +380,18 @@ export async function unregisterAndroidPushNotifications(params: {
   if (!plugin) return;
 
   try {
-    await plugin.unregister?.();
+    let fcmConfigured = true;
+    if (typeof plugin.isConfigured === 'function') {
+      try {
+        const cfg = await plugin.isConfigured();
+        fcmConfigured = Boolean(cfg?.configured);
+      } catch {
+        fcmConfigured = true;
+      }
+    }
+    if (fcmConfigured) {
+      await plugin.unregister?.();
+    }
   } catch {
     // Non-fatal if google-services.json isn't present or native unregister fails
   }

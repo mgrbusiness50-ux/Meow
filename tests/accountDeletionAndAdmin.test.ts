@@ -617,6 +617,97 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
       expect(getCachedAndroidPushToken()).toBeNull();
     });
 
+    it('prevents native FirebaseApp crash when google-services.json is absent while keeping FCM active once configured', async () => {
+      const safePushJava = fs.readFileSync(
+        path.resolve(process.cwd(), 'android/app/src/main/java/com/meow/app/SafePushNotificationsPlugin.java'),
+        'utf8'
+      );
+      const mainActivityJava = fs.readFileSync(
+        path.resolve(process.cwd(), 'android/app/src/main/java/com/meow/app/MainActivity.java'),
+        'utf8'
+      );
+
+      expect(mainActivityJava).toContain('!PushNotificationsPlugin.class.equals(pluginClass)');
+      expect(mainActivityJava).toContain('.add(GoogleAuthPlugin.class)');
+      expect(mainActivityJava).toContain('.add(MeowPermissionsPlugin.class)');
+      expect(mainActivityJava).toContain('.add(SafePushNotificationsPlugin.class)');
+      expect(mainActivityJava).toMatch(/bridgeBuilder\.setPlugins\([a-zA-Z0-9_]+\);/);
+      expect(mainActivityJava.indexOf('.add(SafePushNotificationsPlugin.class)')).toBeLessThan(
+        mainActivityJava.indexOf('bridgeBuilder.setPlugins(')
+      );
+      expect(mainActivityJava.indexOf('bridgeBuilder.setPlugins(')).toBeLessThan(
+        mainActivityJava.indexOf('super.load();')
+      );
+      expect(mainActivityJava).toContain('Log.e(');
+      expect(mainActivityJava).not.toContain('throw new RuntimeException');
+      expect(safePushJava).toContain('public class SafePushNotificationsPlugin extends PushNotificationsPlugin');
+      expect(safePushJava).toContain('name = "PushNotifications"');
+      expect(safePushJava).toContain('google_app_id');
+      expect(safePushJava).toContain('gcm_defaultSenderId');
+      expect(safePushJava).toContain('com.google.firebase.FirebaseApp');
+      expect(safePushJava).toContain('super.register(call)');
+      expect(safePushJava).toContain('super.unregister(call)');
+
+      const {
+        ensureAndroidPushRegistered,
+        unregisterAndroidPushNotifications,
+      } = await import('../src/services/pushNotificationService.ts');
+
+      const registerUnconfigured = vi.fn();
+      const unregisterUnconfigured = vi.fn();
+
+      const unconfiguredRes = await ensureAndroidPushRegistered({
+        userId: USER_ID,
+        notificationsEnabled: true,
+        promptIfNeeded: false,
+        pluginOverride: {
+          isConfigured: async () => ({ configured: false }),
+          checkPermissions: async () => ({ receive: 'granted' }),
+          requestPermissions: async () => ({ receive: 'granted' }),
+          createChannel: vi.fn().mockResolvedValue(undefined),
+          register: registerUnconfigured,
+          unregister: unregisterUnconfigured,
+          addListener: vi.fn(),
+        },
+      });
+      expect(unconfiguredRes).toEqual({
+        registered: false,
+        reason: 'fcm_unconfigured',
+        permissionState: 'granted',
+      });
+      expect(registerUnconfigured).not.toHaveBeenCalled();
+
+      await unregisterAndroidPushNotifications({
+        userId: null,
+        pluginOverride: {
+          isConfigured: async () => ({ configured: false }),
+          checkPermissions: vi.fn(),
+          requestPermissions: vi.fn(),
+          register: vi.fn(),
+          unregister: unregisterUnconfigured,
+          addListener: vi.fn(),
+        },
+      });
+      expect(unregisterUnconfigured).not.toHaveBeenCalled();
+
+      const registerConfigured = vi.fn().mockResolvedValue(undefined);
+      const configuredRes = await ensureAndroidPushRegistered({
+        userId: USER_ID,
+        notificationsEnabled: true,
+        promptIfNeeded: false,
+        pluginOverride: {
+          isConfigured: async () => ({ configured: true }),
+          checkPermissions: async () => ({ receive: 'granted' }),
+          requestPermissions: async () => ({ receive: 'granted' }),
+          createChannel: vi.fn().mockResolvedValue(undefined),
+          register: registerConfigured,
+          addListener: vi.fn(),
+        },
+      });
+      expect(configuredRes.registered).toBe(true);
+      expect(registerConfigured).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps mobile audio/video/image MIME allowlists aligned across client, Android Java, Migration 006, and Migration 008', () => {
       const requiredChatMimes = [
         'audio/3gpp',

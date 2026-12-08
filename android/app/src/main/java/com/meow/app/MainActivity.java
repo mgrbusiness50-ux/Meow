@@ -20,22 +20,27 @@ public class MainActivity extends BridgeActivity {
     }
     @Override
     protected void load() {
+        List<Class<? extends Plugin>> filteredPlugins = new ArrayList<>();
         try {
             PluginManager loader = new PluginManager(getAssets());
-            List<Class<? extends Plugin>> filteredPlugins = new ArrayList<>();
             for (Class<? extends Plugin> pluginClass : loader.loadPluginClasses()) {
-                if (!PushNotificationsPlugin.class.equals(pluginClass)) {
+                if (
+                    !PushNotificationsPlugin.class.equals(pluginClass) &&
+                    !GoogleAuthPlugin.class.equals(pluginClass) &&
+                    !MeowPermissionsPlugin.class.equals(pluginClass) &&
+                    !SafePushNotificationsPlugin.class.equals(pluginClass) &&
+                    !filteredPlugins.contains(pluginClass)
+                ) {
                     filteredPlugins.add(pluginClass);
                 }
             }
-            filteredPlugins.add(GoogleAuthPlugin.class);
-            filteredPlugins.add(MeowPermissionsPlugin.class);
-            filteredPlugins.add(SafePushNotificationsPlugin.class);
-            bridgeBuilder.setPlugins(filteredPlugins);
         } catch (Exception ex) {
-            Log.e("Meow", "Could not safely configure native plugins", ex);
-            throw new RuntimeException("Could not safely initialize Meow plugins", ex);
+            Log.e("Meow", "Could not load Capacitor plugin list from assets; continuing with core Meow plugins", ex);
         }
+        filteredPlugins.add(GoogleAuthPlugin.class);
+        filteredPlugins.add(MeowPermissionsPlugin.class);
+        filteredPlugins.add(SafePushNotificationsPlugin.class);
+        bridgeBuilder.setPlugins(filteredPlugins);
         super.load();
     }
     @Override

@@ -2,11 +2,15 @@ import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 
 const MEOW_LOGO_SOUND_URL = '/assets/meow-logo-click.ogg';
+const MEOW_LOGO_SOUND_VOLUME = 0.58;
 const PAW_TRAIL_DURATION_MS = 620;
 const MEOW_SOUND_COOLDOWN_MS = 650;
 const MEOW_LOGO_VIBRATE_MS = 35;
 
 let logoSound: HTMLAudioElement | null = null;
+let audioCtx: AudioContext | null = null;
+let decodedLogoBuffer: AudioBuffer | null = null;
+let audioDecodeStarted = false;
 let lastLogoSoundAt = -Infinity;
 let lastLogoHapticAt = -Infinity;
 let lastPawAt = -Infinity;
@@ -222,6 +226,73 @@ function triggerLogoHaptic(now: number): void {
   vibrateWithWebApi();
 }
 
+function ensureHtmlAudio(): HTMLAudioElement {
+  if (!logoSound) {
+    logoSound = document.createElement('audio');
+    logoSound.src = MEOW_LOGO_SOUND_URL;
+    logoSound.preload = 'auto';
+    logoSound.volume = MEOW_LOGO_SOUND_VOLUME;
+    try {
+      if (typeof logoSound.load === 'function') {
+        logoSound.load();
+      }
+    } catch {
+      // Ignore preload errors in restricted environments
+    }
+  }
+  logoSound.volume = MEOW_LOGO_SOUND_VOLUME;
+  return logoSound;
+}
+
+function getOrCreateAudioContext(): AudioContext | null {
+  if (audioCtx) return audioCtx;
+  const win = typeof window !== 'undefined' ? window : undefined;
+  const glob = typeof globalThis !== 'undefined' ? globalThis : undefined;
+  const AudioCtxCtor =
+    win?.AudioContext ||
+    glob?.AudioContext ||
+    (win as unknown as { webkitAudioContext?: typeof AudioContext } | undefined)?.webkitAudioContext;
+  if (typeof AudioCtxCtor !== 'function') return null;
+  try {
+    audioCtx = new AudioCtxCtor();
+    return audioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function preloadWebAudioBuffer(): void {
+  if (audioDecodeStarted) return;
+  const ctx = getOrCreateAudioContext();
+  if (!ctx || typeof fetch !== 'function') return;
+  audioDecodeStarted = true;
+
+  void fetch(MEOW_LOGO_SOUND_URL)
+    .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('audio fetch failed'))))
+    .then((arr) => ctx.decodeAudioData(arr))
+    .then((buffer) => {
+      decodedLogoBuffer = buffer;
+    })
+    .catch(() => {
+      // Fall back silently to preloaded HTMLAudioElement
+    });
+}
+
+function unlockAudioContext(): void {
+  const ctx = audioCtx ?? getOrCreateAudioContext();
+  if (!ctx || ctx.state !== 'suspended') return;
+  try {
+    void ctx.resume().catch(() => {});
+  } catch {
+    // Ignore unlock failures
+  }
+}
+
+function preloadLogoAudio(): void {
+  ensureHtmlAudio();
+  preloadWebAudioBuffer();
+}
+
 function playLogoMeow(): void {
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   if (now - lastLogoSoundAt < MEOW_SOUND_COOLDOWN_MS) return;
@@ -229,21 +300,62 @@ function playLogoMeow(): void {
 
   triggerLogoHaptic(now);
 
-  if (!logoSound) {
-    logoSound = document.createElement('audio');
-    logoSound.src = MEOW_LOGO_SOUND_URL;
-    logoSound.preload = 'auto';
+  const ctx = audioCtx;
+  if (ctx && decodedLogoBuffer) {
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    if (ctx.state === 'running') {
+      try {
+        const source = ctx.createBufferSource();
+        source.buffer = decodedLogoBuffer;
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = MEOW_LOGO_SOUND_VOLUME;
+        source.connect(gainNode);
+        gainNode.connect(ctx.destination);
+        source.start(0);
+        return;
+      } catch {
+        // Fall through to preloaded HTMLAudioElement
+      }
+    }
   }
-  logoSound.volume = 0.58;
 
+  const audioEl = ensureHtmlAudio();
   try {
-    if (logoSound.readyState > 0) {
-      logoSound.currentTime = 0;
+    if (audioEl.readyState > 0) {
+      audioEl.currentTime = 0;
     }
   } catch {
     // Ignore currentTime seek errors before audio metadata is ready
   }
-  void logoSound.play().catch(() => {});
+  try {
+    void Promise.resolve(audioEl.play()).catch(() => {});
+  } catch {
+    // Ignore synchronous playback failures in restricted environments
+  }
+}
+
+const INTERACTIONS_ABORT_KEY = '__meowInteractionsAbortController';
+
+export function resetGlobalInteractionsForTests(): void {
+  if (typeof globalThis !== 'undefined') {
+    const prev = (globalThis as Record<string, unknown>)[INTERACTIONS_ABORT_KEY] as
+      | AbortController
+      | undefined;
+    prev?.abort();
+    delete (globalThis as Record<string, unknown>)[INTERACTIONS_ABORT_KEY];
+  }
+  if (typeof document !== 'undefined') {
+    delete document.documentElement.dataset.meowInteractionsReady;
+  }
+  logoSound = null;
+  audioCtx = null;
+  decodedLogoBuffer = null;
+  audioDecodeStarted = false;
+  lastLogoSoundAt = -Infinity;
+  lastLogoHapticAt = -Infinity;
+  lastPawAt = -Infinity;
 }
 
 export function setupGlobalInteractions(): void {
@@ -252,15 +364,32 @@ export function setupGlobalInteractions(): void {
   }
   document.documentElement.dataset.meowInteractionsReady = 'true';
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  if (controller && typeof globalThis !== 'undefined') {
+    const prev = (globalThis as Record<string, unknown>)[INTERACTIONS_ABORT_KEY] as
+      | AbortController
+      | undefined;
+    prev?.abort();
+    (globalThis as Record<string, unknown>)[INTERACTIONS_ABORT_KEY] = controller;
+  }
+  const signalOpt = controller ? { signal: controller.signal } : undefined;
+
+  preloadLogoAudio();
+
+  document.addEventListener('pointerdown', unlockAudioContext, {
+    passive: true,
+    ...(signalOpt ?? {}),
+  });
+
   document.addEventListener('selectstart', (event) => {
     if (isEditableControlTarget(event.target)) return;
     event.preventDefault();
-  });
+  }, signalOpt);
 
   document.addEventListener('contextmenu', (event) => {
     if (isEditableControlTarget(event.target)) return;
     event.preventDefault();
-  });
+  }, signalOpt);
 
   document.addEventListener('copy', (event) => {
     if (
@@ -270,7 +399,7 @@ export function setupGlobalInteractions(): void {
       return;
     }
     event.preventDefault();
-  });
+  }, signalOpt);
 
   document.addEventListener('cut', (event) => {
     if (
@@ -280,12 +409,12 @@ export function setupGlobalInteractions(): void {
       return;
     }
     event.preventDefault();
-  });
+  }, signalOpt);
 
   document.addEventListener('dragstart', (event) => {
     if (isEditableControlTarget(event.target)) return;
     event.preventDefault();
-  });
+  }, signalOpt);
 
   document.addEventListener('selectionchange', () => {
     if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return;
@@ -302,7 +431,7 @@ export function setupGlobalInteractions(): void {
     } catch {
       // Ignore selection clear failures
     }
-  });
+  }, signalOpt);
 
   document.addEventListener('click', (event) => {
     const target = getElementTarget(event.target);
@@ -336,5 +465,5 @@ export function setupGlobalInteractions(): void {
     }
 
     showPawTrail(event.clientX, event.clientY);
-  });
+  }, signalOpt);
 }

@@ -721,6 +721,57 @@ describe('Splash wink animation, parallel sync, and FLIP transition (6 scenarios
     expect(drawImageCalls.length).toBe(0);
     expect(state.getOnboardingStep()).toBe('welcome');
   });
+
+  it('synchronizes splash image and wink canvas without opacity transition overlap or layer mismatch', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+    const [{ state }, { renderOnboardingView }, { startSplashWinkSequence, resetSplashWinkForTests }] =
+      await Promise.all([
+        import('../src/state.ts'),
+        import('../src/ui/views/OnboardingView.ts'),
+        import('../src/utils/splashTransition.ts'),
+      ]);
+
+    state.resetSplashState();
+    resetSplashWinkForTests();
+
+    const onboardingHtml = renderOnboardingView();
+
+    for (const markup of [indexHtml, onboardingHtml]) {
+      expect(markup).toContain('id="splash-logo-wink-canvas"');
+      expect(markup).not.toContain('transition-opacity duration-75');
+      expect(markup).toContain('object-contain');
+    }
+
+    installSpriteAndCanvasMocks();
+    document.body.innerHTML = onboardingHtml;
+    const imgEl = document.getElementById('splash-logo-img') as HTMLImageElement;
+    const canvasEl = document.getElementById('splash-logo-wink-canvas') as HTMLCanvasElement;
+
+    startSplashWinkSequence({ imgEl, canvasEl });
+    expect(imgEl.style.transition).toBe('none');
+    expect(canvasEl.style.transition).toBe('none');
+    expect(imgEl.style.opacity).toBe('1');
+    expect(canvasEl.style.opacity).toBe('0');
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await flushMicrotasks();
+
+    // Atomic layer handoff without semi-transparent overlap
+    expect(canvasEl.style.opacity).toBe('1');
+    expect(imgEl.style.opacity).toBe('0');
+
+    await vi.advanceTimersByTimeAsync(1520);
+    await flushMicrotasks();
+
+    expect(imgEl.style.opacity).toBe('1');
+    expect(canvasEl.style.opacity).toBe('0');
+  });
 });
 
 

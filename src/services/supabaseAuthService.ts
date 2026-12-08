@@ -1749,6 +1749,13 @@ export async function saveSupabaseUserAccountBundle(
 
     const oauthAvatar = extractGoogleAvatarUrl(sessionUser);
     const trimmedAvatar = (userProfile.avatar || '').trim();
+    if (trimmedAvatar && /^(?:data|blob):/i.test(trimmedAvatar)) {
+      return {
+        success: false,
+        bundle: null,
+        errorMessage: 'تعذر حفظ صورة البروفايل قبل رفعها إلى مخزن الملفات.',
+      };
+    }
     const resolvedAvatar = trimmedAvatar
       ? trimmedAvatar
       : extra?.allowEmptyAvatar

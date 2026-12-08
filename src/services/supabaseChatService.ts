@@ -301,6 +301,21 @@ export async function sendExtendedChatMessageInSupabase(params: {
     return { success: false, errorMessage: 'بيانات المحادثة مش سليمة.' };
   }
 
+  const rawFileUrl = (params.message.fileUrl || '').trim();
+  if (!params.message.storagePath && /^(?:data|blob):/i.test(rawFileUrl)) {
+    return {
+      success: false,
+      errorMessage: 'تعذر إرسال الوسائط قبل رفعها إلى مخزن الملفات.',
+    };
+  }
+  const rawStickerUrl = (params.message.stickerUrl || '').trim();
+  if (/^(?:data|blob):/i.test(rawStickerUrl)) {
+    return {
+      success: false,
+      errorMessage: 'تعذر إرسال الملصق قبل رفع صورته إلى مخزن الملفات.',
+    };
+  }
+
   const msgId = params.id && isValidUuid(params.id) ? params.id : generateUuid();
   const basePayload: Record<string, unknown> = {
     id: msgId,

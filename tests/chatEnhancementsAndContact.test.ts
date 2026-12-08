@@ -647,7 +647,7 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     expect(playSpy).not.toHaveBeenCalled();
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
 
-    // Logo click triggers clear yet gentle kitten audio AND header navigation, with ZERO paw prints
+    // Logo click triggers clear yet gentle kitten audio WITHOUT navigating away from current tab, with ZERO paw prints
     const logoContainer = document.getElementById('header-logo-container');
     expect(logoContainer?.hasAttribute('data-meow-logo')).toBe(true);
     logoContainer?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 60, clientY: 40 }));
@@ -656,7 +656,7 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     expect(createdAudios[0]?.volume).toBeGreaterThanOrEqual(0.5);
     expect(createdAudios[0]?.volume).toBeLessThanOrEqual(0.7);
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
-    expect(state.getCurrentTab()).toBe('mating');
+    expect(state.getCurrentTab()).toBe('adoption');
 
     // Empty-space click in top bar Row 1 & Row 2 filter bar spawns paw trails cleanly
     headerRow1Empty.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 190, clientY: 28 }));
@@ -685,6 +685,89 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     vi.advanceTimersByTime(650);
     expect(document.querySelectorAll('.meow-paw-trail')).toHaveLength(0);
     vi.restoreAllMocks();
+  });
+
+  it('6b. Header logo preserves current tab across all non-mating tabs and uses preloaded Web Audio low-latency path with 650ms cooldown when available', async () => {
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => false,
+    }));
+
+    const startSpy = vi.fn();
+    const connectSpy = vi.fn();
+    const resumeSpy = vi.fn().mockResolvedValue(undefined);
+    const gainNodeMock = { gain: { value: 1 }, connect: connectSpy };
+    const sourceNodeMock = { buffer: null as AudioBuffer | null, connect: connectSpy, start: startSpy };
+    const decodedBufferMock = { duration: 0.68 } as AudioBuffer;
+
+    class MockAudioContext {
+      public state: AudioContextState = 'running';
+      public destination = {} as AudioDestinationNode;
+      decodeAudioData = vi.fn(async () => decodedBufferMock);
+      createBufferSource = vi.fn(() => ({ ...sourceNodeMock }));
+      createGain = vi.fn(() => ({ ...gainNodeMock }));
+      resume = resumeSpy;
+    }
+
+    vi.stubGlobal('AudioContext', MockAudioContext);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        arrayBuffer: async () => new ArrayBuffer(16),
+      }))
+    );
+
+    const vibrateMock = vi.fn(() => true);
+    Object.defineProperty(window.navigator, 'vibrate', {
+      configurable: true,
+      value: vibrateMock,
+    });
+
+    const [
+      { state },
+      { renderHeader, attachHeaderEvents },
+      { setupGlobalInteractions, resetGlobalInteractionsForTests },
+    ] = await Promise.all([
+      import('../src/state.ts'),
+      import('../src/ui/components/Header.ts'),
+      import('../src/utils/globalInteractions.ts'),
+    ]);
+
+    resetGlobalInteractionsForTests();
+    setupGlobalInteractions();
+    // Flush fetch -> arrayBuffer -> decodeAudioData -> decodedLogoBuffer assignment
+    for (let i = 0; i < 16; i += 1) {
+      await Promise.resolve();
+    }
+    await vi.advanceTimersByTimeAsync(10);
+
+    for (const tab of ['adoption', 'saved', 'chat', 'profile'] as const) {
+      state.setCurrentTab(tab, { silent: true });
+      document.body.innerHTML = renderHeader();
+      attachHeaderEvents();
+
+      vi.advanceTimersByTime(700);
+      const logoContainer = document.getElementById('header-logo-container');
+      logoContainer?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 30 }));
+
+      // Active tab remains unchanged
+      expect(state.getCurrentTab()).toBe(tab);
+    }
+
+    // Played once per cooldown-cleared tab test (4 total)
+    expect(startSpy).toHaveBeenCalledTimes(4);
+    expect(vibrateMock).toHaveBeenCalledTimes(4);
+
+    // Rapid duplicate click within 650ms cooldown is ignored
+    vi.advanceTimersByTime(200);
+    document
+      .getElementById('header-logo-container')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 30 }));
+    expect(startSpy).toHaveBeenCalledTimes(4);
+    expect(vibrateMock).toHaveBeenCalledTimes(4);
+
+    resetGlobalInteractionsForTests();
+    vi.unstubAllGlobals();
   });
 
   it('7. Blocks text selection, contextmenu, copy, cut, and dragstart across UI elements while keeping text inputs & message editing fully usable', async () => {

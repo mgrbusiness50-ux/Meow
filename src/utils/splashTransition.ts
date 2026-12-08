@@ -154,9 +154,11 @@ export function startSplashWinkSequence(options: SplashWinkSequenceOptions): voi
   }
 
   if (imgEl) {
+    imgEl.style.transition = 'none';
     imgEl.style.opacity = '1';
   }
   if (canvasEl) {
+    canvasEl.style.transition = 'none';
     canvasEl.style.opacity = '0';
   }
 

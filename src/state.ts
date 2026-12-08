@@ -22,6 +22,7 @@ import {
   PendingReportTarget,
   AppNotification,
   SupportMessageCategory,
+  GoogleAuthAccount,
 } from './types.ts';
 import type { PreviewWorkspaceFixtures } from './dev/previewFixtures.ts';
 import {
@@ -68,6 +69,7 @@ import {
   CUSTOM_STICKERS_BUCKET,
   dataUrlToBlob,
   isDataUrl,
+  isInlineOrBlobUrl,
   uploadImageOrPassThrough,
   uploadPetPhotosToStorage,
   uploadReportAttachmentInSupabase,
@@ -114,24 +116,6 @@ import {
   CAT_BREEDS,
   DOG_BREEDS,
 } from './data/egyptLocations.ts';
-import type { GoogleAuthAccount } from './services/authService.ts';
-import {
-  testFirestoreConnection,
-  subscribeToAuthSession,
-  subscribeUserNotifications,
-  syncUserProfileToFirestore,
-  loadUserPreferencesFromFirestore,
-  syncPetToFirestore,
-  deletePetFromFirestore,
-  syncNotificationToFirestore,
-  deleteNotificationFromFirestore,
-  syncContactRequestToFirestore,
-  markMatingCelebratedInFirestore,
-  syncConversationToFirestore,
-  syncChatMessageToFirestore,
-  syncBlockedUserToFirestore,
-  syncReportToFirestore,
-} from './services/firestoreService.ts';
 import {
   initNotificationService,
   showSystemNotification,
@@ -592,7 +576,6 @@ class AppStateManager {
     message: string;
   } | null = null;
   private activeConfettiBurstKey: string | null = null;
-  private firestoreNotificationsUnsub: (() => void) | null = null;
   private workspaceRealtimeUnsub: (() => void) | null = null;
   private workspaceRealtimeUserId: string | null = null;
   private activeConvRefreshInFlightId: string | null = null;
@@ -1027,10 +1010,6 @@ class AppStateManager {
     return this.isRemoteSupabaseSessionActive();
   }
 
-  private canSyncToFirestore(): boolean {
-    return this.canSyncRemotely() && !isSupabaseConfigured();
-  }
-
   public async waitForPreviewFixtures(): Promise<void> {
     if (this.previewFixturesPromise) {
       await this.previewFixturesPromise;
@@ -1266,11 +1245,6 @@ class AppStateManager {
         if (!n.read) {
           n.read = true;
           changed = true;
-          if (this.canSyncToFirestore()) {
-            void syncNotificationToFirestore(n).catch((err) =>
-              console.warn('Firestore notification reconcile sync skipped:', err)
-            );
-          }
         }
       }
     });
@@ -1375,98 +1349,7 @@ class AppStateManager {
 
     if (isSupabaseConfigured()) {
       this.initSupabaseAuthSync();
-      return;
     }
-
-    void testFirestoreConnection();
-    subscribeToAuthSession(
-      () => {
-        void loadUserPreferencesFromFirestore()
-          .then((prefs) => {
-            if (!prefs) {
-              return syncUserProfileToFirestore(this.user);
-            }
-            let changed = false;
-            if (typeof prefs.showPhoneInProfile === 'boolean') {
-              this.user.showPhoneInProfile = prefs.showPhoneInProfile;
-              this.user.privacyMode = prefs.showPhoneInProfile ? 'public' : 'private';
-              this.user.showPhoneOnlyAfterApproval = prefs.showPhoneInProfile;
-              this.userPets.forEach((p) => {
-                p.ownerShowPhone = prefs.showPhoneInProfile;
-                p.ownerPrivacy = this.user.privacyMode;
-              });
-              if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
-                localStorage.setItem('meow_show_phone_in_profile', prefs.showPhoneInProfile ? 'true' : 'false');
-              }
-              changed = true;
-            }
-            if (typeof prefs.notificationsEnabled === 'boolean') {
-              this.notificationsEnabled = prefs.notificationsEnabled;
-              this.user.notificationsEnabled = prefs.notificationsEnabled;
-              if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
-                localStorage.setItem('meow_notifications_enabled', prefs.notificationsEnabled ? 'true' : 'false');
-              }
-              changed = true;
-            }
-            if (changed) this.notify();
-            return undefined;
-          })
-          .catch((err) => console.warn('Firestore preferences sync skipped:', err));
-
-        if (this.firestoreNotificationsUnsub) {
-          this.firestoreNotificationsUnsub();
-        }
-        this.firestoreNotificationsUnsub = subscribeUserNotifications((remoteItems) => {
-          if (remoteItems.length === 0) return;
-          const byId = new Map<string, AppNotification>();
-          this.notifications.forEach((n) => {
-            if (!this.dismissedNotificationIds.has(n.id)) {
-              byId.set(n.id, n);
-            }
-          });
-          remoteItems.forEach((remote) => {
-            if (this.dismissedNotificationIds.has(remote.id)) return;
-            const existing = byId.get(remote.id);
-            const resolvedRead = Boolean(
-              remote.read ||
-                existing?.read ||
-                this.readNotificationIds.has(remote.id) ||
-                this.isRequestAlreadyHandled(remote.targetRequestId)
-            );
-            if (resolvedRead) {
-              this.readNotificationIds.add(remote.id);
-            }
-            const merged: AppNotification = existing
-              ? {
-                  ...remote,
-                  timestampLabel: existing.timestampLabel || remote.timestampLabel,
-                  read: resolvedRead,
-                  celebrated: existing.celebrated || remote.celebrated,
-                }
-              : {
-                  ...remote,
-                  read: resolvedRead,
-                };
-            byId.set(remote.id, merged);
-            if (resolvedRead && !remote.read) {
-              void syncNotificationToFirestore(merged).catch((err) =>
-                console.warn('Firestore notification read repair sync skipped:', err)
-              );
-            }
-          });
-          this.notifications = Array.from(byId.values()).slice(0, 60);
-          this.persistReadNotificationIds();
-          this.persistNotifications();
-          this.notify();
-        });
-      },
-      () => {
-        if (this.firestoreNotificationsUnsub) {
-          this.firestoreNotificationsUnsub();
-          this.firestoreNotificationsUnsub = null;
-        }
-      }
-    );
   }
 
   private initSupabaseAuthSync(): void {
@@ -3996,10 +3879,6 @@ class AppStateManager {
     }
     if (this.canSyncToSupabase()) {
       void this.persistSupabasePreferences({ notificationsEnabled: next });
-    } else if (this.canSyncToFirestore()) {
-      void syncUserProfileToFirestore(this.user).catch((err) =>
-        console.warn('Firestore profile notification pref sync skipped:', err)
-      );
     }
     this.notify();
   }
@@ -4046,11 +3925,6 @@ class AppStateManager {
     };
     this.notifications = [notif, ...this.notifications.filter((n) => n.id !== notif.id)].slice(0, 60);
     this.persistNotifications();
-    if (this.canSyncToFirestore()) {
-      void syncNotificationToFirestore(notif).catch((err) =>
-        console.warn('Firestore notification sync skipped:', err)
-      );
-    }
     if (this.notificationsEnabled && !notif.read && this.canSyncRemotely()) {
       void showSystemNotification(notif);
     }
@@ -4075,11 +3949,6 @@ class AppStateManager {
         n.read = true;
         changed = true;
         supabaseMarkedIds.push(n.id);
-        if (this.canSyncToFirestore()) {
-          void syncNotificationToFirestore(n).catch((err) =>
-            console.warn('Firestore notification read sync skipped:', err)
-          );
-        }
       }
     });
     if (readIdsAdded) {
@@ -4127,10 +3996,6 @@ class AppStateManager {
     if (this.canSyncToSupabase()) {
       void dismissNotificationInSupabase(this.user.id, notificationId);
       this.persistOfflineSnapshotForCurrentUser();
-    } else if (this.canSyncToFirestore()) {
-      void deleteNotificationFromFirestore(notificationId).catch((err) =>
-        console.warn('Firestore notification delete skipped:', err)
-      );
     }
     if (!opts?.silent) {
       this.notify();
@@ -4354,21 +4219,11 @@ class AppStateManager {
       if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
         localStorage.setItem('meow_onboarding_done', 'true');
       }
-      if (this.canSyncToFirestore()) {
-        void syncUserProfileToFirestore(this.user).catch((err) =>
-          console.warn('Firestore profile sync skipped:', err)
-        );
-      }
       this.notify();
       return true;
     }
 
     this.onboardingStep = 'owner_details';
-    if (this.canSyncToFirestore()) {
-      void syncUserProfileToFirestore(this.user).catch((err) =>
-        console.warn('Firestore profile sync skipped:', err)
-      );
-    }
     this.notify();
     return true;
   }
@@ -4495,10 +4350,6 @@ class AppStateManager {
         adviceDismissed: this.isAdviceDismissed,
         onboardingDone: false,
       });
-    } else if (this.canSyncToFirestore()) {
-      void syncUserProfileToFirestore(this.user).catch((err) =>
-        console.warn('Firestore profile sync skipped:', err)
-      );
     }
     this.notify();
   }
@@ -5917,10 +5768,6 @@ class AppStateManager {
       if (conv.requestId) {
         void markContactRequestCelebratedInSupabase(conv.requestId, remoteUid);
       }
-    } else if (conv.requestId && this.canSyncToFirestore()) {
-      void markMatingCelebratedInFirestore(conv.requestId).catch((err) =>
-        console.warn('Firestore mating celebration sync skipped:', err)
-      );
     }
     return true;
   }
@@ -7600,12 +7447,14 @@ class AppStateManager {
   }): Promise<void> {
     const ownerId = this.supabaseAuthUserId || params.ownerId;
     const urlMap = new Map<string, string>();
-    const convertList = async (list: string[], petId?: string): Promise<string[]> => {
+    let uploadFailureMessage: string | null = null;
+
+    const convertList = async (list: string[], petId?: string): Promise<string[] | null> => {
       const next: string[] = [];
       for (const raw of list) {
         const clean = (raw || '').trim();
         if (!clean) continue;
-        if (!isDataUrl(clean)) {
+        if (!isInlineOrBlobUrl(clean)) {
           next.push(clean);
           continue;
         }
@@ -7615,7 +7464,12 @@ class AppStateManager {
           continue;
         }
         const uploaded = await uploadPetPhotosToStorage([clean], ownerId, petId);
-        const resolved = uploaded.urls[0] || clean;
+        const resolved = uploaded.urls[0];
+        if (uploaded.errorMessage || !resolved || isInlineOrBlobUrl(resolved)) {
+          uploadFailureMessage =
+            uploaded.errorMessage || 'تعذر رفع إحدى صور التبني الجماعي إلى مخزن الملفات.';
+          return null;
+        }
         urlMap.set(clean, resolved);
         next.push(resolved);
       }
@@ -7623,19 +7477,50 @@ class AppStateManager {
     };
 
     for (const member of params.members) {
-      member.individualPhotos = await convertList(member.individualPhotos, member.petId);
+      const converted = await convertList(member.individualPhotos, member.petId);
+      if (!converted) {
+        this.pushActionFeedback(
+          uploadFailureMessage || 'تعذر رفع صور التبني الجماعي إلى مخزن الملفات.',
+          'error'
+        );
+        this.notify();
+        return;
+      }
+      member.individualPhotos = converted;
     }
-    params.groupPet.sharedGroupPhotos = await convertList(
+
+    const convertedShared = await convertList(
       params.groupPet.sharedGroupPhotos || [],
       params.groupPet.id
     );
+    if (!convertedShared) {
+      this.pushActionFeedback(
+        uploadFailureMessage || 'تعذر رفع صور التبني الجماعي إلى مخزن الملفات.',
+        'error'
+      );
+      this.notify();
+      return;
+    }
+    params.groupPet.sharedGroupPhotos = convertedShared;
+
     if (params.groupPet.photoEntries) {
       params.groupPet.photoEntries = params.groupPet.photoEntries.map((entry) => ({
         ...entry,
         url: urlMap.get(entry.url) || entry.url,
       }));
     }
-    params.groupPet.photos = await convertList(params.groupPet.photos || [], params.groupPet.id);
+
+    const convertedPhotos = await convertList(params.groupPet.photos || [], params.groupPet.id);
+    if (!convertedPhotos) {
+      this.pushActionFeedback(
+        uploadFailureMessage || 'تعذر رفع صور التبني الجماعي إلى مخزن الملفات.',
+        'error'
+      );
+      this.notify();
+      return;
+    }
+    params.groupPet.photos = convertedPhotos;
+
     for (const memberPet of params.updatedMemberPets) {
       memberPet.photos = memberPet.photos.map((p) => urlMap.get(p) || p);
     }
@@ -8001,15 +7886,25 @@ class AppStateManager {
 
     if (this.canSyncToSupabase()) {
       const ownerId = this.supabaseAuthUserId || this.user.id;
-      void uploadPetPhotosToStorage(candidate.photos, ownerId, candidate.id).then((photoRes) => {
-        if (photoRes.urls.length > 0 && !photoRes.errorMessage) {
-          candidate.photos = photoRes.urls;
+      void uploadPetPhotosToStorage(candidate.photos, ownerId, candidate.id).then(
+        async (photoRes) => {
+          if (photoRes.errorMessage || photoRes.urls.some((u) => isInlineOrBlobUrl(u))) {
+            this.pushActionFeedback(
+              photoRes.errorMessage || 'تعذر رفع صور الأليف إلى السيرفر، احتفظنا بنسختك المحلية.',
+              'error'
+            );
+            this.notify();
+            return;
+          }
+          if (photoRes.urls.length > 0) {
+            candidate.photos = photoRes.urls;
+          }
+          const saveRes = await upsertPetInSupabase(candidate, ownerId);
+          if (!saveRes.success && saveRes.errorMessage) {
+            this.pushActionFeedback(saveRes.errorMessage, 'error');
+            this.notify();
+          }
         }
-        return upsertPetInSupabase(candidate, ownerId);
-      });
-    } else if (this.canSyncToFirestore()) {
-      void syncPetToFirestore(candidate).catch((err) =>
-        console.warn('Firestore pet sync skipped:', err)
       );
     }
 
@@ -8071,11 +7966,6 @@ class AppStateManager {
     }
 
     this.commitPetLocally(candidate, isEdit);
-    if (this.canSyncToFirestore()) {
-      void syncPetToFirestore(candidate).catch((err) =>
-        console.warn('Firestore pet sync skipped:', err)
-      );
-    }
     this.notify();
     return { success: true, pet: candidate };
   }
@@ -8114,10 +8004,6 @@ class AppStateManager {
     if (this.canSyncToSupabase()) {
       void softDeletePetInSupabase(petId, this.user.id);
       this.persistOfflineSnapshotForCurrentUser();
-    } else if (this.canSyncToFirestore()) {
-      void deletePetFromFirestore(petId).catch((err) =>
-        console.warn('Firestore pet delete sync skipped:', err)
-      );
     }
     this.notify();
   }
@@ -8279,15 +8165,6 @@ class AppStateManager {
     if (this.canSyncToSupabase()) {
       void this.persistSupabasePreferences({ showPhoneInProfile: next });
       this.persistOfflineSnapshotForCurrentUser();
-    } else if (this.canSyncToFirestore()) {
-      void syncUserProfileToFirestore(this.user).catch((err) =>
-        console.warn('Firestore privacy sync skipped:', err)
-      );
-      this.userPets.forEach((p) => {
-        void syncPetToFirestore(p).catch((err) =>
-          console.warn('Firestore pet privacy sync skipped:', err)
-        );
-      });
     }
 
     this.notify();
@@ -8428,10 +8305,6 @@ class AppStateManager {
         adviceDismissed: this.isAdviceDismissed,
         onboardingDone: this.onboardingStep === 'completed',
       });
-    } else if (this.canSyncToFirestore()) {
-      void syncUserProfileToFirestore(this.user).catch((err) =>
-        console.warn('Firestore profile sync skipped:', err)
-      );
     }
     this.notify();
   }
@@ -8583,14 +8456,14 @@ class AppStateManager {
       }
 
       let avatarToSave = trimmed;
-      if (trimmed && isDataUrl(trimmed)) {
+      if (trimmed && isInlineOrBlobUrl(trimmed)) {
         const actorId = this.supabaseAuthUserId || this.user.id;
         const uploaded = await uploadImageOrPassThrough({
           bucket: AVATARS_BUCKET,
           userId: actorId,
           source: trimmed,
         });
-        if (!uploaded.uploaded) {
+        if (!uploaded.uploaded || !uploaded.url || isInlineOrBlobUrl(uploaded.url)) {
           const errMsg = uploaded.errorMessage || 'ماقدرناش نرفع صورة البروفايل للسيرفر.';
           this.pushActionFeedback(errMsg, 'error');
           this.notify();
@@ -8718,11 +8591,6 @@ class AppStateManager {
 
     this.contactRequests.unshift(newRequest);
     this.selectedPetForRequest = null;
-    if (this.canSyncToFirestore()) {
-      void syncContactRequestToFirestore(newRequest).catch((err) =>
-        console.warn('Firestore contact request sync skipped:', err)
-      );
-    }
     this.notify();
     return newRequest;
   }
@@ -8809,11 +8677,6 @@ class AppStateManager {
 
     this.contactRequests.unshift(newRequest);
     this.selectedPetForRequest = null;
-    if (this.canSyncToFirestore()) {
-      void syncContactRequestToFirestore(newRequest).catch((err) =>
-        console.warn('Firestore contact request sync skipped:', err)
-      );
-    }
     this.notify();
     return { success: true, request: newRequest };
   }
@@ -8906,10 +8769,6 @@ class AppStateManager {
           this.notify();
         }
       }
-    } else if (this.canSyncToFirestore()) {
-      void syncChatMessageToFirestore(conv.id, greetingMsg).catch((err) =>
-        console.warn('Firestore auto greeting sync skipped:', err)
-      );
     }
   }
 
@@ -9100,15 +8959,6 @@ class AppStateManager {
     const celebrated = this.triggerMatingCelebrationIfNeeded(conv);
     void this.sendAutoMatingGreetingOnce(req, conv);
 
-    if (this.canSyncToFirestore()) {
-      void syncContactRequestToFirestore(req).catch((err) =>
-        console.warn('Firestore approve request sync skipped:', err)
-      );
-      void syncConversationToFirestore(conv).catch((err) =>
-        console.warn('Firestore conversation sync skipped:', err)
-      );
-    }
-
     this.addNotification({
       id: `notif_approve_${req.id}`,
       type: req.type === 'mating' ? 'mating_approved' : 'adoption_approved',
@@ -9160,10 +9010,6 @@ class AppStateManager {
         }
       });
       this.persistOfflineSnapshotForCurrentUser();
-    } else if (this.canSyncToFirestore()) {
-      void syncContactRequestToFirestore(req).catch((err) =>
-        console.warn('Firestore reject request sync skipped:', err)
-      );
     }
     this.notify();
     return true;
@@ -9458,10 +9304,6 @@ class AppStateManager {
           this.notify();
         });
       }
-    } else if (this.canSyncToFirestore()) {
-      void syncChatMessageToFirestore(conv.id, newMsg).catch((err) =>
-        console.warn('Firestore message sync skipped:', err)
-      );
     }
     this.notify();
 
@@ -10072,14 +9914,14 @@ class AppStateManager {
 
     if (this.canSyncToSupabase()) {
       let stickerUrlToSave = cleanUrl;
-      if (isDataUrl(cleanUrl)) {
+      if (isInlineOrBlobUrl(cleanUrl)) {
         const actorId = this.supabaseAuthUserId || this.user.id;
         const uploaded = await uploadImageOrPassThrough({
           bucket: CUSTOM_STICKERS_BUCKET,
           userId: actorId,
           source: cleanUrl,
         });
-        if (!uploaded.uploaded) {
+        if (!uploaded.uploaded || !uploaded.url || isInlineOrBlobUrl(uploaded.url)) {
           return {
             success: false,
             errorMessage: uploaded.errorMessage || 'ماقدرناش نرفع صورة الملصق للسيرفر.',
@@ -10335,10 +10177,6 @@ class AppStateManager {
       if (this.canSyncToSupabase()) {
         void syncBlockInSupabase(this.user.id, blockedEntry, false);
         this.persistOfflineSnapshotForCurrentUser();
-      } else if (this.canSyncToFirestore()) {
-        void syncBlockedUserToFirestore(blockedEntry, false).catch((err) =>
-          console.warn('Firestore block sync skipped:', err)
-        );
       }
     }
 
@@ -10373,10 +10211,6 @@ class AppStateManager {
       if (this.canSyncToSupabase()) {
         void syncBlockInSupabase(this.user.id, existing, true);
         this.persistOfflineSnapshotForCurrentUser();
-      } else if (this.canSyncToFirestore()) {
-        void syncBlockedUserToFirestore(existing, true).catch((err) =>
-          console.warn('Firestore unblock sync skipped:', err)
-        );
       }
     }
     this.notify();
@@ -10648,11 +10482,6 @@ class AppStateManager {
     };
     this.reports.unshift(record);
     this.persistReports();
-    if (this.canSyncToFirestore()) {
-      void syncReportToFirestore(record).catch((err) =>
-        console.warn('Firestore report sync skipped:', err)
-      );
-    }
     this.pendingReportTarget = null;
     this.lastSubmittedReportNotice = {
       reportId: record.id,
@@ -10715,10 +10544,6 @@ class AppStateManager {
         }
       });
       this.persistOfflineSnapshotForCurrentUser();
-    } else if (this.canSyncToFirestore()) {
-      void syncReportToFirestore(record).catch((err) =>
-        console.warn('Firestore report sync skipped:', err)
-      );
     }
     this.pendingReportTarget = null;
     this.lastSubmittedReportNotice = {

@@ -1,6 +1,7 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient.ts';
 import { resolveConversationMediaUrls } from './supabaseChatService.ts';
+import { isInlineOrBlobUrl } from './supabaseStorageService.ts';
 import {
   CustomStickerModel,
   DbBlockedUserRow,
@@ -438,6 +439,18 @@ export async function upsertPetInSupabase(
     return { success: false, errorMessage: 'يجب تسجيل الدخول لحفظ الأليف.' };
   }
 
+  const petUrls = [
+    ...(Array.isArray(pet.photos) ? pet.photos : []),
+    ...(Array.isArray(pet.sharedGroupPhotos) ? pet.sharedGroupPhotos : []),
+    ...(Array.isArray(pet.photoEntries) ? pet.photoEntries.map((entry) => entry?.url) : []),
+  ];
+  if (petUrls.some((url) => isInlineOrBlobUrl(url))) {
+    return {
+      success: false,
+      errorMessage: 'تعذر حفظ بيانات الأليف قبل رفع جميع الصور إلى مخزن الملفات.',
+    };
+  }
+
   try {
     const petId = isValidUuid(pet.id) ? pet.id : generateUuid();
     const payload = {
@@ -523,6 +536,22 @@ export async function saveGroupAdoptionInSupabase(params: {
   const uid = resolveCurrentUserIdSync(params.ownerId);
   if (!client || !uid) {
     return { success: false, errorMessage: 'يجب تسجيل الدخول لحفظ التبني الجماعي.' };
+  }
+
+  const groupUrls = [
+    ...(Array.isArray(params.groupPet.photos) ? params.groupPet.photos : []),
+    ...(Array.isArray(params.groupPet.sharedGroupPhotos) ? params.groupPet.sharedGroupPhotos : []),
+    ...(Array.isArray(params.groupPet.photoEntries)
+      ? params.groupPet.photoEntries.map((entry) => entry?.url)
+      : []),
+    ...params.members.flatMap((m) => (Array.isArray(m.individualPhotos) ? m.individualPhotos : [])),
+    ...params.updatedMemberPets.flatMap((p) => (Array.isArray(p.photos) ? p.photos : [])),
+  ];
+  if (groupUrls.some((url) => isInlineOrBlobUrl(url))) {
+    return {
+      success: false,
+      errorMessage: 'تعذر حفظ التبني الجماعي قبل رفع جميع الصور إلى مخزن الملفات.',
+    };
   }
 
   try {
@@ -1391,6 +1420,12 @@ export async function addCustomStickerInSupabase(params: {
   const client = getSupabaseClient();
   if (!client || !isValidUuid(params.userId)) {
     return { success: false, errorMessage: 'يجب تسجيل الدخول لحفظ الملصقات.' };
+  }
+  if (isInlineOrBlobUrl(params.imageUrl)) {
+    return {
+      success: false,
+      errorMessage: 'تعذر حفظ الملصق قبل رفع صورته إلى مخزن الملفات.',
+    };
   }
   try {
     const id = generateUuid();

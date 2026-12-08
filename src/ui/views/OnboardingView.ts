@@ -874,8 +874,8 @@ function renderSplashScreen(): string {
             width="320"
             height="291"
             aria-hidden="true"
-            class="absolute inset-0 w-full h-full pointer-events-none opacity-0 transition-opacity duration-75"
-            style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; z-index: 2;"
+            class="absolute inset-0 w-full h-full object-contain block pointer-events-none opacity-0"
+            style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; opacity: 0; z-index: 2;"
           ></canvas>
         </div>
         <div id="splash-loading-slot" class="mt-6 min-h-[34px] flex items-center justify-center" style="margin-top: 1.5rem; min-height: 34px;">${renderSplashLoadingIndicatorHtml(isDelayed)}</div>
