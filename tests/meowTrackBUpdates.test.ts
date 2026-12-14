@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation, Pet } from '../src/types.ts';
+import type { DbProfileRow, DbUserPrivateDetailsRow } from '../src/services/supabaseMappers.ts';
 
 function makePet(overrides: Partial<Pet> = {}): Pet {
   return {
@@ -19,13 +20,14 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
     governorate: overrides.governorate || 'القاهرة',
     distanceKm: overrides.distanceKm ?? 3,
     healthStatus: 'ممتازة',
-    vaccinationStatus: 'vaccinated',
+    vaccinationStatus: 'fully_vaccinated',
     personality: ['هادئ'],
     healthNotes: '',
     status: overrides.status || 'mating',
     ownerId: overrides.ownerId || 'owner-other',
     ownerName: overrides.ownerName || 'محمد',
     ownerAvatar: '',
+    ownerPrivacy: overrides.ownerPrivacy || 'private',
     createdAt: overrides.createdAt || '2026-12-01',
     ...overrides,
   };
@@ -283,8 +285,9 @@ describe('Meow Track B Updates (Optional group photo, own listings + الكل, s
         onboardingDone: true,
         adviceDismissed: false,
         isDeleted: false,
-        rawProfile: { secret_field: 'do-not-store' },
-        rawPrivateDetails: { phone_secret: '01099998888' },
+        // Intentionally malformed row: the cache must never persist raw profile fields.
+        rawProfile: { secret_field: 'do-not-store' } as unknown as DbProfileRow,
+        rawPrivateDetails: { phone_secret: '01099998888' } as unknown as DbUserPrivateDetailsRow,
       },
       user: {
         id: userId,
@@ -343,7 +346,7 @@ describe('Meow Track B Updates (Optional group photo, own listings + الكل, s
     expect(localStorage.getItem(`${cacheSvc.OFFLINE_CACHE_KEY_PREFIX}u-c`)).not.toBeNull();
 
     // Background image preload respects Save-Data and skips data: URLs
-    const fetchSpy = vi.fn(async () => new Response('', { status: 200 }));
+    const fetchSpy = vi.fn(async (_input: string) => new Response('', { status: 200 }));
     vi.stubGlobal('fetch', fetchSpy);
     Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => true });
     Object.defineProperty(window.navigator, 'connection', {

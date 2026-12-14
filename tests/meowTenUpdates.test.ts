@@ -15,12 +15,17 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
     gender: 'female',
     status: 'mating',
     photos: ['https://example.com/cat.jpg'],
-    vaccinationStatus: 'vaccinated',
+    vaccinationStatus: 'fully_vaccinated',
     personality: ['هادئة'],
-    location: 'القاهرة',
     governorate: 'القاهرة',
     city: 'المعادي',
     area: 'دجلة',
+    color: 'أبيض',
+    distanceKm: 3,
+    healthStatus: 'ممتازة',
+    healthNotes: '',
+    ownerPrivacy: 'private',
+    createdAt: '2026-10-01T10:00:00.000Z',
     ...overrides,
   };
 }
@@ -109,9 +114,11 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       lastMessage: 'مرحبا',
       lastMessageTime: 'الآن',
       unreadCount: 0,
+      ownerPrivacy: 'private',
       messages: [
         {
           id: 'msg-sys-1',
+          conversationId: '11111111-1111-4111-8111-111111111111',
           senderId: 'system',
           senderName: 'Meow',
           text: 'اتوافق على طلب التواصل — تقدروا تتكلموا وتنسّقوا بأمان 🐾',
@@ -163,9 +170,11 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       lastMessage: 'مرحبا',
       lastMessageTime: 'الآن',
       unreadCount: 0,
+      ownerPrivacy: 'public',
       messages: [
         {
           id: 'msg-sys-approve',
+          conversationId: '11111111-1111-4111-8111-111111111112',
           senderId: 'system',
           senderName: 'Meow',
           text: 'اتوافق على طلب التواصل — تقدروا تتكلموا وتنسّقوا بأمان 🐾',
@@ -174,6 +183,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
         },
         {
           id: 'msg-user-1',
+          conversationId: '11111111-1111-4111-8111-111111111112',
           senderId: 'user-me',
           senderName: 'أنت',
           text: 'أهلا بك',
@@ -425,11 +435,11 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
   });
 
   it('Item 6: MatingView and AdoptionView show loading state during initial hydration and retry error on failure instead of premature empty state', async () => {
-    let resolveHydrate: ((val: any) => void) | null = null;
+    const hydrateControl: { resolve?: (val: unknown) => void } = {};
     const hydrateMock = vi.fn(
       () =>
         new Promise((resolve) => {
-          resolveHydrate = resolve;
+          hydrateControl.resolve = resolve;
         })
     );
 
@@ -481,7 +491,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     expect(renderAdoptionView()).toContain('adoption-initial-loading-state');
     expect(renderAdoptionView()).not.toContain('لا توجد حالات تبني مطابقة');
 
-    resolveHydrate?.({
+    hydrateControl.resolve?.({
       success: false,
       data: null,
       errorMessage: 'تعذر الوصول للخادم',
@@ -605,7 +615,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       name: 'عائلة قطط كبيرة جداً ذات وصف طويل لا يجب أن يمدد ارتفاع البطاقة',
       groupMembers: [
         {
-          id: 'gm-1',
+          petId: 'gm-1',
           name: 'لولي',
           species: 'cat',
           breed: 'شيرازي',
@@ -613,13 +623,13 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
           ageMonths: 0,
           color: 'أبيض',
           gender: 'female',
-          vaccinationStatus: 'vaccinated',
+          vaccinationStatus: 'fully_vaccinated',
           personality: [],
           healthNotes: '',
           individualPhotos: ['https://example.com/c1.jpg'],
         },
         {
-          id: 'gm-2',
+          petId: 'gm-2',
           name: 'مشمش',
           species: 'cat',
           breed: 'بلدي',
@@ -627,7 +637,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
           ageMonths: 6,
           color: 'مشمشي',
           gender: 'male',
-          vaccinationStatus: 'vaccinated',
+          vaccinationStatus: 'fully_vaccinated',
           personality: [],
           healthNotes: '',
           individualPhotos: ['https://example.com/c2.jpg'],

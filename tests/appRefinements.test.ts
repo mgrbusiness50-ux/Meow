@@ -21,9 +21,15 @@ function makeSamplePet(overrides: Partial<Pet> = {}): Pet {
     gender: 'male',
     status: 'mating',
     photos: ['https://example.com/cat-1.jpg'],
-    vaccinationStatus: 'vaccinated',
+    vaccinationStatus: 'fully_vaccinated',
     personality: ['هادئ', 'ودود'],
-    location: 'القاهرة',
+    color: 'أبيض',
+    area: 'المعادي',
+    distanceKm: 3,
+    healthStatus: 'ممتازة',
+    healthNotes: '',
+    ownerPrivacy: 'private',
+    createdAt: '2026-10-01T10:00:00.000Z',
     governorate: 'القاهرة',
     city: 'المعادي',
     ...overrides,
@@ -108,14 +114,18 @@ describe('Meow App Refinements (7 Improvements)', () => {
       adoptionType: 'group',
       groupMembers: [
         {
-          id: 'gm-1',
+          petId: 'gm-1',
           name: 'لولي',
+          species: 'cat',
+          color: 'أبيض',
+          personality: ['هادئ'],
+          healthNotes: '',
+          individualPhotos: ['https://example.com/cat-2.jpg'],
           gender: 'female',
           ageYears: 0,
           ageMonths: 5,
-          photo: 'https://example.com/cat-2.jpg',
           breed: 'شيرازي',
-          vaccinationStatus: 'vaccinated',
+          vaccinationStatus: 'fully_vaccinated',
         },
       ],
     });
@@ -172,7 +182,13 @@ describe('Meow App Refinements (7 Improvements)', () => {
     await vi.advanceTimersByTimeAsync(2500);
     state.setTermsAccepted(true, true);
     state.completeGoogleAuthentication(
-      { uid: 'test-uid-modals', displayName: 'أحمد', email: 'ahmed@example.com', photoURL: '' },
+      {
+        uid: 'test-uid-modals',
+        displayName: 'أحمد',
+        email: 'ahmed@example.com',
+        photoURL: '',
+        emailVerified: true,
+      },
       'signup'
     );
     state.setOwnerDetailsCompleted('أحمد', 'القاهرة', '01012345678', 'male', 'القاهرة');
@@ -437,7 +453,7 @@ describe('Meow App Refinements (7 Improvements)', () => {
     // Offline chat message -> explicitly tagged failed instead of faking sent
     offlineMod.state.setCurrentTab('chat');
     offlineMod.state.setActiveConversationId('conv-offline-1');
-    offlineMod.state.sendMessage('conv-offline-1', 'رسالة أثناء انقطاع الإنترنت');
+    offlineMod.state.sendMessage('رسالة أثناء انقطاع الإنترنت');
     const conv = offlineMod.state.getActiveConversation()!;
     const lastMsg = conv.messages[conv.messages.length - 1];
     expect(lastMsg.localStatus).toBe('failed');

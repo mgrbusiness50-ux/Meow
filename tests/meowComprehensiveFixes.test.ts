@@ -17,13 +17,14 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
     governorate: overrides.governorate || 'القاهرة',
     distanceKm: overrides.distanceKm ?? 3,
     healthStatus: 'ممتازة',
-    vaccinationStatus: 'vaccinated',
+    vaccinationStatus: 'fully_vaccinated',
     personality: ['هادئ'],
     healthNotes: '',
     status: overrides.status || 'mating',
     ownerId: overrides.ownerId || 'owner-other',
     ownerName: overrides.ownerName || 'محمد',
     ownerAvatar: '',
+    ownerPrivacy: overrides.ownerPrivacy || 'private',
     createdAt: overrides.createdAt || '2026-12-01',
     ...overrides,
   };
@@ -107,7 +108,7 @@ describe('Meow Comprehensive Fixes Verification', () => {
       color: 'أسود',
       minAgeYears: 1,
       maxAgeYears: 2,
-      vaccinationStatus: 'vaccinated',
+      vaccinationStatus: 'fully_vaccinated',
       governorate: 'الجيزة',
       recommendedMatchEnabled: true,
     });
@@ -624,7 +625,9 @@ describe('Meow Comprehensive Fixes Verification', () => {
   it('7. PushNotificationService handles Android token lifecycle, foreground suppression, deep-link tap navigation, and signout deactivation', async () => {
     const listeners: Record<string, (ev: unknown) => void> = {};
     const mockPlugin = {
-      checkPermissions: vi.fn(async () => ({ receive: 'prompt' as const })),
+      checkPermissions: vi.fn(
+        async (): Promise<{ receive: 'prompt' | 'denied' | 'granted' }> => ({ receive: 'prompt' })
+      ),
       requestPermissions: vi.fn(async () => ({ receive: 'granted' as const })),
       register: vi.fn(async () => {
         listeners.registration?.({ value: 'fcm_token_android_1234567890abcdef' });
@@ -1054,7 +1057,9 @@ describe('Meow Comprehensive Fixes Verification', () => {
       isSupabaseConfigured: () => false,
     }));
 
-    const checkPermissions = vi.fn(async () => ({ receive: 'prompt' as const }));
+    const checkPermissions = vi.fn(
+      async (): Promise<{ receive: 'prompt' | 'denied' | 'granted' }> => ({ receive: 'prompt' })
+    );
     const requestPermissions = vi.fn(async () => ({ receive: 'denied' as const }));
     const register = vi.fn(async () => undefined);
     const mockPlugin = {

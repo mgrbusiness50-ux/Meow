@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Conversation, CustomStickerModel, Pet } from '../src/types.ts';
+import type { Conversation, Pet } from '../src/types.ts';
+import type { CustomStickerModel } from '../src/services/supabaseMappers.ts';
 
 const flushMicrotasks = async (rounds = 8) => {
   for (let i = 0; i < rounds; i += 1) {
@@ -23,9 +24,13 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
     gender: overrides.gender ?? 'female',
     status: overrides.status ?? 'mating',
     photos: overrides.photos ?? ['https://example.com/cat.jpg'],
-    vaccinationStatus: overrides.vaccinationStatus ?? 'vaccinated',
+    vaccinationStatus: overrides.vaccinationStatus ?? 'fully_vaccinated',
     personality: overrides.personality ?? ['لطيفة', 'هادئة'],
-    location: overrides.location ?? 'القاهرة • مدينة نصر',
+    color: overrides.color ?? 'أبيض',
+    area: overrides.area ?? 'مدينة نصر',
+    distanceKm: overrides.distanceKm ?? 3,
+    healthStatus: overrides.healthStatus ?? 'ممتازة',
+    healthNotes: overrides.healthNotes ?? '',
     governorate: overrides.governorate ?? 'القاهرة',
     city: overrides.city ?? 'مدينة نصر',
     createdAt: overrides.createdAt ?? '2026-10-01T10:00:00.000Z',
@@ -111,7 +116,7 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
       ageMonths: 0,
       color: 'برتقالي',
       photos: ['https://example.com/mycat.jpg'],
-      vaccinationStatus: 'vaccinated',
+      vaccinationStatus: 'fully_vaccinated',
       personality: ['هادي'],
     });
 
@@ -300,7 +305,7 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
       ageMonths: 2,
       color: 'أسود',
       photos: ['https://example.com/cat.jpg'],
-      vaccinationStatus: 'vaccinated',
+      vaccinationStatus: 'fully_vaccinated',
       personality: ['ودود'],
     });
 
@@ -465,6 +470,7 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
         displayName: 'أحمد',
         email: 'ahmed@example.com',
         photoURL: '',
+        emailVerified: true,
       },
       'signup'
     );
@@ -480,7 +486,7 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
       ageMonths: 0,
       color: 'ذهبي',
       photos: ['https://example.com/simba.jpg'],
-      vaccinationStatus: 'vaccinated',
+      vaccinationStatus: 'fully_vaccinated',
       personality: ['ذكي'],
     });
     state.setOnboardingStep('completed');

@@ -36,8 +36,8 @@ describe('Workspace persistence, UUIDs, incoming-only notifications, Google avat
       color: 'أبيض',
       city: 'القاهرة',
       status: 'mating',
-      vaccinationStatus: 'vaccinated',
-      healthStatus: 'healthy',
+      vaccinationStatus: 'fully_vaccinated',
+      healthStatus: 'ممتازة',
     });
 
     expect(isValidUuid(myPet.id)).toBe(true);
@@ -56,8 +56,9 @@ describe('Workspace persistence, UUIDs, incoming-only notifications, Google avat
       area: 'المعادي',
       city: 'القاهرة',
       distanceKm: 2,
-      healthStatus: 'healthy',
-      vaccinationStatus: 'vaccinated',
+      healthStatus: 'ممتازة',
+      vaccinationStatus: 'fully_vaccinated',
+      ownerPrivacy: 'public',
       personality: [],
       healthNotes: '',
       status: 'mating',

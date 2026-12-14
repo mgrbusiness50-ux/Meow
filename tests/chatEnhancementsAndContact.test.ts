@@ -16,6 +16,7 @@ function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
     lastMessage: 'أهلاً بك',
     lastMessageTime: '10:00 ص',
     unreadCount: 0,
+    ownerPrivacy: overrides.ownerPrivacy ?? 'private',
     messages: [
       {
         id: 'msg-own-text-1',
@@ -110,7 +111,7 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
 
     const conv = makeConversation();
     (state as any).conversations = [conv];
-    state.setActiveConversationId(conv.id, { silent: true });
+    state.setActiveConversationId(conv.id);
 
     const editOwnRes = await state.editMessage(conv.id, 'msg-own-text-1', 'أهلاً بك بعد التعديل');
     expect(editOwnRes.success).toBe(true);
@@ -256,10 +257,18 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
 
     const row: DbMessageRow = {
       id: 'rt-msg-1',
+      legacy_id: null,
       conversation_id: 'conv-rt-1',
       sender_id: 'user-other-9',
       type: 'text',
       text: 'رسالة معدلة عبر الوقت الفعلي',
+      file_url: null,
+      file_name: null,
+      file_size: null,
+      audio_duration: null,
+      sticker_url: null,
+      sticker_emoji: null,
+      sticker_title: null,
       edited_at: '2026-12-03T12:05:00.000Z',
       deleted_at: null,
       status: 'delivered',
@@ -553,7 +562,7 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
         import('../src/utils/globalInteractions.ts'),
       ]);
 
-    state.setCurrentTab('adoption', { silent: true });
+    state.setCurrentTab('adoption');
     const host = document.createElement('div');
     host.innerHTML = renderHeader();
 
@@ -741,8 +750,8 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     }
     await vi.advanceTimersByTimeAsync(10);
 
-    for (const tab of ['adoption', 'saved', 'chat', 'profile'] as const) {
-      state.setCurrentTab(tab, { silent: true });
+    for (const tab of ['adoption', 'chat', 'clinic', 'profile'] as const) {
+      state.setCurrentTab(tab);
       document.body.innerHTML = renderHeader();
       attachHeaderEvents();
 

@@ -367,7 +367,11 @@ describe('Phase 4 Backend & State Audit Fixes', () => {
       const withdrawRes = await withdrawContactRequestInSupabase(REQ_ID, USER_ID);
       expect(withdrawRes.success).toBe(false);
 
-      const remGroup = await removeGroupAdoptionInSupabase(USER_ID, PET_ID, []);
+      const remGroup = await removeGroupAdoptionInSupabase({
+        ownerId: USER_ID,
+        groupPetId: PET_ID,
+        updatedPets: [],
+      });
       expect(remGroup.success).toBe(false);
 
       const callbackResults: Array<{ success: boolean; errorMessage?: string }> = [];
@@ -591,7 +595,7 @@ describe('Phase 4 Backend & State Audit Fixes', () => {
       const file = new File(['abc'], 'photo.jpg', { type: 'image/jpeg' });
       const attachRes = await state.sendChatFileAttachmentAsync({
         conversationId: CONV_ID,
-        kind: 'image',
+        kind: 'file',
         file,
       });
       expect(attachRes.success).toBe(true);

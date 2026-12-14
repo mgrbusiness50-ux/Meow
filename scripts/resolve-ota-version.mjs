@@ -43,6 +43,13 @@ export function bumpPatchSemver(raw) {
   return `${p.major}.${p.minor}.${p.patch + 1}`;
 }
 
+/**
+ * @param {object} params
+ * @param {{ appVersion: string, buildNumber?: number, minNativeVersion?: string, maxNativeVersion?: string, channel?: string, releaseNotes?: string }} params.versionJson
+ * @param {{ appVersion?: string, buildNumber?: number } | null} [params.baseVersionJson]
+ * @param {{ version?: string, buildNumber?: number } | null} [params.liveManifest]
+ * @param {string} [params.channel]
+ */
 export function resolveNextOtaVersion({
   versionJson,
   baseVersionJson = null,

@@ -60,8 +60,12 @@ describe('DEV-only Preview Mode (?preview=app) isolation, fixtures, and producti
     expect(state.getUser().name).toBe('حساب مراجعة (تجريبي)');
     expect(state.getUserPets().length).toBeGreaterThanOrEqual(2);
     expect(state.getFilteredMatingPets().length).toBeGreaterThan(0);
-    expect(state.getFilteredAdoptionPets({ adoptionType: 'all' }).length).toBeGreaterThan(0);
-    expect(state.getFilteredAdoptionPets({ adoptionType: 'group' }).length).toBeGreaterThan(0);
+    expect(state.getFilteredAdoptionPets().length).toBeGreaterThan(0);
+    state.setAdoptionFilters({ adoptionType: 'group' });
+    expect(state.getFilteredAdoptionPets().length).toBeGreaterThan(0);
+    expect(
+      state.getFilteredAdoptionPets().every((pet) => pet.adoptionType === 'group')
+    ).toBe(true);
     expect(state.getConversations().length).toBeGreaterThan(0);
     expect(state.getContactRequests().length).toBeGreaterThan(0);
     expect(state.getNotifications().length).toBeGreaterThan(0);
@@ -229,7 +233,7 @@ describe('DEV-only Preview Mode (?preview=app) isolation, fixtures, and producti
       petId: targetPet.id,
       petName: targetPet.name,
     });
-    const reportRecord = state.submitReport('spam', 'سبام', 'تفاصيل بلاغ تجريبي');
+    const reportRecord = state.submitReport('spam_or_harassment', 'سبام', 'تفاصيل بلاغ تجريبي');
     expect(reportRecord).not.toBeNull();
 
     state.blockUser({
@@ -347,7 +351,7 @@ describe('DEV-only Preview Mode (?preview=app) isolation, fixtures, and producti
     // Also test non-DEV (Production) environment guard on web
     vi.resetModules();
     vi.doUnmock('@capacitor/core');
-    vi.stubEnv('DEV', false as unknown as string);
+    vi.stubEnv('DEV', false);
     window.history.replaceState({}, '', '/?preview=app');
 
     const [{ state: prodState }, { MeowApp }] = await Promise.all([

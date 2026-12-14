@@ -310,11 +310,17 @@ describe('UX, UI, and Offline resilience improvements', () => {
       gender: 'female',
       status: 'mating',
       photos: ['https://example.com/cat.jpg'],
-      vaccinationStatus: 'vaccinated',
+      vaccinationStatus: 'fully_vaccinated',
       personality: ['لطيف'],
-      location: 'القاهرة',
       governorate: 'القاهرة',
       city: 'مدينة نصر',
+      color: 'أبيض',
+      area: 'مدينة نصر',
+      distanceKm: 2,
+      healthStatus: 'ممتازة',
+      healthNotes: '',
+      ownerPrivacy: 'private',
+      createdAt: '2026-10-01T10:00:00.000Z',
     });
 
     const wrapper = document.createElement('div');

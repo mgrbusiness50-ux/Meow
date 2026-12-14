@@ -147,7 +147,7 @@ describe('Internal Review Mode (?review=1 / VITE_INTERNAL_REVIEW) Splash-to-App 
     expect(state.getUser().name).toBe('حساب مراجعة (تجريبي)');
     expect(state.getUserPets().length).toBeGreaterThanOrEqual(2);
     expect(state.getFilteredMatingPets().length).toBeGreaterThan(0);
-    expect(state.getFilteredAdoptionPets({ adoptionType: 'all' }).length).toBeGreaterThan(0);
+    expect(state.getFilteredAdoptionPets().length).toBeGreaterThan(0);
     expect(state.getConversations().length).toBeGreaterThan(0);
     expect(state.getContactRequests().length).toBeGreaterThan(0);
     expect(state.getNotifications().length).toBeGreaterThan(0);
@@ -316,9 +316,9 @@ describe('Internal Review Mode (?review=1 / VITE_INTERNAL_REVIEW) Splash-to-App 
     state.toggleSavePet(targetPet.id);
     state.addHealthRecord({
       petId: state.getUserPets()[0].id,
-      petName: state.getUserPets()[0].name,
       type: 'vaccine',
       title: 'تطعيم سنوي تجريبي',
+      completed: true,
       date: '2026-11-29',
     });
     await state.submitSupportMessage('موضوع مراجعة', 'رسالة مراجعة');
@@ -370,7 +370,7 @@ describe('Internal Review Mode (?review=1 / VITE_INTERNAL_REVIEW) Splash-to-App 
 
     vi.resetModules();
     vi.doUnmock('@capacitor/core');
-    vi.stubEnv('DEV', false as unknown as string);
+    vi.stubEnv('DEV', false);
     vi.stubEnv('VITE_INTERNAL_REVIEW', 'true');
     window.history.replaceState({}, '', '/?review=1');
 

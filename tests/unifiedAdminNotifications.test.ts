@@ -563,7 +563,7 @@ describe('Meow Unified Admin Email Notifications System', () => {
     };
 
     (state as any).conversations = [conv];
-    state.setActiveConversationId(CONV_ID, { silent: true });
+    state.setActiveConversationId(CONV_ID);
 
     const chatHost = document.createElement('div');
     chatHost.innerHTML = renderChatView();

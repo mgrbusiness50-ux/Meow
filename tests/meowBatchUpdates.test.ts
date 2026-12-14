@@ -27,12 +27,16 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
       'https://example.com/photo-2.jpg',
       'https://example.com/photo-3.jpg',
     ],
-    vaccinationStatus: overrides.vaccinationStatus ?? 'vaccinated',
+    vaccinationStatus: overrides.vaccinationStatus ?? 'fully_vaccinated',
     personality: overrides.personality ?? ['ودود', 'هادئ'],
-    location: overrides.location ?? 'القاهرة • مدينة نصر',
     governorate: overrides.governorate ?? 'القاهرة',
     city: overrides.city ?? 'مدينة نصر',
     color: overrides.color ?? 'أبيض',
+    area: overrides.area ?? 'مدينة نصر',
+    distanceKm: overrides.distanceKm ?? 3,
+    healthStatus: overrides.healthStatus ?? 'ممتازة',
+    healthNotes: overrides.healthNotes ?? '',
+    createdAt: overrides.createdAt ?? '2026-10-01T10:00:00.000Z',
     ...overrides,
   };
 }
@@ -223,7 +227,13 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     await vi.advanceTimersByTimeAsync(3500);
     state.setTermsAccepted(true, true);
     state.completeGoogleAuthentication(
-      { uid: 'u-dog-btn', displayName: 'علي', email: 'ali@example.com', photoURL: '' },
+      {
+        uid: 'u-dog-btn',
+        displayName: 'علي',
+        email: 'ali@example.com',
+        photoURL: '',
+        emailVerified: true,
+      },
       'signup'
     );
     state.setOwnerDetailsCompleted('علي', 'القاهرة', '01012345678', 'male', 'القاهرة');
@@ -728,7 +738,13 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     await vi.advanceTimersByTimeAsync(3500);
     state.setTermsAccepted(true, true);
     state.completeGoogleAuthentication(
-      { uid: 'u-celeb-1', displayName: 'أحمد', email: 'ahmed@example.com', photoURL: '' },
+      {
+        uid: 'u-celeb-1',
+        displayName: 'أحمد',
+        email: 'ahmed@example.com',
+        photoURL: '',
+        emailVerified: true,
+      },
       'signup'
     );
     state.setOwnerDetailsCompleted('أحمد', 'القاهرة', '01012345678', 'male', 'القاهرة');
