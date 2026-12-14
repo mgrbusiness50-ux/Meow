@@ -42,7 +42,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate Supabase and Release Signing Secrets
+      - name: Validate Supabase, Firebase and Release Signing Secrets
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
@@ -50,10 +50,11 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          for var_name in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+          for var_name in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD GOOGLE_SERVICES_JSON; do
             if [ -z "${!var_name:-}" ]; then
-              echo "::error::Missing required GitHub Secret: ${var_name}. Configure it in Repository Settings -> Secrets and variables -> Actions."
+              echo "::error::Missing required GitHub Secret: ${var_name}. Configure it in Repository Settings -> Secrets and variables -> Actions. GOOGLE_SERVICES_JSON holds the Firebase Android config file (google-services.json) and is required for Firebase Cloud Messaging."
               exit 1
             fi
           done
@@ -73,7 +74,7 @@ jobs:
               ;;
           esac
 
-          echo "All Supabase and Android release signing secrets validated."
+          echo "All Supabase, Firebase and Android release signing secrets validated."
 
       - name: Read version metadata from version.json
         id: meta
@@ -136,6 +137,18 @@ jobs:
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Write google-services.json from secret
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          printf '%s' "${GOOGLE_SERVICES_JSON}" > android/app/google-services.json
+          if ! node -e 'const c=JSON.parse(require("fs").readFileSync("android/app/google-services.json","utf8")); if(!c.project_info || !Array.isArray(c.client) || !c.client.length) process.exit(1);'; then
+            echo "::error::GOOGLE_SERVICES_JSON is not a valid google-services.json (missing project_info or client entries)."
+            rm -f android/app/google-services.json
+            exit 1
+          fi
+          echo "google-services.json written to android/app (content not printed)."
 
       - name: Install Node dependencies
         run: npm install
@@ -203,6 +216,10 @@ jobs:
         if: always()
         run: |
           rm -f "${{ runner.temp }}/meow-release.jks"
+
+      - name: Remove google-services.json from the workspace
+        if: always()
+        run: rm -f android/app/google-services.json
 
       - name: Prepare release artifacts and checksums
         id: pkg

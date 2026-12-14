@@ -93,6 +93,21 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Write google-services.json from secret
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "${GOOGLE_SERVICES_JSON:-}" ]; then
+            echo "::error::Missing required GitHub Secret: GOOGLE_SERVICES_JSON. Add the Firebase Android config file (google-services.json) under Repository Settings -> Secrets and variables -> Actions -> New repository secret. Without it the build cannot enable Firebase Cloud Messaging."
+            exit 1
+          fi
+          printf '%s' "${GOOGLE_SERVICES_JSON}" > android/app/google-services.json
+          if ! node -e 'const c=JSON.parse(require("fs").readFileSync("android/app/google-services.json","utf8")); if(!c.project_info || !Array.isArray(c.client) || !c.client.length) process.exit(1);'; then
+            echo "::error::GOOGLE_SERVICES_JSON is not a valid google-services.json (missing project_info or client entries)."
+            exit 1
+          fi
+          echo "google-services.json written to android/app (content not printed)."
+
       - name: Install Node dependencies
         run: npm install
 
@@ -123,6 +138,10 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
+
+      - name: Remove google-services.json from the workspace
+        if: always()
+        run: rm -f android/app/google-services.json
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
