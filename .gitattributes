@@ -1,0 +1,9 @@
+# Capacitor writes these generated Android files with LF line endings.
+# Declaring LF here stops Git (core.autocrlf=true) from reporting them as
+# modified after every "npx cap sync android".
+android/app/capacitor.build.gradle text eol=lf
+android/capacitor.settings.gradle text eol=lf
+android/app/src/main/assets/capacitor.config.json text eol=lf
+android/app/src/main/assets/capacitor.plugins.json text eol=lf
+android/app/src/main/res/xml/config.xml text eol=lf
+android/capacitor-cordova-android-plugins/** text eol=lf
