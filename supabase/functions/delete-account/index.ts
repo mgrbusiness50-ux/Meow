@@ -263,12 +263,19 @@ export async function handleDeleteAccountRequest(
 
     const { data: existingOtp } = await adminClient
       .from('account_deletion_otps')
-      .select('last_sent_at')
+      .select('otp_hash, attempts, expires_at, last_sent_at')
       .eq('user_id', user.id)
       .maybeSingle();
 
-    const lastSentMs = (existingOtp as { last_sent_at?: string } | null)?.last_sent_at
-      ? Date.parse(String((existingOtp as { last_sent_at?: string }).last_sent_at))
+    const typedExistingOtp = existingOtp as {
+      otp_hash?: string;
+      attempts?: number;
+      expires_at?: string;
+      last_sent_at?: string;
+    } | null;
+
+    const lastSentMs = typedExistingOtp?.last_sent_at
+      ? Date.parse(String(typedExistingOtp.last_sent_at))
       : Number.NaN;
 
     if (!Number.isNaN(lastSentMs) && nowMs - lastSentMs < OTP_COOLDOWN_MS) {
@@ -310,25 +317,52 @@ export async function handleDeleteAccountRequest(
     const displayName = sanitizeHeaderValue(
       (profileRow as { name?: string } | null)?.name || 'مستخدم Meow'
     );
-    const sendRes = await (deps.sendEmail ?? defaultSendEmail)({
-      apiKey: resendApiKey,
-      from: emailFrom,
-      to: targetEmail,
-      subject: 'رمز تأكيد حذف حساب Meow نهائيًا',
-      html: `
-        <div dir="rtl" style="font-family: Arial, sans-serif; line-height: 1.7; color: #2A2521; background: #FFF9E9; padding: 24px;">
-          <div style="max-width: 520px; margin: 0 auto; background: #ffffff; border: 2px solid #FFE2C5; border-radius: 22px; padding: 24px;">
-            <h2 style="margin: 0 0 10px; color: #D97706;">تأكيد حذف حساب Meow</h2>
-            <p style="margin: 6px 0;">مرحبًا ${escapeHtml(displayName)}،</p>
-            <p style="margin: 6px 0;">طلبتَ حذف حسابك نهائيًا من تطبيق Meow. استخدم رمز التحقق التالي لإتمام الحذف:</p>
-            <div style="margin: 18px 0; padding: 14px; background: #FFF5EA; border: 2px dashed #E67E22; border-radius: 16px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #2A2521;" dir="ltr">${otpCode}</div>
-            <p style="margin: 6px 0; font-size: 13px; color: #7C6E63;">صلاحية الرمز <strong>10 دقائق</strong> فقط. لا تشارك هذا الرمز مع أي شخص، وإذا لم تطلب حذف حسابك تجاهل هذه الرسالة فورًا.</p>
+    let sendRes: { ok: boolean; status: number; errorText?: string };
+    try {
+      sendRes = await (deps.sendEmail ?? defaultSendEmail)({
+        apiKey: resendApiKey,
+        from: emailFrom,
+        to: targetEmail,
+        subject: 'رمز تأكيد حذف حساب Meow نهائيًا',
+        html: `
+          <div dir="rtl" style="font-family: Arial, sans-serif; line-height: 1.7; color: #2A2521; background: #FFF9E9; padding: 24px;">
+            <div style="max-width: 520px; margin: 0 auto; background: #ffffff; border: 2px solid #FFE2C5; border-radius: 22px; padding: 24px;">
+              <h2 style="margin: 0 0 10px; color: #D97706;">تأكيد حذف حساب Meow</h2>
+              <p style="margin: 6px 0;">مرحبًا ${escapeHtml(displayName)}،</p>
+              <p style="margin: 6px 0;">طلبتَ حذف حسابك نهائيًا من تطبيق Meow. استخدم رمز التحقق التالي لإتمام الحذف:</p>
+              <div style="margin: 18px 0; padding: 14px; background: #FFF5EA; border: 2px dashed #E67E22; border-radius: 16px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #2A2521;" dir="ltr">${otpCode}</div>
+              <p style="margin: 6px 0; font-size: 13px; color: #7C6E63;">صلاحية الرمز <strong>10 دقائق</strong> فقط. لا تشارك هذا الرمز مع أي شخص، وإذا لم تطلب حذف حسابك تجاهل هذه الرسالة فورًا.</p>
+            </div>
           </div>
-        </div>
-      `,
-    });
+        `,
+      });
+    } catch (sendErr) {
+      sendRes = {
+        ok: false,
+        status: 502,
+        errorText: sendErr instanceof Error ? sendErr.message : String(sendErr || 'network error'),
+      };
+    }
 
     if (!sendRes.ok) {
+      try {
+        if (typedExistingOtp?.otp_hash && typedExistingOtp?.expires_at && typedExistingOtp?.last_sent_at) {
+          await adminClient.from('account_deletion_otps').upsert(
+            {
+              user_id: user.id,
+              otp_hash: typedExistingOtp.otp_hash,
+              attempts: typedExistingOtp.attempts ?? 0,
+              expires_at: typedExistingOtp.expires_at,
+              last_sent_at: typedExistingOtp.last_sent_at,
+            },
+            { onConflict: 'user_id' }
+          );
+        } else {
+          await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
+        }
+      } catch {
+        // Non-fatal rollback error
+      }
       return jsonResponse(
         {
           error: `تعذر إرسال رمز التأكيد عبر البريد الإلكتروني (${sanitizeShortError(

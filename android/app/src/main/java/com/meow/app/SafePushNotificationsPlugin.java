@@ -2,6 +2,7 @@ package com.meow.app;
 
 import android.Manifest;
 import android.content.Context;
+import android.net.Uri;
 import com.capacitorjs.plugins.pushnotifications.PushNotificationsPlugin;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Logger;
@@ -9,8 +10,10 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
+import com.google.firebase.messaging.RemoteMessage;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Crash-safe wrapper around Capacitor's PushNotificationsPlugin.
@@ -30,6 +33,9 @@ import java.util.List;
 public class SafePushNotificationsPlugin extends PushNotificationsPlugin {
 
     private static final String LOG_TAG = "MeowSafePush";
+
+    private volatile boolean fgNotificationsEnabled = true;
+    private volatile String activeForegroundConversationId = null;
 
     public static boolean isFirebaseMessagingConfigured(Context context) {
         if (context == null) {
@@ -73,6 +79,68 @@ public class SafePushNotificationsPlugin extends PushNotificationsPlugin {
         JSObject result = new JSObject();
         result.put("configured", configured);
         call.resolve(result);
+    }
+
+    @PluginMethod
+    public void setForegroundContext(PluginCall call) {
+        Boolean enabled = call.getBoolean("notificationsEnabled", true);
+        String convId = call.getString("activeConversationId");
+        fgNotificationsEnabled = enabled == null || enabled;
+        activeForegroundConversationId = (convId != null && !convId.trim().isEmpty()) ? convId.trim() : null;
+        call.resolve();
+    }
+
+    @Override
+    public void fireNotification(RemoteMessage remoteMessage) {
+        if (remoteMessage == null) {
+            return;
+        }
+        try {
+            Map<String, String> payloadData = remoteMessage.getData();
+            String msgType = payloadData != null ? payloadData.get("type") : null;
+            String convId = payloadData != null ? payloadData.get("targetConversationId") : null;
+            if ((convId == null || convId.trim().isEmpty()) && payloadData != null) {
+                convId = payloadData.get("target_conversation_id");
+            }
+
+            String activeConv = activeForegroundConversationId;
+            boolean sameOpenConversation =
+                "new_message".equals(msgType) &&
+                activeConv != null &&
+                convId != null &&
+                activeConv.equals(convId.trim());
+
+            if (!fgNotificationsEnabled || sameOpenConversation) {
+                // Deliver JS foreground event so chat syncs immediately, while suppressing native heads-up banner.
+                JSObject remoteMessageData = new JSObject();
+                JSObject data = new JSObject();
+                remoteMessageData.put("id", remoteMessage.getMessageId());
+                if (payloadData != null) {
+                    for (Map.Entry<String, String> entry : payloadData.entrySet()) {
+                        data.put(entry.getKey(), entry.getValue());
+                    }
+                }
+                remoteMessageData.put("data", data);
+
+                RemoteMessage.Notification notification = remoteMessage.getNotification();
+                if (notification != null) {
+                    remoteMessageData.put("title", notification.getTitle());
+                    remoteMessageData.put("body", notification.getBody());
+                    remoteMessageData.put("click_action", notification.getClickAction());
+                    Uri link = notification.getLink();
+                    if (link != null) {
+                        remoteMessageData.put("link", link.toString());
+                    }
+                }
+
+                notifyListeners("pushNotificationReceived", remoteMessageData, true);
+                return;
+            }
+        } catch (Throwable err) {
+            Logger.warn(LOG_TAG, "Foreground push check fallback: " + err.getMessage());
+        }
+
+        super.fireNotification(remoteMessage);
     }
 
     @PluginMethod

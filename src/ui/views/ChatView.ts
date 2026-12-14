@@ -74,7 +74,7 @@ const knownConvMsgCountMap = new Map<string, number>();
 export const CHAT_WALLPAPER_IMAGE_URL = '/assets/chat-wallpaper.jpg';
 const CHAT_PAW_BACKDROP_STYLE = `background-color: #FAF4ED; background-image: url('${CHAT_WALLPAPER_IMAGE_URL}'); background-size: cover; background-position: center; background-repeat: no-repeat;`;
 
-// Audio recording state
+// Audio recording & playback state
 let mediaRecorder: MediaRecorder | null = null;
 let audioChunks: Blob[] = [];
 let activeRecorderMimeType = 'audio/webm';
@@ -83,6 +83,78 @@ let recordingSeconds = 0;
 let recordingTimer: ReturnType<typeof setInterval> | null = null;
 let currentlyPlayingAudio: HTMLAudioElement | null = null;
 let currentPlayingMsgId: string | null = null;
+let chatMediaCleanupListenerBound = false;
+
+function stopActiveRecordingResources(): void {
+  if (recordingTimer) {
+    clearInterval(recordingTimer);
+    recordingTimer = null;
+  }
+  isRecordingAudio = false;
+  audioChunks = [];
+
+  const recorder = mediaRecorder;
+  mediaRecorder = null;
+  if (recorder) {
+    try {
+      recorder.onstop = null;
+      recorder.ondataavailable = null;
+      if (recorder.state !== 'inactive') {
+        recorder.stop();
+      }
+    } catch {
+      // Ignore MediaRecorder stop errors on disposed stream
+    }
+    try {
+      recorder.stream?.getTracks?.().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // Ignore individual track stop failures
+        }
+      });
+    } catch {
+      // Ignore stream cleanup failures
+    }
+  }
+
+  if (typeof document !== 'undefined') {
+    const recordingUiBar = document.getElementById('recording-ui-bar');
+    if (recordingUiBar) {
+      recordingUiBar.classList.remove('flex');
+      recordingUiBar.classList.add('hidden');
+    }
+  }
+}
+
+export function disposeChatMediaResources(): void {
+  stopActiveRecordingResources();
+  if (currentlyPlayingAudio) {
+    const prevId = currentPlayingMsgId;
+    try {
+      currentlyPlayingAudio.pause();
+    } catch {
+      // Ignore audio pause errors
+    }
+    currentlyPlayingAudio = null;
+    currentPlayingMsgId = null;
+    if (prevId && typeof document !== 'undefined') {
+      const prevBtn = document.querySelector<HTMLButtonElement>(
+        `.play-audio-msg-btn[data-msg-id="${prevId}"]`
+      );
+      if (prevBtn) {
+        prevBtn.innerHTML = '<i class="fa-solid fa-play text-sm ml-0.5"></i>';
+      }
+    }
+  }
+}
+
+if (typeof window !== 'undefined' && !chatMediaCleanupListenerBound) {
+  chatMediaCleanupListenerBound = true;
+  window.addEventListener('meow:chat-media-cleanup', () => {
+    disposeChatMediaResources();
+  });
+}
 
 function getFilteredChatConversations(): ReturnType<typeof state.getConversations> {
   const conversations = state.getConversations();
@@ -2460,6 +2532,9 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
       if (!audioUrl && msgId) {
         const refreshed = await state.ensureMessageMediaUrl(conv.id, msgId);
         audioUrl = sanitizeAudioSrc(refreshed);
+        if (audioUrl) {
+          btn.setAttribute('data-audio-url', audioUrl);
+        }
       }
 
       if (currentlyPlayingAudio && currentPlayingMsgId === msgId) {
@@ -2471,26 +2546,82 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
       }
 
       if (currentlyPlayingAudio) {
-        currentlyPlayingAudio.pause();
-        const prevBtn = document.querySelector(`[data-msg-id="${currentPlayingMsgId}"] .play-audio-msg-btn`);
-        if (prevBtn) prevBtn.innerHTML = '<i class="fa-solid fa-play text-sm ml-0.5"></i>';
+        const prevAudio = currentlyPlayingAudio;
+        const prevId = currentPlayingMsgId;
+        currentlyPlayingAudio = null;
+        currentPlayingMsgId = null;
+        try {
+          prevAudio.pause();
+        } catch {
+          // Ignore pause errors
+        }
+        if (prevId) {
+          const prevBtn = document.querySelector<HTMLButtonElement>(
+            `.play-audio-msg-btn[data-msg-id="${prevId}"]`
+          );
+          if (prevBtn) prevBtn.innerHTML = '<i class="fa-solid fa-play text-sm ml-0.5"></i>';
+        }
       }
 
-      if (audioUrl) {
-        const audio = new Audio(audioUrl);
+      if (!audioUrl) {
+        showMobileToast('المقطع الصوتي مش متاح للتشغيل دلوقتي.', 'default');
+        return;
+      }
+
+      const startAudioPlayback = (srcUrl: string, allowRefreshRetry: boolean) => {
+        const audio = new Audio(srcUrl);
         currentlyPlayingAudio = audio;
         currentPlayingMsgId = msgId;
         btn.innerHTML = '<i class="fa-solid fa-pause text-sm"></i>';
 
-        void audio.play();
-        audio.onended = () => {
+        const resetBtnState = () => {
+          if (currentlyPlayingAudio === audio) {
+            currentlyPlayingAudio = null;
+            currentPlayingMsgId = null;
+          }
           btn.innerHTML = '<i class="fa-solid fa-play text-sm ml-0.5"></i>';
-          currentlyPlayingAudio = null;
-          currentPlayingMsgId = null;
         };
-      } else {
-        showMobileToast('المقطع الصوتي مش متاح للتشغيل دلوقتي.', 'default');
-      }
+
+        audio.onended = resetBtnState;
+        audio.onerror = () => {
+          if (currentlyPlayingAudio !== audio) return;
+          if (allowRefreshRetry && msgId) {
+            void state.ensureMessageMediaUrl(conv.id, msgId).then((refreshed) => {
+              const nextSafe = sanitizeAudioSrc(refreshed);
+              if (nextSafe && nextSafe !== srcUrl && currentlyPlayingAudio === audio) {
+                btn.setAttribute('data-audio-url', nextSafe);
+                startAudioPlayback(nextSafe, false);
+                return;
+              }
+              resetBtnState();
+              showMobileToast('المقطع الصوتي مش متاح للتشغيل دلوقتي.', 'default');
+            });
+            return;
+          }
+          resetBtnState();
+          showMobileToast('المقطع الصوتي مش متاح للتشغيل دلوقتي.', 'default');
+        };
+
+        try {
+          const playPromise = audio.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            void playPromise.catch((err: unknown) => {
+              const errName = err instanceof Error ? err.name : '';
+              if (errName === 'AbortError' && currentlyPlayingAudio !== audio) {
+                return;
+              }
+              if (currentlyPlayingAudio !== audio) return;
+              resetBtnState();
+              showMobileToast('تعذر تشغيل المقطع الصوتي على الجهاز دلوقتي.', 'default');
+            });
+          }
+        } catch {
+          resetBtnState();
+          showMobileToast('تعذر تشغيل المقطع الصوتي على الجهاز دلوقتي.', 'default');
+        }
+      };
+
+      startAudioPlayback(audioUrl, true);
     });
   });
 
@@ -3317,11 +3448,7 @@ export function attachChatEvents(): void {
   const backBtn = document.getElementById('back-to-chats-btn');
   if (backBtn) {
     backBtn.addEventListener('click', () => {
-      if (currentlyPlayingAudio) {
-        currentlyPlayingAudio.pause();
-        currentlyPlayingAudio = null;
-        currentPlayingMsgId = null;
-      }
+      disposeChatMediaResources();
       isGroupDetailsExpanded = false;
       previewChatImageUrl = null;
       previewChatImageMsgId = null;
@@ -3767,18 +3894,15 @@ export function attachChatEvents(): void {
 
   if (cancelRecBtn) {
     cancelRecBtn.addEventListener('click', () => {
-      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-        mediaRecorder.stop();
-        mediaRecorder.stream.getTracks().forEach((t) => t.stop());
-      }
-      stopRecordingUI();
+      stopActiveRecordingResources();
     });
   }
 
   if (sendRecBtn) {
     sendRecBtn.addEventListener('click', () => {
       if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-        mediaRecorder.onstop = () => {
+        const activeRecorder = mediaRecorder;
+        activeRecorder.onstop = () => {
           const conv = state.getActiveConversation();
           const cleanMime = activeRecorderMimeType.split(';')[0] || 'audio/webm';
           const audioBlob = new Blob(audioChunks, { type: cleanMime });
@@ -3788,9 +3912,22 @@ export function attachChatEvents(): void {
               ? URL.createObjectURL(audioBlob)
               : '';
 
-          mediaRecorder?.stream.getTracks().forEach((t) => t.stop());
+          activeRecorder.stream?.getTracks?.().forEach((t) => {
+            try {
+              t.stop();
+            } catch {
+              // Ignore stream track cleanup errors
+            }
+          });
+          audioChunks = [];
+          if (mediaRecorder === activeRecorder) {
+            mediaRecorder = null;
+          }
 
-          if (!conv) return;
+          if (!conv) {
+            revokePreviewBlobUrl(localPreviewUrl);
+            return;
+          }
           const replyTo = activeReplyTarget ?? undefined;
           activeReplyTarget = null;
           updateReplyPreviewBarInPlace();
@@ -3808,12 +3945,15 @@ export function attachChatEvents(): void {
               if (res.success) {
                 justSentMessageFlag = true;
                 setTimeout(() => scrollChatToBottom(), 80);
-              } else if (res.errorMessage) {
-                showMobileToast(res.errorMessage, 'danger');
+              } else {
+                revokePreviewBlobUrl(localPreviewUrl);
+                if (res.errorMessage) {
+                  showMobileToast(res.errorMessage, 'danger');
+                }
               }
             });
         };
-        mediaRecorder.stop();
+        activeRecorder.stop();
       } else if (import.meta.env.DEV) {
         sendFallbackVoiceNote();
       } else {

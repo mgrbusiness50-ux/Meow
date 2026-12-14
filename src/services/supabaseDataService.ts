@@ -499,7 +499,7 @@ export async function softDeletePetInSupabase(
   }
 
   try {
-    const { error } = await client
+    const { data, error } = await client
       .from('pets')
       .update({
         deleted_at: new Date().toISOString(),
@@ -508,12 +508,21 @@ export async function softDeletePetInSupabase(
         also_listed_individually: false,
       })
       .eq('id', petId)
-      .eq('owner_id', uid);
+      .eq('owner_id', uid)
+      .is('deleted_at', null)
+      .select('id')
+      .maybeSingle();
 
     if (error) {
       return {
         success: false,
         errorMessage: getDbErrorMessage(error, 'تعذر حذف الأليف من قاعدة البيانات.'),
+      };
+    }
+    if (!data?.id) {
+      return {
+        success: false,
+        errorMessage: 'ملف الأليف غير موجود أو تم حذفه بالفعل.',
       };
     }
     return { success: true };
@@ -576,20 +585,32 @@ export async function saveGroupAdoptionInSupabase(params: {
     for (const memberPet of [...params.updatedMemberPets, ...params.revertedMemberPets]) {
       if (!isValidUuid(memberPet.id)) continue;
       const pPayload = mapPetToDbPayload(memberPet, uid);
-      await client
+      const { error: memberPetErr } = await client
         .from('pets')
         .update(pPayload)
         .eq('id', memberPet.id)
         .eq('owner_id', uid);
+      if (memberPetErr) {
+        return {
+          success: false,
+          errorMessage: getDbErrorMessage(memberPetErr, 'تعذر تحديث بيانات الحيوانات المرتبطة بالمجموعة.'),
+        };
+      }
     }
 
     // 3. Soft-delete existing active group_adoption_members rows for this group
-    await client
+    const { error: clearMembersErr } = await client
       .from('group_adoption_members')
       .update({ deleted_at: new Date().toISOString() })
       .eq('group_pet_id', groupId)
       .eq('owner_id', uid)
       .is('deleted_at', null);
+    if (clearMembersErr) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(clearMembersErr, 'تعذر تحديث أعضاء إعلان التبني الجماعي.'),
+      };
+    }
 
     // 4. Insert fresh active group_adoption_members rows
     const memberInserts = params.members.map((m, idx) =>
@@ -641,28 +662,46 @@ export async function removeGroupAdoptionInSupabase(params: {
   try {
     const nowIso = new Date().toISOString();
     // 1. Soft-delete group_adoption_members first
-    await client
+    const { error: membersErr } = await client
       .from('group_adoption_members')
       .update({ deleted_at: nowIso })
       .eq('group_pet_id', params.groupPetId)
       .eq('owner_id', uid)
       .is('deleted_at', null);
+    if (membersErr) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(membersErr, 'تعذر إيقاف أعضاء إعلان التبني الجماعي.'),
+      };
+    }
 
     // 2. Soft-delete group parent listing
-    await client
+    const { error: groupErr } = await client
       .from('pets')
       .update({ deleted_at: nowIso, status: 'not_available', adoption_type: null })
       .eq('id', params.groupPetId)
       .eq('owner_id', uid);
+    if (groupErr) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(groupErr, 'تعذر إيقاف إعلان التبني الجماعي.'),
+      };
+    }
 
     // 3. Update affected individual pets
     for (const pet of params.updatedPets) {
       if (!isValidUuid(pet.id)) continue;
-      await client
+      const { error: petErr } = await client
         .from('pets')
         .update(mapPetToDbPayload(pet, uid))
         .eq('id', pet.id)
         .eq('owner_id', uid);
+      if (petErr) {
+        return {
+          success: false,
+          errorMessage: getDbErrorMessage(petErr, 'تعذر تحديث حالة الحيوانات الفردية بعد إيقاف المجموعة.'),
+        };
+      }
     }
 
     return { success: true };
@@ -775,17 +814,26 @@ export async function respondContactRequestInSupabase(
   }
 
   try {
-    const { error } = await client
+    const { data: updatedRow, error } = await client
       .from('contact_requests')
       .update({ status: nextStatus })
       .eq('id', requestId)
       .eq('receiver_id', receiverId)
-      .eq('status', 'pending');
+      .eq('status', 'pending')
+      .select('id')
+      .maybeSingle();
 
     if (error) {
       return {
         success: false,
         errorMessage: getDbErrorMessage(error, 'تعذر تحديث حالة الطلب.'),
+      };
+    }
+
+    if (!(updatedRow as { id?: string } | null)?.id) {
+      return {
+        success: false,
+        errorMessage: 'الطلب ده اتعالج بالفعل أو اتسحب من المرسل.',
       };
     }
 
@@ -816,18 +864,26 @@ export async function withdrawContactRequestInSupabase(
 ): Promise<SupabaseActionResult> {
   const client = getSupabaseClient();
   if (!client || !isValidUuid(requestId) || !isValidUuid(senderId)) {
-    return { success: false };
+    return { success: false, errorMessage: 'بيانات الطلب غير صالحة.' };
   }
 
   try {
-    const { error } = await client
+    const { data: updatedRow, error } = await client
       .from('contact_requests')
       .update({ status: 'withdrawn' })
       .eq('id', requestId)
       .eq('sender_id', senderId)
-      .eq('status', 'pending');
+      .eq('status', 'pending')
+      .select('id')
+      .maybeSingle();
     if (error) {
       return { success: false, errorMessage: getDbErrorMessage(error, 'تعذر سحب الطلب.') };
+    }
+    if (!(updatedRow as { id?: string } | null)?.id) {
+      return {
+        success: false,
+        errorMessage: 'الطلب ده اتعالج بالفعل ومش متاح سحبه دلوقتي.',
+      };
     }
     return { success: true };
   } catch (err) {
@@ -1048,17 +1104,29 @@ export async function addHealthRecordInSupabase(
 export async function syncBlockInSupabase(
   blockerId: string,
   entry: BlockedUser,
-  unblock: boolean
+  unblock: boolean,
+  onResult?: (result: SupabaseActionResult) => void
 ): Promise<void> {
   const client = getSupabaseClient();
-  if (!client || !isValidUuid(blockerId) || !isValidUuid(entry.userId)) return;
+  if (!client || !isValidUuid(blockerId) || !isValidUuid(entry.userId)) {
+    onResult?.({ success: false, errorMessage: 'بيانات الحظر غير صالحة.' });
+    return;
+  }
   try {
     if (unblock) {
-      await client
+      const { error } = await client
         .from('blocked_users')
         .delete()
         .eq('blocker_id', blockerId)
         .eq('blocked_id', entry.userId);
+      if (error) {
+        onResult?.({
+          success: false,
+          errorMessage: getDbErrorMessage(error, 'تعذر إلغاء الحظر على السيرفر.'),
+        });
+        return;
+      }
+      onResult?.({ success: true });
     } else {
       const { error } = await client.from('blocked_users').insert({
         blocker_id: blockerId,
@@ -1072,11 +1140,20 @@ export async function syncBlockInSupabase(
         const errMsg = String((error as { message?: unknown }).message || '').toLowerCase();
         if (errCode !== '23505' && !errMsg.includes('duplicate key')) {
           console.warn('[Meow] Failed to sync block entry:', error);
+          onResult?.({
+            success: false,
+            errorMessage: getDbErrorMessage(error, 'تعذر حفظ الحظر على السيرفر.'),
+          });
+          return;
         }
       }
+      onResult?.({ success: true });
     }
-  } catch {
-    // Ignore sync error
+  } catch (err) {
+    onResult?.({
+      success: false,
+      errorMessage: getDbErrorMessage(err, 'تعذر مزامنة الحظر مع السيرفر.'),
+    });
   }
 }
 
@@ -1746,7 +1823,7 @@ export function subscribeToSupabaseWorkspaceRealtime(
       nextChannel.subscribe((status, err) => {
         if (!isCurrentChannel()) return;
         if (status === 'SUBSCRIBED') {
-          console.info('[Meow Realtime] SUBSCRIBED');
+console.info('[Meow Realtime] SUBSCRIBED');
           const isReconnect = hasSubscribedOnce || retryAttempt > 0;
           hasSubscribedOnce = true;
           retryAttempt = 0;

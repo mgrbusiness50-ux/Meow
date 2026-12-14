@@ -42,6 +42,10 @@ export interface NativePushNotificationsPlugin {
     lights?: boolean;
   }) => Promise<void>;
   removeAllDeliveredNotifications?: () => Promise<void>;
+  setForegroundContext?: (context: {
+    activeConversationId: string | null;
+    notificationsEnabled: boolean;
+  }) => Promise<void> | void;
   addListener: (
     eventName: string,
     listenerFunc: (event: unknown) => void
@@ -281,6 +285,27 @@ export async function initAndroidPushNotifications(
   return cleanup;
 }
 
+export async function syncAndroidPushForegroundContext(
+  context: {
+    activeConversationId: string | null;
+    notificationsEnabled: boolean;
+  },
+  pluginOverride?: NativePushNotificationsPlugin | null
+): Promise<void> {
+  const plugin = resolveNativePushPlugin(pluginOverride);
+  if (!plugin || typeof plugin.setForegroundContext !== 'function') {
+    return;
+  }
+  try {
+    await plugin.setForegroundContext({
+      activeConversationId: context.activeConversationId ?? null,
+      notificationsEnabled: Boolean(context.notificationsEnabled),
+    });
+  } catch {
+    // Non-fatal if native plugin method is unavailable on older builds
+  }
+}
+
 export async function ensureAndroidPushRegistered(options: {
   userId: string;
   notificationsEnabled: boolean;
@@ -295,9 +320,11 @@ export async function ensureAndroidPushRegistered(options: {
   if (!options.notificationsEnabled) {
     return { registered: false, reason: 'notifications_disabled' };
   }
+
   if (!isValidUuid(options.userId)) {
     return { registered: false, reason: 'invalid_user' };
   }
+
   const plugin = resolveNativePushPlugin(options.pluginOverride);
   if (!plugin) {
     return { registered: false, reason: 'native_push_unavailable' };
@@ -305,10 +332,14 @@ export async function ensureAndroidPushRegistered(options: {
 
   try {
     let perm = await plugin.checkPermissions();
-    const shouldPrompt = options.promptIfNeeded !== false;
-    if (shouldPrompt && (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale')) {
+
+    if (
+      options.promptIfNeeded !== false &&
+      (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale')
+    ) {
       perm = await plugin.requestPermissions();
     }
+
     if (perm.receive !== 'granted') {
       return {
         registered: false,
@@ -328,25 +359,22 @@ export async function ensureAndroidPushRegistered(options: {
         lights: true,
       });
     } catch {
-      // Non-fatal if OS/SDK < Android 8 or channel is already created natively
+      // Non-fatal
     }
 
     if (typeof plugin.isConfigured === 'function') {
-      try {
-        const cfg = await plugin.isConfigured();
-        if (!cfg?.configured) {
-          return {
-            registered: false,
-            reason: 'fcm_unconfigured',
-            permissionState: perm.receive,
-          };
-        }
-      } catch {
-        // Proceed with guarded native register() fallback
+      const cfg = await plugin.isConfigured();
+      if (!cfg?.configured) {
+        return {
+          registered: false,
+          reason: 'fcm_unconfigured',
+          permissionState: perm.receive,
+        };
       }
     }
 
     await plugin.register();
+
     if (cachedPushToken) {
       await upsertPushTokenInSupabase({
         userId: options.userId,
@@ -354,16 +382,20 @@ export async function ensureAndroidPushRegistered(options: {
         platform: 'android',
       });
     }
+
     return {
       registered: true,
       permissionState: 'granted',
       token: cachedPushToken || undefined,
     };
-  } catch {
-    return { registered: false, reason: 'registration_failed' };
+  } catch (error) {
+    console.error('[Meow Push] Registration error:', error);
+    return {
+      registered: false,
+      reason: error instanceof Error ? error.message : String(error),
+    };
   }
 }
-
 export async function unregisterAndroidPushNotifications(params: {
   userId?: string | null;
   token?: string | null;
@@ -438,7 +470,7 @@ export async function upsertPushTokenInSupabase(params: {
 }
 
 export async function deactivatePushTokenInSupabase(params: {
-  userId?: string | null;
+  userId?: string | null; 
   token?: string | null;
 }): Promise<boolean> {
   if (!isSupabaseConfigured()) return false;

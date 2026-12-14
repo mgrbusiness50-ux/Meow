@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { AppNotification } from '../types.ts';
 
 let swRegistration: ServiceWorkerRegistration | null = null;
@@ -51,6 +52,13 @@ export async function requestBrowserNotificationPermission(): Promise<BrowserNot
 }
 
 export async function showSystemNotification(notification: AppNotification): Promise<void> {
+  try {
+    if (typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform()) {
+      return;
+    }
+  } catch {
+    // Ignore Capacitor platform check failures
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 

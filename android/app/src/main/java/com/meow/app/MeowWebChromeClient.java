@@ -2,7 +2,6 @@ package com.meow.app;
 
 import android.Manifest;
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -229,14 +228,14 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
         try {
             filePickerLauncher.launch(openDocIntent);
             return;
-        } catch (ActivityNotFoundException ignored) {
-            // Fall through to ACTION_GET_CONTENT for older/customized Android ROMs
+        } catch (Exception ignored) {
+            // Fall through to ACTION_GET_CONTENT for older/customized Android ROMs or SecurityException
         }
 
         Intent getContentIntent = buildPickerIntent(Intent.ACTION_GET_CONTENT, validMimeTypes, allowMultiple, fallbackType, false);
         try {
             filePickerLauncher.launch(getContentIntent);
-        } catch (ActivityNotFoundException ex) {
+        } catch (Exception ex) {
             Logger.warn("MeowFilePicker", "No compatible Android file picker found: " + ex.getMessage());
             deliverFilePickerResult(null);
         }
@@ -364,6 +363,7 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
             OutputStream out = new FileOutputStream(outFile)
         ) {
             if (in == null) {
+                deleteRecursively(itemDir);
                 return null;
             }
             byte[] buffer = new byte[IO_BUFFER_SIZE];
@@ -372,10 +372,7 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
                 totalBytes += read;
                 if (totalBytes > MAX_CACHE_COPY_BYTES) {
                     // Exceeds Meow max upload thresholds; return original URI so web validation reports size cleanly.
-                    if (outFile.exists()) {
-                        //noinspection ResultOfMethodCallIgnored
-                        outFile.delete();
-                    }
+                    deleteRecursively(itemDir);
                     return sourceUri;
                 }
                 out.write(buffer, 0, read);
@@ -388,10 +385,7 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
             );
         } catch (Exception ex) {
             Logger.warn("MeowFilePicker", "Cache retention copy failed, falling back to source URI: " + ex.getMessage());
-            if (outFile.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                outFile.delete();
-            }
+            deleteRecursively(itemDir);
             return sourceUri;
         }
     }

@@ -146,14 +146,13 @@ export async function handleAdminModerationRequest(
   if (action === 'list_overview') {
     const search = String(body.query || '').trim().toLowerCase().slice(0, 80);
 
-    const [profilesRes, privateRes, petsRes] = await Promise.all([
+    const [profilesRes, petsRes] = await Promise.all([
       adminClient
         .from('profiles')
         .select('id, role, name, city, avatar_url, created_at')
         .is('deleted_at', null)
         .order('created_at', { ascending: false })
         .limit(120),
-      adminClient.from('user_private_details').select('user_id, email, phone').limit(120),
       adminClient
         .from('pets')
         .select('id, owner_id, name, species, breed, status, adoption_type, photos, created_at')
@@ -167,8 +166,45 @@ export async function handleAdminModerationRequest(
     }
 
     const profiles = (profilesRes.data as Array<Record<string, unknown>> | null) || [];
-    const privates = (privateRes.data as Array<Record<string, unknown>> | null) || [];
     const pets = (petsRes.data as Array<Record<string, unknown>> | null) || [];
+
+    const profileIds = Array.from(
+      new Set(profiles.map((p) => String(p.id || '')).filter(Boolean))
+    );
+    const missingOwnerIds = Array.from(
+      new Set(
+        pets
+          .map((pet) => String(pet.owner_id || ''))
+          .filter((oid) => oid && !profileIds.includes(oid))
+      )
+    );
+
+    const privQuery = adminClient.from('user_private_details').select('user_id, email, phone') as {
+      in?: (col: string, vals: string[]) => Promise<{ data: unknown; error: unknown }>;
+      limit: (n: number) => Promise<{ data: unknown; error: unknown }>;
+    };
+    const privateRes =
+      profileIds.length > 0 && typeof privQuery.in === 'function'
+        ? await privQuery.in('user_id', profileIds)
+        : await privQuery.limit(120);
+
+    let extraOwnerProfiles: Array<Record<string, unknown>> = [];
+    if (missingOwnerIds.length > 0) {
+      const extraQuery = adminClient
+        .from('profiles')
+        .select('id, name')
+        .is('deleted_at', null) as unknown as {
+        in?: (col: string, vals: string[]) => Promise<{ data: unknown; error: unknown }>;
+      };
+      if (typeof extraQuery.in === 'function') {
+        const extraRes = await extraQuery.in('id', missingOwnerIds);
+        if (!extraRes.error && Array.isArray(extraRes.data)) {
+          extraOwnerProfiles = extraRes.data as Array<Record<string, unknown>>;
+        }
+      }
+    }
+
+    const privates = (privateRes.data as Array<Record<string, unknown>> | null) || [];
 
     const privateByUserId = new Map<string, { email?: string; phone?: string }>();
     for (const priv of privates) {
@@ -183,8 +219,11 @@ export async function handleAdminModerationRequest(
 
     const profileNameById = new Map<string, string>();
     const petCountByUser = new Map<string, number>();
-    for (const p of profiles) {
-      profileNameById.set(String(p.id || ''), String(p.name || 'مستخدم'));
+    for (const p of [...profiles, ...extraOwnerProfiles]) {
+      const pid = String(p.id || '');
+      if (pid && !profileNameById.has(pid)) {
+        profileNameById.set(pid, String(p.name || 'مستخدم'));
+      }
     }
     for (const pet of pets) {
       const oid = String(pet.owner_id || '');
