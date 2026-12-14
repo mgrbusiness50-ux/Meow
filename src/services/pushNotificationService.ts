@@ -481,22 +481,22 @@ export async function deactivatePushTokenInSupabase(params: {
     return false;
   }
 
+  // Never touch other devices: without this device's token there is nothing safe to deactivate.
+  if (!token) {
+    console.warn('[Meow Push] push_token_unavailable: no device token, deactivation skipped.');
+    return false;
+  }
+
   try {
-    let query = client
+    const { error } = await client
       .from('user_push_tokens')
       .update({
         is_active: false,
         updated_at: new Date().toISOString(),
       })
-      .eq('user_id', userId);
+      .eq('user_id', userId)
+      .eq('token', token);
 
-    if (token) {
-      query = query.eq('token', token);
-    } else {
-      query = query.eq('is_active', true);
-    }
-
-    const { error } = await query;
     return !error;
   } catch {
     return false;
