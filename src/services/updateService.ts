@@ -111,6 +111,16 @@ function isSafeDownloadUrl(rawUrl: unknown): boolean {
   }
 }
 
+const OTA_CHECKSUM_PATTERN = /^[0-9a-f]{64}$/;
+
+/**
+ * OTA bundles must carry a SHA-256 checksum. Anything else is rejected before
+ * the bundle is downloaded or staged.
+ */
+export function isValidOtaChecksum(value: unknown): value is string {
+  return typeof value === 'string' && OTA_CHECKSUM_PATTERN.test(value.trim().toLowerCase());
+}
+
 export function isOtaManifestApplicable(
   manifest: OtaManifest | null | undefined,
   currentNativeVersion: string = APP_VERSION_INFO.appVersion,
@@ -119,6 +129,7 @@ export function isOtaManifestApplicable(
 ): manifest is OtaManifest {
   if (!manifest || !manifest.version || !manifest.bundleUrl) return false;
   if (!isSafeDownloadUrl(manifest.bundleUrl)) return false;
+  if (!isValidOtaChecksum(manifest.checksum)) return false;
 
   if (manifest.channel && manifest.channel !== channel) {
     return false;
@@ -432,6 +443,14 @@ export async function applyOtaUpdate(
     };
   }
 
+  if (!isValidOtaChecksum(manifest.checksum)) {
+    return {
+      success: false,
+      appliedImmediately: false,
+      errorMessage: 'حزمة التحديث ناقصة بصمة تحقق (checksum) صحيحة، فاترفضت.',
+    };
+  }
+
   if (!Capacitor.isNativePlatform()) {
     return {
       success: false,
@@ -444,7 +463,7 @@ export async function applyOtaUpdate(
     const bundle = await CapacitorUpdater.download({
       url: manifest.bundleUrl,
       version: manifest.version,
-      ...(manifest.checksum ? { checksum: manifest.checksum } : {}),
+      checksum: manifest.checksum.trim().toLowerCase(),
     });
 
     const staged = await CapacitorUpdater.next({ id: bundle.id });

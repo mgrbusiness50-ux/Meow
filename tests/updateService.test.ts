@@ -7,6 +7,8 @@ import {
   type OtaManifest,
 } from '../src/services/updateService.ts';
 
+const TEST_SHA256 = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+
 describe('updateService version & manifest gating', () => {
   afterEach(() => {
     vi.resetModules();
@@ -29,6 +31,7 @@ describe('updateService version & manifest gating', () => {
       version: '1.2.1',
       buildNumber: 3,
       bundleUrl: 'https://meow.github.io/updates/bundles/1.2.1/bundle.zip',
+      checksum: TEST_SHA256,
       minNativeVersion: '1.2.0',
       maxNativeVersion: '1.3.0',
       channel: 'production',
@@ -111,14 +114,14 @@ describe('updateService version & manifest gating', () => {
       version: '1.2.1',
       buildNumber: 3,
       bundleUrl: 'https://updates.example.com/bundles/1.2.1/bundle.zip',
-      checksum: 'abc123sha256',
+      checksum: TEST_SHA256,
       channel: 'production',
     });
 
     expect(downloadMock).toHaveBeenCalledWith({
       url: 'https://updates.example.com/bundles/1.2.1/bundle.zip',
       version: '1.2.1',
-      checksum: 'abc123sha256',
+      checksum: TEST_SHA256,
     });
     expect(nextMock).toHaveBeenCalledWith({ id: 'bundle-121' });
     expect(setMock).not.toHaveBeenCalled();
@@ -166,7 +169,7 @@ describe('updateService version & manifest gating', () => {
             version: '1.2.3',
             buildNumber: 5,
             bundleUrl: 'https://updates.example.com/bundles/1.2.3/bundle.zip',
-            checksum: 'sha256hex',
+            checksum: TEST_SHA256,
             minNativeVersion: '1.2.0',
             maxNativeVersion: '1.2.0',
             channel: 'production',
@@ -258,11 +261,57 @@ describe('updateService version & manifest gating', () => {
       version: '1.2.1',
       buildNumber: 3,
       bundleUrl: 'https://updates.example.com/bundles/1.2.1/bundle.zip',
-      checksum: 'badchecksum',
+      checksum: TEST_SHA256,
       channel: 'production',
     });
 
     expect(res.success).toBe(false);
     expect(res.errorMessage).toContain('Checksum mismatch');
+  });
+
+  it('rejects OTA manifests without a valid SHA-256 checksum', () => {
+    const base: OtaManifest = {
+      version: '1.2.1',
+      buildNumber: 3,
+      bundleUrl: 'https://updates.example.com/bundles/1.2.1/bundle.zip',
+      channel: 'production',
+    };
+    expect(isOtaManifestApplicable(base, '1.2.0', '1.2.0', 'production')).toBe(false);
+    expect(
+      isOtaManifestApplicable({ ...base, checksum: 'deadbeef' }, '1.2.0', '1.2.0', 'production')
+    ).toBe(false);
+    expect(
+      isOtaManifestApplicable(
+        { ...base, checksum: TEST_SHA256 },
+        '1.2.0',
+        '1.2.0',
+        'production'
+      )
+    ).toBe(true);
+  });
+
+  it('refuses to download an OTA bundle when the checksum is missing', async () => {
+    const downloadMock = vi.fn();
+    vi.resetModules();
+    vi.doMock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => true } }));
+    vi.doMock('@capgo/capacitor-updater', () => ({
+      CapacitorUpdater: {
+        download: downloadMock,
+        next: vi.fn(),
+        set: vi.fn(),
+        reload: vi.fn(),
+      },
+    }));
+
+    const { applyOtaUpdate } = await import('../src/services/updateService.ts');
+    const res = await applyOtaUpdate({
+      version: '1.2.1',
+      buildNumber: 3,
+      bundleUrl: 'https://updates.example.com/bundles/1.2.1/bundle.zip',
+      channel: 'production',
+    });
+
+    expect(res.success).toBe(false);
+    expect(downloadMock).not.toHaveBeenCalled();
   });
 });
