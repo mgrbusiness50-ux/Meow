@@ -64,9 +64,26 @@ android {
                 enableV2Signing true
             }
         }
+        // Signed debug: same optional env credentials as release. When present,
+        // assembleDebug signs with the release key so the APK can be installed
+        // over the production build without data loss. When absent (local dev),
+        // debug falls back to the standard Android debug key.
+        debugSigned {
+            if (hasReleaseSigning) {
+                storeFile file(releaseStorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+                enableV1Signing true
+                enableV2Signing true
+            }
+        }
     }
     buildTypes {
         debug {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.debugSigned
+            }
             minifyEnabled false
         }
         release {
