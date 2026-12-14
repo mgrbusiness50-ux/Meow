@@ -244,6 +244,46 @@ jobs:
           echo "APK_SHA256=$(sha256sum "$APK" | awk '{print $1}')"
           echo "RESULT=APK_VERIFIED (package, version and signature match)"
 
+      - name: Verify Firebase config inside APK
+        shell: bash
+        run: |
+          set -u
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          apk = sys.argv[1]
+          targets = ["res/xml/google_app_id.xml", "res/values/values.xml"]
+          found_app_id = False
+          found_project = False
+          try:
+              z = zipfile.ZipFile(apk)
+          except Exception as e:
+              print(f"::error::RESULT=FIREBASE_MISSING (cannot open APK: {e})")
+              sys.exit(1)
+          for name in targets:
+              if name in z.namelist():
+                  try:
+                      data = z.read(name).decode("utf-8", "ignore")
+                  except Exception:
+                      data = ""
+                  if "google_app_id" in data:
+                      found_app_id = True
+                  if "meow-50b34" in data:
+                      found_project = True
+          # Binary fallback: search raw APK bytes for the project id string.
+          if not found_project:
+              with open(apk, "rb") as f:
+                  blob = f.read()
+              if b"meow-50b34" in blob:
+                  found_project = True
+          print(f"FIREBASE_GOOGLE_APP_ID_FOUND={'yes' if found_app_id else 'no'}")
+          print(f"FIREBASE_PROJECT_MEOW_50B34_FOUND={'yes' if found_project else 'no'}")
+          if not (found_app_id and found_project):
+              print("::error::RESULT=FIREBASE_MISSING")
+              sys.exit(1)
+          print("RESULT=FIREBASE_OK")
+          PY
+
       - name: Remove google-services.json, keystore and temp signing files
         if: always()
         shell: bash
