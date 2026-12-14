@@ -60,7 +60,28 @@ function getDbErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+interface SignedUrlCacheEntry {
+  url: string;
+  expiresAt: number;
+}
+
+const SIGNED_URL_CACHE_MAX_ENTRIES = 200;
+const SIGNED_URL_EXPIRY_MARGIN_MS = 60_000;
+const signedUrlCache = new Map<string, SignedUrlCacheEntry>();
+
+/** Drops expired links and keeps the cache bounded (oldest entry goes first). */
+function pruneSignedUrlCache(now = Date.now()): void {
+  for (const [key, entry] of signedUrlCache) {
+    if (entry.expiresAt <= now + SIGNED_URL_EXPIRY_MARGIN_MS) {
+      signedUrlCache.delete(key);
+    }
+  }
+  while (signedUrlCache.size > SIGNED_URL_CACHE_MAX_ENTRIES) {
+    const oldest = signedUrlCache.keys().next();
+    if (oldest.done) break;
+    signedUrlCache.delete(oldest.value);
+  }
+}
 
 export function buildChatStorageRef(path: string): string {
   return `${CHAT_STORAGE_PREFIX}${path.replace(/^\/+/, '')}`;
@@ -81,8 +102,11 @@ export async function resolveChatMediaSignedUrl(
   if (!path || !isSupabaseConfigured()) return null;
 
   const cached = signedUrlCache.get(path);
-  if (cached && cached.expiresAt > Date.now() + 60_000) {
-    return cached.url;
+  if (cached) {
+    if (cached.expiresAt > Date.now() + SIGNED_URL_EXPIRY_MARGIN_MS) {
+      return cached.url;
+    }
+    signedUrlCache.delete(path);
   }
 
   const client = getSupabaseClient();
@@ -95,10 +119,12 @@ export async function resolveChatMediaSignedUrl(
     if (error || !data?.signedUrl) {
       return null;
     }
+    signedUrlCache.delete(path);
     signedUrlCache.set(path, {
       url: data.signedUrl,
       expiresAt: Date.now() + 3500 * 1000,
     });
+    pruneSignedUrlCache();
     return data.signedUrl;
   } catch {
     return null;
