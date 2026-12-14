@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -84,9 +84,25 @@ export function classifyChangedFiles(
   };
 }
 
+/**
+ * Accepts only refs Git itself accepts (SHA, tag, branch, HEAD~1, ...).
+ * Returns null for anything else. Combined with execFileSync (no shell),
+ * a ref can never break out into shell execution.
+ */
+export function safeGitRef(raw) {
+  const ref = String(raw || '').trim();
+  if (!ref || /^0+$/.test(ref)) return null;
+  if (!/^[A-Za-z0-9._/~^@{}\-]+$/.test(ref)) return null;
+  if (ref.startsWith('-') || ref.includes('..') || ref.includes('//')) return null;
+  return ref;
+}
+
 function getChangedFilesFromGit(baseRef, headRef) {
+  const safeBase = safeGitRef(baseRef);
+  const safeHead = safeGitRef(headRef);
+  if (!safeBase || !safeHead) return [];
   try {
-    const out = execSync(`git diff --name-only ${baseRef} ${headRef}`, {
+    const out = execFileSync('git', ['diff', '--name-only', safeBase, safeHead], {
       encoding: 'utf8',
     });
     return out
@@ -99,8 +115,11 @@ function getChangedFilesFromGit(baseRef, headRef) {
 }
 
 function didNativeDependenciesChange(baseRef, headRef) {
+  const safeBase = safeGitRef(baseRef);
+  const safeHead = safeGitRef(headRef);
+  if (!safeBase || !safeHead) return true;
   try {
-    const diff = execSync(`git diff -U0 ${baseRef} ${headRef} -- package.json`, {
+    const diff = execFileSync('git', ['diff', '-U0', safeBase, safeHead, '--', 'package.json'], {
       encoding: 'utf8',
     });
     if (!diff.trim()) return false;

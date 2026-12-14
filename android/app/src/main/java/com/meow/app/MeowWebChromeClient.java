@@ -102,6 +102,7 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
 
     public void destroy() {
         clearPendingCallback();
+        scheduleStalePickerCacheCleanup();
         uriCopyExecutor.shutdownNow();
     }
 
@@ -113,12 +114,36 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
                 // Ignore stale WebView callback errors
             }
             pendingFilePathCallback = null;
+            // A replaced/cancelled chooser must not leave its cached copies behind.
+            scheduleStalePickerCacheCleanup();
+        }
+    }
+
+    /**
+     * Prunes expired picker-cache files on the copy executor. Called on the
+     * cancel paths (deliver null, replaced callback, destroy) as well as when
+     * a chooser opens, so cancelling repeatedly cannot grow the cache without
+     * bound. Freshly delivered files are well under the age cutoff and are
+     * never removed here.
+     */
+    private void scheduleStalePickerCacheCleanup() {
+        Context context = meowBridge != null ? meowBridge.getContext() : null;
+        if (context == null) return;
+        try {
+            uriCopyExecutor.execute(() -> cleanupStalePickerCache(context));
+        } catch (Exception ignored) {
+            // Executor already shut down (destroy path); cache cleanup is best-effort.
         }
     }
 
     private void deliverFilePickerResult(Uri[] uris) {
         ValueCallback<Uri[]> callback = pendingFilePathCallback;
         pendingFilePathCallback = null;
+        if (uris == null || uris.length == 0) {
+            // Cancelled (or empty) pick: prune expired cached copies now rather
+            // than waiting for the next chooser to open.
+            scheduleStalePickerCacheCleanup();
+        }
         if (callback != null) {
             try {
                 callback.onReceiveValue(uris);

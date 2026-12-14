@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -148,10 +148,24 @@ export function resolveNextOtaVersion({
   };
 }
 
-function readGitVersionJson(ref) {
+/**
+ * Accepts only refs Git itself accepts (SHA, tag, branch, HEAD~1, ...).
+ * Returns null for anything else. Combined with execFileSync (no shell),
+ * a ref can never break out into shell execution.
+ */
+export function safeGitRef(raw) {
+  const ref = String(raw || '').trim();
   if (!ref || /^0+$/.test(ref)) return null;
+  if (!/^[A-Za-z0-9._/~^@{}\-]+$/.test(ref)) return null;
+  if (ref.startsWith('-') || ref.includes('..') || ref.includes('//')) return null;
+  return ref;
+}
+
+function readGitVersionJson(ref) {
+  const safeRef = safeGitRef(ref);
+  if (!safeRef) return null;
   try {
-    const raw = execSync(`git show ${ref}:version.json`, {
+    const raw = execFileSync('git', ['show', `${safeRef}:version.json`], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     });

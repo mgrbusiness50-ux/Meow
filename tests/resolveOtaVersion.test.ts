@@ -3,6 +3,7 @@ import {
   bumpPatchSemver,
   compareSemver,
   resolveNextOtaVersion,
+  safeGitRef,
 } from '../scripts/resolve-ota-version.mjs';
 
 describe('resolve-ota-version helper', () => {
@@ -108,5 +109,20 @@ describe('resolve-ota-version helper', () => {
         },
       })
     ).toThrow(/maxNativeVersion .* cannot be lower than minNativeVersion/);
+  });
+
+  it('safeGitRef accepts normal refs and rejects shell / option injection', () => {
+    expect(safeGitRef('HEAD~1')).toBe('HEAD~1');
+    expect(safeGitRef('v1.2.2')).toBe('v1.2.2');
+    expect(safeGitRef('main')).toBe('main');
+    expect(safeGitRef('a'.repeat(40))).toBe('a'.repeat(40));
+    expect(safeGitRef('--upload-pack=touch pwned')).toBeNull();
+    expect(safeGitRef('main; rm -rf /')).toBeNull();
+    expect(safeGitRef('$(touch pwned)')).toBeNull();
+    expect(safeGitRef('a b')).toBeNull();
+    expect(safeGitRef('a..b')).toBeNull();
+    expect(safeGitRef('0'.repeat(40))).toBeNull();
+    expect(safeGitRef('')).toBeNull();
+    expect(safeGitRef(null)).toBeNull();
   });
 });
