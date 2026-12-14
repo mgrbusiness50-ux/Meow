@@ -113,13 +113,15 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
-      - name: Write google-services.json from secret
+      - name: Write google-services.json from secret (optional for signed debug)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          # Signed-debug goal is signature match. Firebase is not required for that.
+          # Absent secret = build without google-services plugin (FCM off in this APK).
           if [ -z "${GOOGLE_SERVICES_JSON:-}" ]; then
-            echo "::error::Missing required GitHub Secret: GOOGLE_SERVICES_JSON. Add the Firebase Android config file (google-services.json) under Repository Settings -> Secrets and variables -> Actions -> New repository secret. Without it the build cannot enable Firebase Cloud Messaging."
-            exit 1
+            echo "GOOGLE_SERVICES_JSON secret absent: building WITHOUT Firebase (FCM off)."
+            exit 0
           fi
           printf '%s' "${GOOGLE_SERVICES_JSON}" > android/app/google-services.json
           if ! node -e 'const c=JSON.parse(require("fs").readFileSync("android/app/google-services.json","utf8")); if(!c.project_info || !Array.isArray(c.client) || !c.client.length) process.exit(1);'; then
