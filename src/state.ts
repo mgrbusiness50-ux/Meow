@@ -47,6 +47,7 @@ import {
   setConversationPinnedInSupabase,
   softDeletePetInSupabase,
   submitSupportMessageToSupabase,
+  buildMessageConversationFilterKey,
   subscribeToSupabaseWorkspaceRealtime,
   syncBlockInSupabase,
   toggleSavedPetInSupabase,
@@ -581,6 +582,7 @@ class AppStateManager {
   private activeConfettiBurstKey: string | null = null;
   private workspaceRealtimeUnsub: (() => void) | null = null;
   private workspaceRealtimeUserId: string | null = null;
+  private workspaceRealtimeConversationKey: string | null = null;
   private activeConvRefreshInFlightId: string | null = null;
   private androidPushUnsub: (() => void) | null = null;
   private permissionModalState: {
@@ -2136,6 +2138,10 @@ class AppStateManager {
         return false;
       } finally {
         this.isWorkspaceHydrating = false;
+        if (this.supabaseAuthUserId === userId) {
+          // Rebuild the Realtime message filter when the conversation list changed.
+          this.ensureWorkspaceRealtime(userId);
+        }
         if (this.activeWorkspaceHydratePromise === run) {
           this.activeWorkspaceHydratePromise = null;
         }
@@ -2272,16 +2278,27 @@ class AppStateManager {
     if (!this.canSyncRemotely() || !isSupabaseConfigured() || !isValidUuid(userId)) {
       return;
     }
-    if (!force && this.workspaceRealtimeUnsub && this.workspaceRealtimeUserId === userId) {
+    const conversationIds = this.conversations.map((c) => c.id).filter(Boolean);
+    // Key = the effective Realtime message filter. Null when unfiltered (no
+    // valid ids, or >100 conversations): list churn then cannot resubscribe.
+    const conversationKey = buildMessageConversationFilterKey(conversationIds);
+    if (
+      !force &&
+      this.workspaceRealtimeUnsub &&
+      this.workspaceRealtimeUserId === userId &&
+      this.workspaceRealtimeConversationKey === conversationKey
+    ) {
       return;
     }
     if (this.workspaceRealtimeUnsub) {
       this.workspaceRealtimeUnsub();
       this.workspaceRealtimeUnsub = null;
       this.workspaceRealtimeUserId = null;
+      this.workspaceRealtimeConversationKey = null;
     }
     try {
       this.workspaceRealtimeUserId = userId;
+      this.workspaceRealtimeConversationKey = conversationKey;
       this.workspaceRealtimeUnsub = subscribeToSupabaseWorkspaceRealtime(
         userId,
         () => {
@@ -2316,11 +2333,13 @@ class AppStateManager {
               void this.hydrateSupabaseWorkspaceForUser(userId);
             }
           },
-        }
+        },
+        { messageConversationIds: conversationIds }
       );
     } catch {
       this.workspaceRealtimeUnsub = null;
       this.workspaceRealtimeUserId = null;
+      this.workspaceRealtimeConversationKey = null;
     }
   }
 
@@ -2334,6 +2353,7 @@ class AppStateManager {
       this.workspaceRealtimeUnsub = null;
     }
     this.workspaceRealtimeUserId = null;
+    this.workspaceRealtimeConversationKey = null;
     this.activeConvRefreshInFlightId = null;
     this.activeWorkspaceHydratePromise = null;
     this.isWorkspaceHydrating = false;

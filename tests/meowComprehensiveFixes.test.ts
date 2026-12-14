@@ -264,19 +264,65 @@ describe('Meow Comprehensive Fixes Verification', () => {
     }));
 
     const {
-      subscribeToSupabaseWorkspaceRealtime,
+      buildMessageConversationFilter,
+      buildMessageConversationFilterKey,
       fetchConversationMessagesInSupabase,
+      normalizeMessageConversationIds,
+      subscribeToSupabaseWorkspaceRealtime,
     } = await import('../src/services/supabaseDataService.ts');
+
+    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const ids101 = Array.from({ length: 101 }, (_, i) => uuid(i + 1));
+
+    // Filter builder: valid ids only, deduped, sorted; null at 0, >100, or non-array.
+    expect(buildMessageConversationFilter([uuid(2), CONV_ID, uuid(2), 'local-1'])).toBe(
+      `conversation_id=in.(${uuid(2)},${CONV_ID})`
+    );
+    expect(buildMessageConversationFilter(ids101)).toBeNull();
+    expect(buildMessageConversationFilter(ids101.slice(0, 100))).not.toBeNull();
+    expect(buildMessageConversationFilter([])).toBeNull();
+    expect(buildMessageConversationFilter(null)).toBeNull();
+
+    // Resubscribe key: stable across order/duplicates/non-UUID churn; null when unfiltered.
+    expect(buildMessageConversationFilterKey([uuid(2), uuid(1), uuid(2), 'local-x'])).toBe(
+      `${uuid(1)},${uuid(2)}`
+    );
+    expect(buildMessageConversationFilterKey(ids101)).toBeNull();
+    expect(buildMessageConversationFilterKey(ids101.slice(0, 100))).toBe(
+      buildMessageConversationFilterKey(ids101.slice(0, 100).reverse())
+    );
+    expect(buildMessageConversationFilterKey([])).toBeNull();
+    expect(normalizeMessageConversationIds(['b', uuid(1), uuid(1)])).toEqual([uuid(1)]);
+
+    const capturedArgs: Array<Record<string, unknown>> = [];
+    const capturingChannel = {
+      on: vi.fn((_e: string, args: Record<string, unknown>) => {
+        capturedArgs.push(args);
+        return capturingChannel;
+      }),
+      subscribe: vi.fn((cb: (status: string, err?: unknown) => void) => {
+        callbacks.push(cb);
+        return capturingChannel;
+      }),
+    };
+    mockClient.channel.mockImplementation((name: string) => {
+      channelNames.push(name);
+      return capturingChannel;
+    });
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const onReconnectCatchup = vi.fn();
     const unsubscribe = subscribeToSupabaseWorkspaceRealtime(USER_ID, vi.fn(), {
       onReconnectCatchup,
-    });
+    }, { messageConversationIds: [CONV_ID] });
 
     await vi.advanceTimersByTimeAsync(10);
     expect(setAuthMock).toHaveBeenCalledWith('fresh-jwt-123');
     expect(channelNames.length).toBe(1);
+    // Filter is applied to the messages bindings only.
+    const messageArgs = capturedArgs.filter((a) => a.table === 'messages');
+    expect(messageArgs).toHaveLength(2);
+    expect(messageArgs.every((a) => a.filter === `conversation_id=in.(${CONV_ID})`)).toBe(true);
 
     // Simulate initial subscribe + transient error -> reconnect creates a NEW unique channel name
     callbacks[0]?.('SUBSCRIBED');
@@ -286,6 +332,10 @@ describe('Meow Comprehensive Fixes Verification', () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(channelNames.length).toBe(2);
     expect(channelNames[1]).not.toBe(channelNames[0]);
+    // After the server rejects the filtered channel, the retry is unfiltered.
+    const retryMessageArgs = capturedArgs.filter((a) => a.table === 'messages').slice(2);
+    expect(retryMessageArgs).toHaveLength(2);
+    expect(retryMessageArgs.every((a) => !('filter' in a))).toBe(true);
     callbacks[1]?.('SUBSCRIBED');
     expect(onReconnectCatchup).toHaveBeenCalledTimes(1);
 

@@ -310,6 +310,7 @@ describe('Phase 5: Android Native, Capacitor, FCM & Media Hardening', () => {
       softDeletePetInSupabase: vi.fn(),
       submitSupportMessageToSupabase: vi.fn(),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(() => () => {}),
+      buildMessageConversationFilterKey: vi.fn((ids?: string[] | null) => ids && ids.filter((id) => typeof id === 'string').sort().join(',')),
       syncBlockInSupabase: vi.fn(),
       toggleSavedPetInSupabase: vi.fn(),
       updateRealtimeAuthToken: vi.fn(),

@@ -466,6 +466,10 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       setConversationPinnedInSupabase: vi.fn(),
       softDeletePetInSupabase: vi.fn(),
       submitSupportMessageToSupabase: vi.fn(),
+      buildMessageConversationFilterKey: vi.fn(
+        (ids?: string[] | null) =>
+          ids && ids.filter((id) => typeof id === 'string').sort().join(',')
+      ),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(() => () => {}),
       syncBlockInSupabase: vi.fn(),
       toggleSavedPetInSupabase: vi.fn(),

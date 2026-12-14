@@ -1655,10 +1655,69 @@ export interface SupabaseRealtimeHandlers {
 
 let realtimeChannelCounter = 0;
 
+/** Upper bound for the conversation list inside a Postgres Changes filter. */
+const MAX_MESSAGE_FILTER_CONVERSATIONS = 100;
+
+export interface SupabaseRealtimeOptions {
+  /** Conversation ids the client already knows; used to filter message events. */
+  messageConversationIds?: string[];
+}
+
+/**
+ * Builds a Postgres Changes filter that limits `messages` events to the
+ * conversations this user already has. Returns null when the filter is unsafe
+ * or useless (no ids, or too many ids for the filter payload). In that case the
+ * caller subscribes without a filter; RLS on `messages` still hides other rows.
+ */
+export function buildMessageConversationFilter(
+  conversationIds?: string[] | null
+): string | null {
+  if (!Array.isArray(conversationIds)) return null;
+  const ids = normalizeMessageConversationIds(conversationIds);
+  if (ids.length === 0 || ids.length > MAX_MESSAGE_FILTER_CONVERSATIONS) return null;
+  return `conversation_id=in.(${ids.join(',')})`;
+}
+
+/**
+ * Normalizes conversation ids for the Realtime message filter: valid UUIDs
+ * only, de-duplicated, sorted. This is the single source of truth shared by
+ * the filter builder and the caller's resubscribe key, so the key changes
+ * exactly when the effective filter changes.
+ */
+export function normalizeMessageConversationIds(
+  conversationIds?: string[] | null
+): string[] {
+  if (!Array.isArray(conversationIds)) return [];
+  return Array.from(
+    new Set(
+      conversationIds.filter(
+        (id): id is string => typeof id === 'string' && isValidUuid(id)
+      )
+    )
+  ).sort();
+}
+
+/**
+ * Resubscribe key for the workspace Realtime subscription. Returns null when
+ * `buildMessageConversationFilter` would return null (no valid ids, or more
+ * than the filter cap): the effective subscription is then unfiltered, so
+ * further list changes must not churn it. Otherwise the key is the normalized
+ * id list, so order changes, duplicates, and non-UUID/local ids never trigger
+ * a resubscribe.
+ */
+export function buildMessageConversationFilterKey(
+  conversationIds?: string[] | null
+): string | null {
+  const ids = normalizeMessageConversationIds(conversationIds);
+  if (ids.length === 0 || ids.length > MAX_MESSAGE_FILTER_CONVERSATIONS) return null;
+  return ids.join(',');
+}
+
 export function subscribeToSupabaseWorkspaceRealtime(
   userId: string,
   onWorkspaceChange: () => void,
-  handlers?: SupabaseRealtimeHandlers
+  handlers?: SupabaseRealtimeHandlers,
+  options?: SupabaseRealtimeOptions
 ): () => void {
   const client = getSupabaseClient();
   if (!client || !isValidUuid(userId) || typeof client.channel !== 'function') {
@@ -1671,6 +1730,8 @@ export function subscribeToSupabaseWorkspaceRealtime(
   let retryAttempt = 0;
   let hasSubscribedOnce = false;
   let channel: RealtimeChannel | null = null;
+  // Set when the server rejects the message filter, so chat keeps working unfiltered.
+  let messageFilterSuppressed = false;
 
   const triggerRefresh = () => {
     if (disposed) return;
@@ -1705,6 +1766,11 @@ export function subscribeToSupabaseWorkspaceRealtime(
   const connect = async () => {
     if (disposed) return;
     cleanupChannel();
+
+    const messageFilter = messageFilterSuppressed
+      ? null
+      : buildMessageConversationFilter(options?.messageConversationIds);
+    const messageFilterArgs = messageFilter ? { filter: messageFilter } : {};
 
     try {
       if (typeof client.auth?.getSession === 'function') {
@@ -1760,7 +1826,7 @@ export function subscribeToSupabaseWorkspaceRealtime(
         )
         .on(
           'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'messages' },
+          { event: 'INSERT', schema: 'public', table: 'messages', ...messageFilterArgs },
           (payload) => {
             const row = (payload as unknown as { new?: DbMessageRow }).new;
             if (row && handlers?.onMessageEvent) {
@@ -1772,7 +1838,7 @@ export function subscribeToSupabaseWorkspaceRealtime(
         )
         .on(
           'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'messages' },
+          { event: 'UPDATE', schema: 'public', table: 'messages', ...messageFilterArgs },
           (payload) => {
             const row = (payload as unknown as { new?: DbMessageRow }).new;
             if (row && handlers?.onMessageEvent) {
@@ -1840,6 +1906,12 @@ console.info('[Meow Realtime] SUBSCRIBED');
           console.warn(
             `[Meow Realtime] subscription ${status}${safeErrMsg ? `: ${safeErrMsg}` : ''}`
           );
+          if (messageFilter) {
+            messageFilterSuppressed = true;
+            console.warn(
+              '[Meow Realtime] message conversation filter was rejected; resubscribing without it.'
+            );
+          }
           scheduleReconnect();
         } else if (status === 'CLOSED') {
           scheduleReconnect();

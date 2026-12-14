@@ -509,6 +509,7 @@ describe('Phase 4 Backend & State Audit Fixes', () => {
         softDeletePetInSupabase: softDeleteMock,
         submitSupportMessageToSupabase: vi.fn(),
         subscribeToSupabaseWorkspaceRealtime: vi.fn(() => () => {}),
+        buildMessageConversationFilterKey: vi.fn((ids?: string[] | null) => ids && ids.filter((id) => typeof id === 'string').sort().join(',')),
         syncBlockInSupabase: syncBlockMock,
         toggleSavedPetInSupabase: vi.fn(),
         updateRealtimeAuthToken: vi.fn(),

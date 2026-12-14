@@ -176,6 +176,7 @@ describe('Meow targeted improvements test suite', () => {
         },
       })),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(() => () => {}),
+      buildMessageConversationFilterKey: vi.fn((ids?: string[] | null) => ids && ids.filter((id) => typeof id === 'string').sort().join(',')),
     }));
 
     // Boot 1 (online): saves snapshot

@@ -124,6 +124,7 @@ describe('UX, UI, and Offline resilience improvements', () => {
         },
       })),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(() => () => {}),
+      buildMessageConversationFilterKey: vi.fn((ids?: string[] | null) => ids && ids.filter((id) => typeof id === 'string').sort().join(',')),
     }));
 
     const firstMod = await import('../src/state.ts');
@@ -165,6 +166,7 @@ describe('UX, UI, and Offline resilience improvements', () => {
     }));
     vi.doMock('../src/services/supabaseDataService.ts', () => ({
       hydrateSupabaseWorkspace: vi.fn(async () => ({ success: false })),
+      buildMessageConversationFilterKey: vi.fn((ids?: string[] | null) => ids && ids.filter((id) => typeof id === 'string').sort().join(',')),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(() => () => {}),
     }));
 

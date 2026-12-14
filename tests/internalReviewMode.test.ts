@@ -249,6 +249,7 @@ describe('Internal Review Mode (?review=1 / VITE_INTERNAL_REVIEW) Splash-to-App 
       softDeletePetInSupabase: vi.fn(),
       submitSupportMessageToSupabase: vi.fn(),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(),
+      buildMessageConversationFilterKey: vi.fn((ids?: string[] | null) => ids && ids.filter((id) => typeof id === 'string').sort().join(',')),
       syncBlockInSupabase: vi.fn(),
       toggleSavedPetInSupabase: vi.fn(),
       upsertPetInSupabase: vi.fn(),
