@@ -521,7 +521,8 @@ export async function hydrateSupabaseWorkspace(
         .select('*')
         .eq('owner_id', currentUserId)
         .is('deleted_at', null)
-        .order('created_at', { ascending: false }),
+        .order('created_at', { ascending: false })
+        .limit(500),
       typeof client.rpc === 'function'
         ? Promise.all([
             client.rpc('list_public_pet_listings', {
@@ -551,7 +552,11 @@ export async function hydrateSupabaseWorkspace(
             .in('status', ['mating', 'adoption'])
             .order('created_at', { ascending: true })
             .limit(300),
-      client.from('saved_pets').select('user_id, pet_id, created_at').eq('user_id', currentUserId),
+      client
+        .from('saved_pets')
+        .select('user_id, pet_id, created_at')
+        .eq('user_id', currentUserId)
+        .limit(500),
       client
         .from('contact_requests')
         .select('*')
@@ -567,7 +572,8 @@ export async function hydrateSupabaseWorkspace(
       client
         .from('conversation_participants')
         .select('*')
-        .eq('user_id', currentUserId),
+        .eq('user_id', currentUserId)
+        .limit(500),
       client
         .from('notifications')
         .select('*')
@@ -586,17 +592,16 @@ export async function hydrateSupabaseWorkspace(
         .from('blocked_users')
         .select('*')
         .eq('blocker_id', currentUserId)
-        .order('created_at', { ascending: false }),
+        .order('created_at', { ascending: false })
+        .limit(500),
       client
         .from('reports')
         .select('*')
         .eq('reporter_id', currentUserId)
-        .order('created_at', { ascending: false }),
-      client
-        .from('user_custom_stickers')
-        .select('*')
-        .eq('user_id', currentUserId)
-        .order('created_at', { ascending: false }),
+        .order('created_at', { ascending: false })
+        .limit(500),
+      // Deferred feature guard: avoid wasted network request while user_custom_stickers is disabled
+      Promise.resolve({ data: [] as unknown[], error: null as unknown }),
     ]);
 
     // Deferred feature guard: user_custom_stickers does not exist in P1-P4 clean-start schema
@@ -840,32 +845,42 @@ export async function hydrateSupabaseWorkspace(
 
     const messagesByConvId = new Map<string, DbMessageRow[]>();
     if (visibleConvRows.length > 0) {
-      const msgBaseQuery = client
-        .from('messages')
-        .select('*')
-        .in(
-          'conversation_id',
-          visibleConvRows.map((c) => c.id)
-        )
-        .order('created_at', { ascending: false }) as unknown as {
-        order?: (col: string, opts: { ascending: boolean }) => {
+      // Bound startup message hydration to the 20 most recent visible conversations;
+      // remaining conversations keep preview/unread metadata and lazy-load full transcripts on open.
+      const startupConvIds = visibleConvRows.slice(0, 20).map((c) => c.id);
+      const chunkSize = 40;
+      const totalMessageLimit = 400;
+      const collectedRows: DbMessageRow[] = [];
+
+      for (let idx = 0; idx < startupConvIds.length && collectedRows.length < totalMessageLimit; idx += chunkSize) {
+        const chunkIds = startupConvIds.slice(idx, idx + chunkSize);
+        const remainingLimit = totalMessageLimit - collectedRows.length;
+        const msgBaseQuery = client
+          .from('messages')
+          .select('*')
+          .in('conversation_id', chunkIds)
+          .order('created_at', { ascending: false }) as unknown as {
+          order?: (col: string, opts: { ascending: boolean }) => {
+            limit: (n: number) => Promise<{ data: unknown; error: unknown }>;
+          };
           limit: (n: number) => Promise<{ data: unknown; error: unknown }>;
         };
-        limit: (n: number) => Promise<{ data: unknown; error: unknown }>;
-      };
-      const orderedMsgQuery =
-        typeof msgBaseQuery.order === 'function'
-          ? msgBaseQuery.order('id', { ascending: false })
-          : msgBaseQuery;
-      const msgRes = await orderedMsgQuery.limit(1200);
-      if (msgRes.error) {
-        return {
-          success: false,
-          errorMessage: getDbErrorMessage(msgRes.error, 'تعذر تحميل رسائل المحادثات من الخادم.'),
-        };
+        const orderedMsgQuery =
+          typeof msgBaseQuery.order === 'function'
+            ? msgBaseQuery.order('id', { ascending: false })
+            : msgBaseQuery;
+        const msgRes = await orderedMsgQuery.limit(remainingLimit);
+        if (msgRes.error) {
+          return {
+            success: false,
+            errorMessage: getDbErrorMessage(msgRes.error, 'تعذر تحميل رسائل المحادثات من الخادم.'),
+          };
+        }
+        const chunkRows = (msgRes.data as unknown as DbMessageRow[]) || [];
+        collectedRows.push(...chunkRows);
       }
-      const msgRows = (msgRes.data as unknown as DbMessageRow[]) || [];
-      for (const m of msgRows) {
+
+      for (const m of collectedRows) {
         const arr = messagesByConvId.get(m.conversation_id) || [];
         arr.push(m);
         messagesByConvId.set(m.conversation_id, arr);

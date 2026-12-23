@@ -198,7 +198,7 @@ export function renderFilterModal(): string {
           </div>
         </div>
 
-        <form id="meow-filter-form" class="p-4 sm:p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5 text-right font-baloo" onsubmit="return false;">
+        <form id="meow-filter-form" class="p-4 sm:p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5 text-right font-baloo">
 
           ${
             isMatingTab
@@ -600,6 +600,8 @@ export function attachFilterModalEvents(onApply?: () => void): void {
     });
   }
 
+  const filterForm = document.getElementById('meow-filter-form');
+  filterForm?.addEventListener('submit', (e) => e.preventDefault());
   if (closeBtn) closeBtn.addEventListener('click', close);
   if (backdrop) {
     backdrop.addEventListener('click', (e) => {

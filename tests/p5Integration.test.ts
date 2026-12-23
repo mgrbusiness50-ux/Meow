@@ -8,11 +8,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+vi.mock('npm:@supabase/supabase-js@2.49.1', () => ({
   createClient: vi.fn(),
 }));
 
-import { createClient as mockedCreateClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { createClient as mockedCreateClient } from 'npm:@supabase/supabase-js@2.49.1';
 import { handleAdminNotificationRequest } from '../supabase/functions/send-support-email/index.ts';
 import { handleDeleteAccountRequest } from '../supabase/functions/delete-account/index.ts';
 import {
@@ -57,7 +57,7 @@ describe('P5 Complete Backend Integration', () => {
   afterEach(() => {
     process.env = { ...originalEnv };
     vi.doUnmock('../src/services/supabaseClient.ts');
-    vi.doUnmock('https://esm.sh/@supabase/supabase-js@2.49.1');
+    vi.doUnmock('npm:@supabase/supabase-js@2.49.1');
     vi.unstubAllGlobals();
   });
 

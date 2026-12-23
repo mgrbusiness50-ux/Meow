@@ -7,7 +7,7 @@ import {
 } from '../src/utils/sanitize.ts';
 import { processImageFileForUpload } from '../src/utils/imageUpload.ts';
 
-vi.mock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+vi.mock('npm:@supabase/supabase-js@2.49.1', () => ({
   createClient: vi.fn(),
 }));
 

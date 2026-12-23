@@ -381,6 +381,28 @@ export function setupGlobalInteractions(): void {
     ...(signalOpt ?? {}),
   });
 
+  document.addEventListener(
+    'error',
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLImageElement)) return;
+      const fallback = target.dataset.fallbackSrc;
+      if (!fallback) return;
+      delete target.dataset.fallbackSrc;
+      if (
+        fallback.startsWith('data:image/') ||
+        fallback.startsWith('/') ||
+        fallback.startsWith('https://')
+      ) {
+        target.src = fallback;
+      }
+    },
+    {
+      capture: true,
+      ...(signalOpt ?? {}),
+    }
+  );
+
   document.addEventListener('selectstart', (event) => {
     if (isEditableControlTarget(event.target)) return;
     event.preventDefault();

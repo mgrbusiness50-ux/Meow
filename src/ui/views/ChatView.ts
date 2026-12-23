@@ -447,13 +447,13 @@ function renderConversationsList(conversations: ReturnType<typeof state.getConve
                     src="${escapeAttr(sanitizeImageSrc(conv.otherUserAvatar, SAFE_FALLBACK_AVATAR_SVG))}"
                     alt="${escapeAttr(conv.otherUserName)}"
                     referrerpolicy="no-referrer"
-                    onerror="this.onerror=null;this.src='${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}';"
+                    data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
                     class="w-12 h-12 rounded-2xl object-cover border-2 border-brand-peachBorder dark:border-warm-darkBorder group-hover:border-brand-orange transition"
                   />
                   <img
                     src="${escapeAttr(sanitizeImageSrc((isGroupConv && groupThumbs[0]) || conv.petPhoto, SAFE_FALLBACK_PET_SVG))}"
                     alt="${escapeAttr(conv.petName)}"
-                    onerror="this.onerror=null;this.src='${escapeAttr(SAFE_FALLBACK_PET_SVG)}';"
+                    data-fallback-src="${escapeAttr(SAFE_FALLBACK_PET_SVG)}"
                     class="w-5 h-5 rounded-full object-cover border-2 border-white dark:border-[#27201B] absolute -bottom-1 -right-1 shadow-sm"
                   />
                 </div>
@@ -503,7 +503,7 @@ function renderConversationsList(conversations: ReturnType<typeof state.getConve
                                         ${groupThumbs
                                           .map(
                                             (thumb) => `
-                                              <img src="${escapeAttr(sanitizeImageSrc(thumb, SAFE_FALLBACK_PET_SVG))}" alt="حيوان في المجموعة" class="w-4 h-4 rounded-md object-cover border border-brand-peachBorder" />
+                                              <img src="${escapeAttr(sanitizeImageSrc(thumb, SAFE_FALLBACK_PET_SVG))}" alt="حيوان في المجموعة" loading="lazy" decoding="async" class="w-4 h-4 rounded-md object-cover border border-brand-peachBorder" />
                                             `
                                           )
                                           .join('')}
@@ -689,7 +689,7 @@ function renderRequestsList(
                     src="${escapeAttr(sanitizeImageSrc(displayUserAvatar, SAFE_FALLBACK_AVATAR_SVG))}"
                     alt="${escapeAttr(displayUserName)}"
                     referrerpolicy="no-referrer"
-                    onerror="this.onerror=null;this.src='${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}';"
+                    data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
                     class="w-11 h-11 rounded-full object-cover border-2 border-brand-peachBorder dark:border-warm-darkBorder shadow-sm shrink-0"
                   />
                   <div class="min-w-0">
@@ -750,7 +750,7 @@ function renderRequestsList(
                         <img
                           src="${escapeAttr(sanitizeImageSrc(reqThumb, SAFE_FALLBACK_PET_SVG))}"
                           alt="${escapeAttr(previewPet.name)}"
-                          onerror="this.onerror=null;this.src='${escapeAttr(SAFE_FALLBACK_PET_SVG)}';"
+                          data-fallback-src="${escapeAttr(SAFE_FALLBACK_PET_SVG)}"
                           class="w-10 h-10 rounded-full object-cover border border-brand-peachBorder dark:border-warm-darkBorder shrink-0"
                         />
                         <div class="min-w-0">
@@ -1805,7 +1805,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
                 src="${escapeAttr(sanitizeImageSrc(conv.otherUserAvatar, SAFE_FALLBACK_AVATAR_SVG))}"
                 alt="${escapeAttr(conv.otherUserName)}"
                 referrerpolicy="no-referrer"
-                onerror="this.onerror=null;this.src='${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}';"
+                data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
                 class="w-11 h-11 rounded-full object-cover border-2 border-brand-orange shadow-sm"
               />
               <span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white dark:border-[#27201B]"></span>
@@ -1889,7 +1889,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
                           .slice(0, 3)
                           .map(
                             (t) => `
-                              <img src="${escapeAttr(sanitizeImageSrc(t.photo, SAFE_FALLBACK_PET_SVG))}" alt="${escapeAttr(t.name)}" class="w-8 h-8 rounded-xl object-cover border-2 border-white shadow-sm" />
+                              <img src="${escapeAttr(sanitizeImageSrc(t.photo, SAFE_FALLBACK_PET_SVG))}" alt="${escapeAttr(t.name)}" loading="lazy" decoding="async" class="w-8 h-8 rounded-xl object-cover border-2 border-white shadow-sm" />
                             `
                           )
                           .join('')}

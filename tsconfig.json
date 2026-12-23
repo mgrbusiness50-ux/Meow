@@ -25,5 +25,6 @@
       ]
     }
   },
-  "include": ["src/**/*.ts", "types.d.ts", "firebase-applet-config.json"]
+  "include": ["src/**/*.ts", "types.d.ts", "firebase-applet-config.json"],
+  "exclude": ["src/services/authService.ts", "src/services/firestoreService.ts"]
 }

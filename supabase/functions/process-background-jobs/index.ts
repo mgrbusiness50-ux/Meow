@@ -14,7 +14,7 @@
 // - Zero secrets or user PII returned in JSON response.
 // ============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { createClient } from 'npm:@supabase/supabase-js@2.49.1';
 import {
   drainPendingStorageCleanupGlobal,
   type StorageApiLike,
@@ -52,10 +52,14 @@ function isRecoverableOutboxRow(row: unknown): row is Record<string, unknown> {
   const r = row as Record<string, unknown>;
   return (
     r.status === 'pending' &&
-    typeof r.id === 'string' && r.id.trim().length > 0 &&
-    typeof r.recipient_user_id === 'string' && r.recipient_user_id.trim().length > 0 &&
-    typeof r.notification_type === 'string' && r.notification_type.trim().length > 0 &&
-    typeof r.title === 'string' && r.title.trim().length > 0 &&
+    typeof r.id === 'string' &&
+    r.id.trim().length > 0 &&
+    typeof r.recipient_user_id === 'string' &&
+    r.recipient_user_id.trim().length > 0 &&
+    typeof r.notification_type === 'string' &&
+    r.notification_type.trim().length > 0 &&
+    typeof r.title === 'string' &&
+    r.title.trim().length > 0 &&
     typeof r.body === 'string'
   );
 }
@@ -154,7 +158,7 @@ export async function handleBackgroundJobsRequest(
   // 1. Recover push_notification_outbox rows and dispatch them as a webhook fallback
   try {
     const { data, error } = await adminClient.rpc('requeue_retryable_push_outbox', {
-      p_batch_limit: 25,
+      p_batch_limit: PUSH_FALLBACK_MAX_ROWS,
       p_stale_processing_seconds: 120,
     });
     if (error) {

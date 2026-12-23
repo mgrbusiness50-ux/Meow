@@ -174,6 +174,18 @@ export function clearUserOfflineCache(
   }
 }
 
+export function clearMediaCacheOnSignOut(): void {
+  cancelScheduledDiscoveryPreload();
+  sessionPreloadedUrls.length = 0;
+  sessionPreloadedUrlSet.clear();
+  isPreloadRunning = false;
+  if (typeof caches !== 'undefined' && typeof caches.delete === 'function') {
+    void caches.delete(MEDIA_CACHE_NAME).catch(() => {
+      // Ignore cache deletion errors on restricted WebViews
+    });
+  }
+}
+
 export function saveUserOfflineSnapshot<T extends CacheableOfflineSnapshot>(
   snapshot: T,
   options?: {

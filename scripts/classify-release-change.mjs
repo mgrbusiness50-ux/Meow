@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+const BACKEND_RELEASE_PATTERNS = [/^supabase\//];
+
 const APK_REQUIRED_PATTERNS = [
   /^android\//,
   /^ios\//,
@@ -34,6 +36,7 @@ export function classifyChangedFiles(
 
   const apkTriggers = [];
   const otaFiles = [];
+  const backendFiles = [];
 
   for (const file of normalized) {
     if (file === 'package.json') {
@@ -50,6 +53,11 @@ export function classifyChangedFiles(
       continue;
     }
 
+    if (BACKEND_RELEASE_PATTERNS.some((re) => re.test(file))) {
+      backendFiles.push(file);
+      continue;
+    }
+
     if (OTA_ELIGIBLE_PATTERNS.some((re) => re.test(file))) {
       otaFiles.push(file);
     }
@@ -59,9 +67,10 @@ export function classifyChangedFiles(
     return {
       classification: 'apk_required',
       shouldDeployOta: false,
-      reason: `Native or Capacitor configuration changed (${apkTriggers.join(', ')}). A full signed APK release build is required.`,
+      reason: `Native or Capacitor configuration changed (${apkTriggers.join(', ')}). A full signed APK release build is required.${backendFiles.length > 0 ? ` Also includes ${backendFiles.length} backend file(s) requiring Supabase release.` : ''}`,
       apkTriggers,
       otaFiles,
+      backendFiles,
     };
   }
 
@@ -69,21 +78,39 @@ export function classifyChangedFiles(
     return {
       classification: 'ota_eligible',
       shouldDeployOta: true,
-      reason: `Only web bundle files changed (${otaFiles.length} file(s)). Safe to ship via OTA bundle.`,
+      reason: `Web bundle files changed (${otaFiles.length} file(s)). Safe to ship via OTA bundle.${backendFiles.length > 0 ? ` Also includes ${backendFiles.length} backend file(s) requiring separate Supabase release.` : ''}`,
       apkTriggers,
       otaFiles,
+      backendFiles,
+    };
+  }
+
+  if (backendFiles.length > 0) {
+    return {
+      classification: 'backend_release',
+      shouldDeployOta: false,
+      reason: `Backend-only changes detected (${backendFiles.length} file(s) under supabase/). Deploy SQL/Edge Functions via Supabase; do not publish an OTA bundle or APK.`,
+      apkTriggers,
+      otaFiles,
+      backendFiles,
     };
   }
 
   return {
     classification: 'no_app_changes',
     shouldDeployOta: false,
-    reason: 'No app runtime or native files changed.',
+    reason: 'No app runtime, backend, or native files changed.',
     apkTriggers,
     otaFiles,
+    backendFiles,
   };
 }
 
+/**
+ * Accepts only refs Git itself accepts (SHA, tag, branch, HEAD~1, ...).
+ * Returns null for anything else. Combined with execFileSync (no shell),
+ * a ref can never break out into shell execution.
+ */
 /**
  * Accepts only refs Git itself accepts (SHA, tag, branch, HEAD~1, ...).
  * Returns null for anything else. Combined with execFileSync (no shell),
@@ -153,7 +180,7 @@ function runCli() {
   if (githubOutput) {
     fs.appendFileSync(
       githubOutput,
-      `classification=${result.classification}\nshould_deploy_ota=${result.shouldDeployOta}\nreason=${result.reason}\n`
+      `classification=${result.classification}\nshould_deploy_ota=${result.shouldDeployOta}\nhas_backend_changes=${result.backendFiles.length > 0}\nreason=${result.reason}\n`
     );
   }
 

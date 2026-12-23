@@ -7,11 +7,19 @@ import {
   getUpdatesBaseUrl,
 } from '../config/appVersion.ts';
 
+export interface OtaDeltaManifestEntry {
+  file_name: string | null;
+  file_hash: string | null;
+  download_url: string | null;
+}
+
 export interface OtaManifest {
   version: string;
   buildNumber: number;
   bundleUrl: string;
   checksum?: string;
+  sessionKey?: string;
+  manifest?: OtaDeltaManifestEntry[];
   minNativeVersion?: string;
   maxNativeVersion?: string;
   channel?: UpdateChannel;
@@ -269,6 +277,12 @@ async function fetchOtaManifestDetailed(
   channel: UpdateChannel = APP_VERSION_INFO.channel
 ): Promise<ManifestFetchResult<OtaManifest>> {
   if (!baseUrl) return { outcome: 'not_found', data: null };
+  if (channel === 'staging') {
+    // Keep staging isolated so staging builds never silently fall back to production bundles.
+    return fetchJsonWithTimeoutDetailed<OtaManifest>(
+      `${baseUrl}/ota-manifest-staging.json`
+    );
+  }
   if (channel === 'testing') {
     const testingManifest = await fetchJsonWithTimeoutDetailed<OtaManifest>(
       `${baseUrl}/ota-manifest-testing.json`
@@ -443,7 +457,8 @@ export async function applyOtaUpdate(
     };
   }
 
-  if (!isValidOtaChecksum(manifest.checksum)) {
+  const checksum = manifest.checksum;
+  if (!isValidOtaChecksum(checksum)) {
     return {
       success: false,
       appliedImmediately: false,
@@ -459,11 +474,29 @@ export async function applyOtaUpdate(
     };
   }
 
+  const hasDeltaManifest = Array.isArray(manifest.manifest) && manifest.manifest.length > 0;
+  if (hasDeltaManifest) {
+    const hasUnsafeDeltaUrl = manifest.manifest!.some(
+      (entry) => entry?.download_url && !isSafeDownloadUrl(entry.download_url)
+    );
+    if (hasUnsafeDeltaUrl) {
+      return {
+        success: false,
+        appliedImmediately: false,
+        errorMessage: 'أحد روابط ملفات التحديث التفاضلي غير صالح أو غير آمن.',
+      };
+    }
+  }
+
   try {
+    const sessionKey =
+      typeof manifest.sessionKey === 'string' ? manifest.sessionKey.trim() : '';
     const bundle = await CapacitorUpdater.download({
       url: manifest.bundleUrl,
       version: manifest.version,
-      checksum: manifest.checksum.trim().toLowerCase(),
+      checksum: checksum.trim().toLowerCase(),
+      ...(sessionKey ? { sessionKey } : {}),
+      ...(hasDeltaManifest ? { manifest: manifest.manifest } : {}),
     });
 
     const staged = await CapacitorUpdater.next({ id: bundle.id });

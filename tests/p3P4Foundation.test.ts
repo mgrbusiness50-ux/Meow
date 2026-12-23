@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+vi.mock('npm:@supabase/supabase-js@2.49.1', () => ({
   createClient: vi.fn(),
 }));
 

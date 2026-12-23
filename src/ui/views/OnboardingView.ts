@@ -475,7 +475,7 @@ function renderOnboardingSlotInner(idx: number): string {
       <div class="relative w-full h-full flex flex-col items-center justify-center overflow-hidden">
         ${
           activePreview
-            ? `<img src="${escapeAttr(sanitizeImageSrc(activePreview, SAFE_FALLBACK_PET_SVG))}" alt="معاينة الصورة ${idx + 1}" class="absolute inset-0 w-full h-full object-cover opacity-65" />`
+            ? `<img src="${escapeAttr(sanitizeImageSrc(activePreview, SAFE_FALLBACK_PET_SVG))}" alt="معاينة الصورة ${idx + 1}" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover opacity-65" />`
             : ''
         }
         <div class="relative z-10 w-[86%] rounded-xl bg-black/65 backdrop-blur-xs px-2 py-1.5 flex flex-col items-center gap-1 text-center text-white shadow-sm">
@@ -491,7 +491,7 @@ function renderOnboardingSlotInner(idx: number): string {
     `;
   }
   if (photo) {
-    return `<img src="${escapeAttr(sanitizeImageSrc(photo, SAFE_FALLBACK_PET_SVG))}" alt="صورة ${idx + 1}" class="w-full h-full object-cover" />`;
+    return `<img src="${escapeAttr(sanitizeImageSrc(photo, SAFE_FALLBACK_PET_SVG))}" alt="صورة ${idx + 1}" loading="lazy" decoding="async" class="w-full h-full object-cover" />`;
   }
   return `
     <div class="flex flex-col items-center justify-center gap-0.5">

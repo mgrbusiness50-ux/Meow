@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-vi.mock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+vi.mock('npm:@supabase/supabase-js@2.49.1', () => ({
   createClient: vi.fn(),
 }));
 
@@ -84,7 +84,7 @@ describe('Notifications & OTP hardening', () => {
       join(process.cwd(), 'supabase/functions/send-push-notification/index.ts'),
       'utf8'
     );
-    expect(pushSrc).toContain("last_error: 'conversation_frozen'");
+    expect(pushSrc).toContain("markOutboxSkipped(adminClient, job.outboxId, nextAttemptCount, 'conversation_frozen')");
     expect(pushSrc).toContain("select('is_frozen')");
     expect(pushSrc).toContain('Failed to verify block status before push dispatch');
     expect(pushSrc).not.toContain("fcmRes.errorCode === 'INVALID_ARGUMENT'");

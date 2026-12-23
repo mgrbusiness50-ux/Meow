@@ -1,22 +1,17 @@
 // ============================================================================
 // Meow Edge Function: delete-account
 // Handles OTP-verified permanent user account deletion:
-//   - action: 'request_otp' -> generates crypto 6-digit OTP, stores SHA-256 hash
-//     in public.account_deletion_otps (with 45s cooldown & 10m TTL), emails OTP
-//     to verified account email via configured provider (Resend default, Brevo-ready).
-//   - action: 'confirm_delete' -> verifies caller JWT + OTP hash (max 5 attempts),
-//     runs execute_user_account_archive RPC (scrubs PII, archives pets/requests),
-//     cleans owned non-shared storage + DB-verified cleanup queue, and deletes
-//     auth.users record via service_role.
-//
-// Security Guarantees:
-// - Authenticated user JWT strictly verified via userClient.auth.getUser().
-// - OTP is hashed with server secret pepper + user_id before persistence.
-// - Cooldown (45s), TTL (10 min), and max wrong attempts (5) enforced server-side.
-// - 'pet-photos' is never blind-deleted by prefix; only unreferenced queued paths are removed.
+//   - action: 'request_otp' -> verifies confirmed email, generates crypto
+//     6-digit OTP, stores SHA-256 hash in public.account_deletion_otps (with
+//     45s cooldown & 10m TTL), emails OTP via configured provider (Brevo when
+//     EMAIL_PROVIDER=brevo).
+//   - action: 'confirm_delete' -> verifies caller JWT + OTP hash (max 5
+//     attempts, concurrency-hardened), atomically consumes OTP row BEFORE
+//     archiving, runs execute_user_account_archive RPC, cleans owned non-shared
+//     storage + cleanup queue, and deletes auth.users record via service_role.
 // ============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { createClient } from 'npm:@supabase/supabase-js@2.49.1';
 import {
   cleanupUserStorageObjects,
   deleteAuthUserWithRetry,
@@ -162,6 +157,10 @@ export async function handleDeleteAccountRequest(
 
   if (action === 'request_otp') {
     const targetEmail = sanitizeHeaderValue(user.email || '').toLowerCase();
+    const emailConfirmedAt =
+      typeof (user as { email_confirmed_at?: unknown }).email_confirmed_at === 'string'
+        ? String((user as { email_confirmed_at?: string }).email_confirmed_at).trim()
+        : '';
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
       return jsonResponse(
@@ -171,10 +170,9 @@ export async function handleDeleteAccountRequest(
       );
     }
 
-    const emailConfirmedAt = (user as { email_confirmed_at?: string | null }).email_confirmed_at;
-    if (typeof emailConfirmedAt !== 'string' || emailConfirmedAt.trim() === '') {
+    if (!emailConfirmedAt) {
       return jsonResponse(
-        { error: 'يجب توثيق بريدك الإلكتروني أولًا قبل طلب رمز حذف الحساب.' },
+        { error: 'يجب تأكيد بريدك الإلكتروني أولًا قبل طلب رمز حذف الحساب.' },
         400,
         req
       );
@@ -376,76 +374,53 @@ export async function handleDeleteAccountRequest(
 
   const expectedHash = await hashOtp(submittedOtp, user.id, otpPepper);
   if (!constantTimeEqual(expectedHash, typedOtpRow.otp_hash)) {
-    const incrementAttempts = async (
-      expectedAttempts: number,
-      targetAttempts: number
-    ): Promise<{ error: unknown; updatedCount: number | null }> => {
-      const attemptQuery = adminClient
+    const attemptUpdateWithCompare = async (
+      observedAttempts: number
+    ): Promise<'locked' | 'updated' | 'raced' | 'legacy'> => {
+      const nextAttempts = observedAttempts + 1;
+      if (nextAttempts >= MAX_OTP_ATTEMPTS) {
+        await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
+        return 'locked';
+      }
+
+      const eqAttempts = adminClient
         .from('account_deletion_otps')
-        .update({ attempts: targetAttempts })
-        .eq('user_id', user.id)
-        .eq('attempts', expectedAttempts) as unknown as {
-        select?: (cols: string) => Promise<{
-          data: Array<Record<string, unknown>> | null;
-          error: unknown;
-        }>;
-        then?: PromiseLike<{ error: unknown }>['then'];
+        .update({ attempts: nextAttempts })
+        .eq('user_id', user.id) as unknown as {
+        eq?: (col: string, val: unknown) => {
+          select?: (cols: string) => Promise<{ data: Array<Record<string, unknown>> | null; error: unknown }>;
+        } & Promise<{ error: unknown }>;
       };
-      if (typeof attemptQuery.select === 'function') {
-        const { data, error } = await attemptQuery.select('user_id');
-        return { error, updatedCount: Array.isArray(data) ? data.length : null };
+
+      if (typeof eqAttempts?.eq !== 'function') {
+        await eqAttempts;
+        return 'legacy';
       }
-      if (typeof attemptQuery.then === 'function') {
-        const { error } = await (attemptQuery as unknown as PromiseLike<{ error: unknown }>);
-        return { error, updatedCount: null };
+
+      const chained = eqAttempts.eq('attempts', observedAttempts);
+      if (typeof chained?.select === 'function') {
+        const { data: updatedRows, error: updateErr } = await chained.select('attempts');
+        if (updateErr) return 'raced';
+        if (!Array.isArray(updatedRows) || updatedRows.length === 0) return 'raced';
+        return 'updated';
       }
-      return { error: null, updatedCount: null };
+      await chained;
+      return 'legacy';
     };
 
-    const nextAttempts = typedOtpRow.attempts + 1;
-    if (nextAttempts >= MAX_OTP_ATTEMPTS) {
-      await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
-      return jsonResponse(
-        { error: 'رمز التأكيد غير صحيح وتم قفل الرمز الحالي. اطلب رمزًا جديدًا.' },
-        429,
-        req
-      );
-    }
-
-    let finalAttempts = nextAttempts;
-    const attemptUpdate = await incrementAttempts(typedOtpRow.attempts, nextAttempts);
-    if (attemptUpdate.error) {
-      return jsonResponse(
-        { error: 'تعذر تحديث محاولات رمز التأكيد حاليًا. أعد المحاولة بعد قليل.' },
-        503,
-        req
-      );
-    }
-
-    if (attemptUpdate.updatedCount === 0) {
-      // Another concurrent request changed the attempt counter; re-read and decide safely.
-      const { data: freshOtpRow, error: freshFetchErr } = await adminClient
+    let currentObserved = typedOtpRow.attempts;
+    let outcome = await attemptUpdateWithCompare(currentObserved);
+    if (outcome === 'raced') {
+      const { data: latestOtpRow } = await adminClient
         .from('account_deletion_otps')
         .select('otp_hash, attempts, expires_at')
         .eq('user_id', user.id)
         .maybeSingle();
-
-      if (freshFetchErr || !freshOtpRow) {
+      if (!latestOtpRow) {
         return jsonResponse({ error: 'اطلب رمز تأكيد جديد أولًا.' }, 400, req);
       }
-
-      const freshOtp = freshOtpRow as {
-        otp_hash: string;
-        attempts: number;
-        expires_at: string;
-      };
-
-      if (Date.parse(freshOtp.expires_at) < nowMs) {
-        await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
-        return jsonResponse({ error: 'انتهت صلاحية رمز التأكيد. اطلب رمزًا جديدًا.' }, 400, req);
-      }
-
-      if (freshOtp.attempts >= MAX_OTP_ATTEMPTS) {
+      currentObserved = Number((latestOtpRow as { attempts?: number }).attempts ?? 0);
+      if (currentObserved >= MAX_OTP_ATTEMPTS) {
         await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
         return jsonResponse(
           { error: 'تم استنفاد عدد المحاولات المسموح. اطلب رمز تأكيد جديدًا.' },
@@ -453,38 +428,29 @@ export async function handleDeleteAccountRequest(
           req
         );
       }
-
-      finalAttempts = freshOtp.attempts + 1;
-      if (finalAttempts >= MAX_OTP_ATTEMPTS) {
-        await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
+      outcome = await attemptUpdateWithCompare(currentObserved);
+      if (outcome === 'raced') {
         return jsonResponse(
-          { error: 'رمز التأكيد غير صحيح وتم قفل الرمز الحالي. اطلب رمزًا جديدًا.' },
+          { error: 'تم رصد محاولات متزامنة غير صالحة. انتظر لحظة أو اطلب رمزًا جديدًا.' },
           429,
-          req
-        );
-      }
-
-      const retryUpdate = await incrementAttempts(freshOtp.attempts, finalAttempts);
-      if (retryUpdate.error) {
-        return jsonResponse(
-          { error: 'تعذر تحديث محاولات رمز التأكيد حاليًا. أعد المحاولة بعد قليل.' },
-          503,
-          req
-        );
-      }
-      if (retryUpdate.updatedCount === 0) {
-        return jsonResponse(
-          { error: 'تعذر تحديث محاولات رمز التأكيد بسبب طلب متزامن. أعد المحاولة.' },
-          409,
           req
         );
       }
     }
 
+    if (outcome === 'locked') {
+      return jsonResponse(
+        { error: 'رمز التأكيد غير صحيح وتم قفل الرمز الحالي. اطلب رمزًا جديدًا.' },
+        429,
+        req
+      );
+    }
+
+    const remainingAttempts = Math.max(0, MAX_OTP_ATTEMPTS - (currentObserved + 1));
     return jsonResponse(
       {
-        error: `رمز التأكيد غير صحيح. تبقى لك ${MAX_OTP_ATTEMPTS - finalAttempts} محاولات.`,
-        remainingAttempts: MAX_OTP_ATTEMPTS - finalAttempts,
+        error: `رمز التأكيد غير صحيح. تبقى لك ${remainingAttempts} محاولات.`,
+        remainingAttempts,
       },
       400,
       req
@@ -523,8 +489,9 @@ export async function handleDeleteAccountRequest(
   if (archiveErr) {
     return jsonResponse(
       {
-        error:
-          'تعذر إتمام أرشفة بيانات الحساب؛ تم استهلاك رمز التأكيد، اطلب رمز تأكيد جديدًا لإعادة المحاولة.',
+        error: `تعذر إتمام أرشفة بيانات الحساب؛ تم استهلاك رمز التأكيد، اطلب رمز تأكيد جديدًا لإعادة المحاولة. (${sanitizeShortError(
+          archiveErr.message
+        )})`,
         otpConsumed: true,
       },
       503,

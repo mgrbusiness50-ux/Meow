@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+vi.mock('npm:@supabase/supabase-js@2.49.1', () => ({
   createClient: vi.fn(),
 }));
 

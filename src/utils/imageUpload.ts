@@ -124,23 +124,92 @@ function compressDataUrlWithCanvas(
           return;
         }
 
-        // Fill white background so transparent PNG/WebP renders cleanly in JPEG
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, targetWidth, targetHeight);
-        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+        const readBlobAsDataUrl = (blob: Blob): Promise<string | null> =>
+          new Promise((resBlob) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              resBlob(typeof reader.result === 'string' && reader.result.length > 0 ? reader.result : null);
+            };
+            reader.onerror = () => resBlob(null);
+            reader.onabort = () => resBlob(null);
+            try {
+              reader.readAsDataURL(blob);
+            } catch {
+              resBlob(null);
+            }
+          });
 
-        let compressed = canvas.toDataURL('image/jpeg', quality);
-        if (!compressed || compressed === 'data:,') {
-          finish(null);
-          return;
-        }
-        if (compressed.length > MAX_STORED_DATA_URL_CHARS) {
-          const stronger = canvas.toDataURL('image/jpeg', 0.68);
-          if (stronger && stronger !== 'data:,') {
-            compressed = stronger;
+        const canvasToBlobSafe = (mime: string, q: number): Promise<Blob | null> =>
+          new Promise((resBlob) => {
+            if (typeof canvas.toBlob !== 'function') {
+              resBlob(null);
+              return;
+            }
+            try {
+              canvas.toBlob((blob) => resBlob(blob), mime, q);
+            } catch {
+              resBlob(null);
+            }
+          });
+
+        const runEncode = async () => {
+          // 1) Try WebP first without white fill so transparent PNG/WebP stays crisp
+          ctx.clearRect(0, 0, targetWidth, targetHeight);
+          ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+          let webpDataUrl: string | null = null;
+          let webpBlob = await canvasToBlobSafe('image/webp', quality);
+          if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0) {
+            webpDataUrl = await readBlobAsDataUrl(webpBlob);
+            if (webpDataUrl && webpDataUrl.length > MAX_STORED_DATA_URL_CHARS) {
+              const strongerWebp = await canvasToBlobSafe('image/webp', 0.68);
+              if (strongerWebp && strongerWebp.type === 'image/webp' && strongerWebp.size > 0) {
+                const strongerUrl = await readBlobAsDataUrl(strongerWebp);
+                if (strongerUrl) {
+                  webpBlob = strongerWebp;
+                  webpDataUrl = strongerUrl;
+                }
+              }
+            }
           }
-        }
-        finish(compressed);
+
+          if (webpDataUrl && webpDataUrl.startsWith('data:image/webp;base64,')) {
+            finish(webpDataUrl);
+            return;
+          }
+
+          // 2) Safe JPEG fallback with white background for transparent inputs
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, targetWidth, targetHeight);
+          ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+          let jpegDataUrl: string | null = null;
+          const jpegBlob = await canvasToBlobSafe('image/jpeg', quality);
+          if (jpegBlob && jpegBlob.size > 0) {
+            jpegDataUrl = await readBlobAsDataUrl(jpegBlob);
+          } else {
+            const direct = canvas.toDataURL('image/jpeg', quality);
+            jpegDataUrl = direct && direct !== 'data:,' ? direct : null;
+          }
+
+          if (!jpegDataUrl) {
+            finish(null);
+            return;
+          }
+          if (jpegDataUrl.length > MAX_STORED_DATA_URL_CHARS) {
+            const strongerBlob = await canvasToBlobSafe('image/jpeg', 0.68);
+            const stronger =
+              strongerBlob && strongerBlob.size > 0
+                ? await readBlobAsDataUrl(strongerBlob)
+                : canvas.toDataURL('image/jpeg', 0.68);
+            if (stronger && stronger !== 'data:,') {
+              jpegDataUrl = stronger;
+            }
+          }
+          finish(jpegDataUrl);
+        };
+
+        void runEncode().catch(() => finish(null));
       } catch {
         finish(null);
       }

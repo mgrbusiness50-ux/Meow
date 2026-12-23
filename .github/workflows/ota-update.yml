@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - staging
   workflow_dispatch:
     inputs:
       channel:
@@ -13,6 +14,7 @@ on:
         type: choice
         options:
           - production
+          - staging
           - testing
       force_deploy:
         description: 'Force OTA bundle deploy regardless of path classification'
@@ -105,6 +107,14 @@ jobs:
         if: steps.classify.outputs.should_deploy_ota != 'true'
         run: |
           echo "Skipping OTA deploy: ${{ steps.classify.outputs.classification }} — ${{ steps.classify.outputs.reason }}"
+          if [ "${{ steps.classify.outputs.classification }}" = "backend_release" ]; then
+            echo "::notice::Backend changes under supabase/ require Supabase SQL/Edge Function deployment and must not be shipped via OTA."
+          fi
+
+      - name: Warn if commit also includes backend changes
+        if: steps.classify.outputs.should_deploy_ota == 'true' && steps.classify.outputs.has_backend_changes == 'true'
+        run: |
+          echo "::warning::This release includes both web OTA files and supabase/ backend files. Deploy backend changes separately before relying on them in production."
 
       - name: Resolve next conflict-free OTA version & compatibility metadata
         id: meta
@@ -113,13 +123,17 @@ jobs:
           UPDATES_BASE_URL: ${{ steps.classify.outputs.updates_base_url }}
           BASE_REF: ${{ steps.classify.outputs.base_ref }}
           INPUT_CHANNEL: ${{ inputs.channel }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           TARGET_CHANNEL="${INPUT_CHANNEL:-}"
-          if [ -n "${TARGET_CHANNEL}" ]; then
-            node scripts/resolve-ota-version.mjs --channel "${TARGET_CHANNEL}" --updates-url "${UPDATES_BASE_URL}" --base-ref "${BASE_REF}"
-          else
-            node scripts/resolve-ota-version.mjs --updates-url "${UPDATES_BASE_URL}" --base-ref "${BASE_REF}"
+          if [ -z "${TARGET_CHANNEL}" ]; then
+            if [ "${REF_NAME}" = "staging" ]; then
+              TARGET_CHANNEL="staging"
+            else
+              TARGET_CHANNEL="production"
+            fi
           fi
+          node scripts/resolve-ota-version.mjs --channel "${TARGET_CHANNEL}" --updates-url "${UPDATES_BASE_URL}" --base-ref "${BASE_REF}"
 
       - name: Validate Supabase and OTA deploy secrets
         if: steps.classify.outputs.should_deploy_ota == 'true' && steps.meta.outputs.allow_publish == 'true'
@@ -151,22 +165,29 @@ jobs:
             exit 1
           fi
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 22 & Bun
         if: steps.classify.outputs.should_deploy_ota == 'true' && steps.meta.outputs.allow_publish == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Install dependencies
+      - name: Setup Bun
         if: steps.classify.outputs.should_deploy_ota == 'true' && steps.meta.outputs.allow_publish == 'true'
-        run: npm install
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
-      - name: Run quality gates before OTA publish
+      - name: Install dependencies (frozen lockfile)
+        if: steps.classify.outputs.should_deploy_ota == 'true' && steps.meta.outputs.allow_publish == 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Run quality & security gates before OTA publish
         if: steps.classify.outputs.should_deploy_ota == 'true' && steps.meta.outputs.allow_publish == 'true'
         run: |
-          npm run typecheck
-          npm run lint:eslint
-          npm test
+          bun run typecheck
+          bun run lint:eslint
+          bun run test
+          bun audit --prod --audit-level=high
 
       - name: Build production web bundle for OTA
         if: steps.classify.outputs.should_deploy_ota == 'true' && steps.meta.outputs.allow_publish == 'true'
@@ -179,8 +200,8 @@ jobs:
           VITE_BUNDLE_VERSION: ${{ steps.meta.outputs.app_version }}
           VITE_BUNDLE_BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
         run: |
-          npm run build
-          if grep -rnE "xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY" dist; then
+          bun run build
+          if grep -rnE "xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY|BREVO_API_KEY|RESEND_API_KEY|ACCOUNT_DELETION_OTP_SECRET|PUSH_WEBHOOK_SECRET|BACKGROUND_JOBS_SECRET|FIREBASE_SERVICE_ACCOUNT|xkeysib-" dist; then
             echo "::error::Forbidden dev/XR module or secret pattern detected in OTA dist/"
             exit 1
           fi
@@ -200,6 +221,7 @@ jobs:
           MAX_NATIVE_VERSION: ${{ steps.meta.outputs.max_native_version }}
           CHANNEL: ${{ steps.meta.outputs.channel }}
           MANDATORY: ${{ inputs.mandatory == true && 'true' || 'false' }}
+          OTA_SESSION_KEY: ${{ secrets.OTA_SESSION_KEY || '' }}
         run: |
           BUNDLE_SUBPATH="bundles/${APP_VERSION}-b${BUILD_NUMBER}-${CHANNEL}"
           STAGE_UPDATES_DIR="ota-stage/updates"
@@ -231,19 +253,30 @@ jobs:
             echo "::error::Invalid SHA-256 checksum generated for bundle.zip."
             exit 1
           fi
-          export MANIFEST_NAME=$([ "$CHANNEL" = "testing" ] && echo "ota-manifest-testing.json" || echo "ota-manifest.json")
+          if [ "$CHANNEL" = "testing" ]; then
+            export MANIFEST_NAME="ota-manifest-testing.json"
+          elif [ "$CHANNEL" = "staging" ]; then
+            export MANIFEST_NAME="ota-manifest-staging.json"
+          else
+            export MANIFEST_NAME="ota-manifest.json"
+          fi
           export BUNDLE_URL
           export CHECKSUM
           export PUBLISHED_AT
 
+          # Optional encryption metadata hook (requires matching publicKey in native APK capacitor.config.ts)
+          export OTA_SESSION_KEY="${OTA_SESSION_KEY:-}"
+
           node -e '
             const fs = require("fs");
             const v = JSON.parse(fs.readFileSync("version.json", "utf8"));
+            const sessionKey = (process.env.OTA_SESSION_KEY || "").trim();
             const manifest = {
               version: process.env.APP_VERSION,
               buildNumber: Number(process.env.BUILD_NUMBER),
               bundleUrl: process.env.BUNDLE_URL,
               checksum: process.env.CHECKSUM,
+              ...(sessionKey ? { sessionKey } : {}),
               minNativeVersion: process.env.MIN_NATIVE_VERSION,
               ...(process.env.MAX_NATIVE_VERSION ? { maxNativeVersion: process.env.MAX_NATIVE_VERSION } : {}),
               channel: process.env.CHANNEL,
