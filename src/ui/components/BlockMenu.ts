@@ -828,7 +828,7 @@ export function attachReportModalEvents(): void {
   attachInput?.addEventListener('change', () => {
     const file = attachInput.files?.[0];
     if (!file) return;
-    const check = validateUploadedFile(file, 'image');
+    const check = validateUploadedFile(file, 'image', { bucket: 'report-attachments' });
     if (!check.valid) {
       if (errorBox) {
         errorBox.textContent = check.errorMessage || 'صيغة الصورة غير مدعومة.';

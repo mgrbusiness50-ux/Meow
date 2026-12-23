@@ -31,14 +31,10 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
     personality: overrides.personality ?? ['ودود'],
     governorate: overrides.governorate ?? 'القاهرة',
     city: overrides.city ?? 'مدينة نصر',
+    area: overrides.area ?? 'المعادي',
     color: overrides.color ?? 'أبيض',
-    area: overrides.area ?? 'مدينة نصر',
-    distanceKm: overrides.distanceKm ?? 3,
-    healthStatus: overrides.healthStatus ?? 'ممتازة',
-    healthNotes: overrides.healthNotes ?? '',
-    createdAt: overrides.createdAt ?? '2026-10-01T10:00:00.000Z',
     ...overrides,
-  };
+  } as unknown as Pet;
 }
 
 function makeTouchEvent(
@@ -263,13 +259,11 @@ describe('Meow 5-Item Targeted Updates Suite', () => {
           breed: 'شيرازي',
           ageYears: 0,
           ageMonths: 4,
-          color: 'أبيض',
           gender: 'male',
-          healthNotes: '',
           vaccinationStatus: 'fully_vaccinated',
           personality: ['مرح'],
           individualPhotos: ['https://example.com/m1-a.jpg', 'https://example.com/m1-b.jpg'],
-        },
+        } as unknown as NonNullable<Pet['groupMembers']>[number],
         {
           petId: 'member-2',
           name: 'بندق',
@@ -277,13 +271,11 @@ describe('Meow 5-Item Targeted Updates Suite', () => {
           breed: 'بلدي',
           ageYears: 1,
           ageMonths: 2,
-          color: 'بني',
           gender: 'female',
-          healthNotes: '',
           vaccinationStatus: 'fully_vaccinated',
           personality: ['هادئ'],
           individualPhotos: ['https://example.com/m2-a.jpg'],
-        },
+        } as unknown as NonNullable<Pet['groupMembers']>[number],
       ],
     });
 
@@ -391,13 +383,10 @@ describe('Meow 5-Item Targeted Updates Suite', () => {
           breed: 'شيرازي',
           ageYears: 1,
           ageMonths: 3,
-          color: 'أبيض',
           gender: 'female',
-          healthNotes: '',
           vaccinationStatus: 'fully_vaccinated',
           personality: ['ودود'],
-          individualPhotos: [],
-        },
+        } as unknown as NonNullable<Pet['groupMembers']>[number],
       ],
     });
 

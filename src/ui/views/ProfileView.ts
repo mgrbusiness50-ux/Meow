@@ -1532,6 +1532,7 @@ export function attachProfileSubModalEvents(): void {
       const result = await processImageFileForUpload(file, {
         maxDimension: 512,
         quality: 0.82,
+        bucket: 'avatars',
       });
       isProcessingAvatarFile = false;
       if (result.success) {

@@ -149,14 +149,11 @@ export interface SupabaseAuthCallbackResult {
 
 const PROFILE_SELECT_COLUMNS = [
   'id',
-  'role',
   'name',
   'avatar_url',
   'gender',
-  'city',
-  'governorate',
-  'markaz',
-  'village',
+  'area_label',
+  'city_label',
   'location_id',
   'governorate_id',
   'markaz_id',
@@ -165,11 +162,6 @@ const PROFILE_SELECT_COLUMNS = [
   'lat',
   'lng',
   'show_phone_in_profile',
-  'privacy_mode',
-  'show_phone_only_after_approval',
-  'notifications_enabled',
-  'advice_dismissed',
-  'onboarding_done',
   'deleted_at',
   'created_at',
   'updated_at',
@@ -177,8 +169,10 @@ const PROFILE_SELECT_COLUMNS = [
 
 const PRIVATE_DETAILS_SELECT_COLUMNS = [
   'user_id',
-  'email',
   'phone',
+  'notifications_enabled',
+  'advice_dismissed',
+  'onboarding_done',
   'created_at',
   'updated_at',
 ].join(', ');
@@ -1690,10 +1684,11 @@ export async function fetchSupabaseUserAccountBundle(
       }
     }
 
-    const mapped = mapDbProfileToUserProfile(resolvedRawProfile, rawPrivateDetails);
-    if (!mapped.email && sessionUser.email) {
-      mapped.email = sessionUser.email;
-    }
+    const mapped = mapDbProfileToUserProfile(
+      resolvedRawProfile,
+      rawPrivateDetails,
+      sessionUser.email || ''
+    );
     if (!mapped.avatar && oauthAvatar) {
       mapped.avatar = oauthAvatar;
     }
@@ -1703,9 +1698,13 @@ export async function fetchSupabaseUserAccountBundle(
       bundle: {
         exists: true,
         profile: mapped,
-        role: resolvedRawProfile.role,
-        onboardingDone: Boolean(resolvedRawProfile.onboarding_done),
-        adviceDismissed: Boolean(resolvedRawProfile.advice_dismissed),
+        role: resolvedRawProfile.role || 'user',
+        onboardingDone: Boolean(
+          rawPrivateDetails?.onboarding_done ?? resolvedRawProfile.onboarding_done
+        ),
+        adviceDismissed: Boolean(
+          rawPrivateDetails?.advice_dismissed ?? resolvedRawProfile.advice_dismissed
+        ),
         isDeleted: Boolean(resolvedRawProfile.deleted_at),
         rawProfile: resolvedRawProfile,
         rawPrivateDetails,
@@ -1846,19 +1845,20 @@ export async function saveSupabaseUserAccountBundle(
 
     const rawProfile = profileRes.data as unknown as DbProfileRow;
     const rawPrivateDetails = privateRes.data as unknown as DbUserPrivateDetailsRow;
-    const mapped = mapDbProfileToUserProfile(rawProfile, rawPrivateDetails);
-    if (!mapped.email && sessionUser.email) {
-      mapped.email = sessionUser.email;
-    }
+    const mapped = mapDbProfileToUserProfile(
+      rawProfile,
+      rawPrivateDetails,
+      sessionUser.email || ''
+    );
 
     return {
       success: true,
       bundle: {
         exists: true,
         profile: mapped,
-        role: rawProfile.role,
-        onboardingDone: Boolean(rawProfile.onboarding_done),
-        adviceDismissed: Boolean(rawProfile.advice_dismissed),
+        role: rawProfile.role || 'user',
+        onboardingDone: Boolean(rawPrivateDetails.onboarding_done ?? rawProfile.onboarding_done),
+        adviceDismissed: Boolean(rawPrivateDetails.advice_dismissed ?? rawProfile.advice_dismissed),
         isDeleted: Boolean(rawProfile.deleted_at),
         rawProfile,
         rawPrivateDetails,
@@ -1902,41 +1902,63 @@ export async function updateSupabaseAccountPreferences(prefs: {
       };
     }
 
-    const updatePayload: Record<string, unknown> = {};
+    const profileUpdatePayload: Record<string, unknown> = {};
+    const privateUpdatePayload: Record<string, unknown> = {};
+
     if (typeof prefs.showPhoneInProfile === 'boolean') {
-      const showPhone = prefs.showPhoneInProfile;
-      updatePayload.show_phone_in_profile = showPhone;
-      updatePayload.privacy_mode = showPhone ? 'public' : 'private';
-      updatePayload.show_phone_only_after_approval = showPhone;
+      profileUpdatePayload.show_phone_in_profile = prefs.showPhoneInProfile;
     }
     if (typeof prefs.notificationsEnabled === 'boolean') {
-      updatePayload.notifications_enabled = prefs.notificationsEnabled;
+      privateUpdatePayload.notifications_enabled = prefs.notificationsEnabled;
     }
     if (typeof prefs.adviceDismissed === 'boolean') {
-      updatePayload.advice_dismissed = prefs.adviceDismissed;
+      privateUpdatePayload.advice_dismissed = prefs.adviceDismissed;
     }
     if (typeof prefs.onboardingDone === 'boolean') {
-      updatePayload.onboarding_done = prefs.onboardingDone;
+      privateUpdatePayload.onboarding_done = prefs.onboardingDone;
     }
 
-    if (Object.keys(updatePayload).length === 0) {
+    if (
+      Object.keys(profileUpdatePayload).length === 0 &&
+      Object.keys(privateUpdatePayload).length === 0
+    ) {
       return fetchSupabaseUserAccountBundle(sessionUser.id);
     }
 
-    const { error } = await client
-      .from('profiles')
-      .update(updatePayload)
-      .eq('id', sessionUser.id);
+    if (Object.keys(profileUpdatePayload).length > 0) {
+      const { error } = await client
+        .from('profiles')
+        .update(profileUpdatePayload)
+        .eq('id', sessionUser.id);
 
-    if (error) {
-      return {
-        success: false,
-        bundle: null,
-        errorMessage: mapDatabaseErrorToArabic(
-          error,
-          'تعذر تحديث إعدادات الحساب حاليًا.'
-        ),
-      };
+      if (error) {
+        return {
+          success: false,
+          bundle: null,
+          errorMessage: mapDatabaseErrorToArabic(
+            error,
+            'تعذر تحديث إعدادات الحساب حاليًا.'
+          ),
+        };
+      }
+    }
+
+    if (Object.keys(privateUpdatePayload).length > 0) {
+      const { error } = await client
+        .from('user_private_details')
+        .update(privateUpdatePayload)
+        .eq('user_id', sessionUser.id);
+
+      if (error) {
+        return {
+          success: false,
+          bundle: null,
+          errorMessage: mapDatabaseErrorToArabic(
+            error,
+            'تعذر تحديث تفضيلات الحساب حاليًا.'
+          ),
+        };
+      }
     }
 
     return fetchSupabaseUserAccountBundle(sessionUser.id);

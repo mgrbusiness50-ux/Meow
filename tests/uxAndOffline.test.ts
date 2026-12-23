@@ -124,7 +124,6 @@ describe('UX, UI, and Offline resilience improvements', () => {
         },
       })),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(() => () => {}),
-      buildMessageConversationFilterKey: vi.fn((ids?: string[] | null) => ids && ids.filter((id) => typeof id === 'string').sort().join(',')),
     }));
 
     const firstMod = await import('../src/state.ts');
@@ -166,7 +165,6 @@ describe('UX, UI, and Offline resilience improvements', () => {
     }));
     vi.doMock('../src/services/supabaseDataService.ts', () => ({
       hydrateSupabaseWorkspace: vi.fn(async () => ({ success: false })),
-      buildMessageConversationFilterKey: vi.fn((ids?: string[] | null) => ids && ids.filter((id) => typeof id === 'string').sort().join(',')),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(() => () => {}),
     }));
 
@@ -316,14 +314,7 @@ describe('UX, UI, and Offline resilience improvements', () => {
       personality: ['لطيف'],
       governorate: 'القاهرة',
       city: 'مدينة نصر',
-      color: 'أبيض',
-      area: 'مدينة نصر',
-      distanceKm: 2,
-      healthStatus: 'ممتازة',
-      healthNotes: '',
-      ownerPrivacy: 'private',
-      createdAt: '2026-10-01T10:00:00.000Z',
-    });
+    } as unknown as Parameters<typeof renderPetDetailModal>[0]);
 
     const wrapper = document.createElement('div');
     wrapper.innerHTML = html;

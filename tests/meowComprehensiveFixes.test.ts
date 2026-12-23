@@ -23,8 +23,8 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
     status: overrides.status || 'mating',
     ownerId: overrides.ownerId || 'owner-other',
     ownerName: overrides.ownerName || 'محمد',
+    ownerPrivacy: overrides.ownerPrivacy ?? 'private',
     ownerAvatar: '',
-    ownerPrivacy: overrides.ownerPrivacy || 'private',
     createdAt: overrides.createdAt || '2026-12-01',
     ...overrides,
   };
@@ -191,7 +191,7 @@ describe('Meow Comprehensive Fixes Verification', () => {
       }),
       removeChannel: removeChannelMock,
       from: vi.fn((table: string) => {
-        if (table === 'conversation_user_state') {
+        if (table === 'conversation_participants') {
           return {
             select: () => ({
               eq: () => ({
@@ -200,6 +200,31 @@ describe('Meow Comprehensive Fixes Verification', () => {
                     data: { conversation_id: CONV_ID, user_id: USER_ID, hidden_at: null },
                     error: null,
                   }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'message_attachments') {
+          return {
+            select: () => ({
+              in: () => ({
+                order: async () => ({
+                  data: [
+                    {
+                      id: '55555555-5555-4555-8555-555555555555',
+                      message_id: MSG_ID,
+                      storage_bucket: 'chat-media',
+                      storage_path: 'c1/u2/photo.jpg',
+                      mime_type: 'image/jpeg',
+                      byte_size: 122880,
+                      original_filename: 'photo.jpg',
+                      duration_seconds: null,
+                      sort_order: 0,
+                      created_at: '2026-12-06T10:00:00.000Z',
+                    },
+                  ],
+                  error: null,
                 }),
               }),
             }),
@@ -215,16 +240,11 @@ describe('Meow Comprehensive Fixes Verification', () => {
                       id: MSG_ID,
                       conversation_id: CONV_ID,
                       sender_id: OTHER_ID,
+                      sender_is_deleted: false,
+                      client_message_id: null,
                       is_system: false,
                       type: 'image',
                       text: null,
-                      file_url: 'sb-storage://chat-media/c1/u2/photo.jpg',
-                      file_name: 'photo.jpg',
-                      file_size: '120 KB',
-                      audio_duration: null,
-                      sticker_url: null,
-                      sticker_emoji: null,
-                      sticker_title: null,
                       reply_to_id: null,
                       reply_to_sender_name: null,
                       reply_to_text: null,
@@ -264,65 +284,19 @@ describe('Meow Comprehensive Fixes Verification', () => {
     }));
 
     const {
-      buildMessageConversationFilter,
-      buildMessageConversationFilterKey,
-      fetchConversationMessagesInSupabase,
-      normalizeMessageConversationIds,
       subscribeToSupabaseWorkspaceRealtime,
+      fetchConversationMessagesInSupabase,
     } = await import('../src/services/supabaseDataService.ts');
-
-    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-    const ids101 = Array.from({ length: 101 }, (_, i) => uuid(i + 1));
-
-    // Filter builder: valid ids only, deduped, sorted; null at 0, >100, or non-array.
-    expect(buildMessageConversationFilter([uuid(2), CONV_ID, uuid(2), 'local-1'])).toBe(
-      `conversation_id=in.(${uuid(2)},${CONV_ID})`
-    );
-    expect(buildMessageConversationFilter(ids101)).toBeNull();
-    expect(buildMessageConversationFilter(ids101.slice(0, 100))).not.toBeNull();
-    expect(buildMessageConversationFilter([])).toBeNull();
-    expect(buildMessageConversationFilter(null)).toBeNull();
-
-    // Resubscribe key: stable across order/duplicates/non-UUID churn; null when unfiltered.
-    expect(buildMessageConversationFilterKey([uuid(2), uuid(1), uuid(2), 'local-x'])).toBe(
-      `${uuid(1)},${uuid(2)}`
-    );
-    expect(buildMessageConversationFilterKey(ids101)).toBeNull();
-    expect(buildMessageConversationFilterKey(ids101.slice(0, 100))).toBe(
-      buildMessageConversationFilterKey(ids101.slice(0, 100).reverse())
-    );
-    expect(buildMessageConversationFilterKey([])).toBeNull();
-    expect(normalizeMessageConversationIds(['b', uuid(1), uuid(1)])).toEqual([uuid(1)]);
-
-    const capturedArgs: Array<Record<string, unknown>> = [];
-    const capturingChannel = {
-      on: vi.fn((_e: string, args: Record<string, unknown>) => {
-        capturedArgs.push(args);
-        return capturingChannel;
-      }),
-      subscribe: vi.fn((cb: (status: string, err?: unknown) => void) => {
-        callbacks.push(cb);
-        return capturingChannel;
-      }),
-    };
-    mockClient.channel.mockImplementation((name: string) => {
-      channelNames.push(name);
-      return capturingChannel;
-    });
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const onReconnectCatchup = vi.fn();
     const unsubscribe = subscribeToSupabaseWorkspaceRealtime(USER_ID, vi.fn(), {
       onReconnectCatchup,
-    }, { messageConversationIds: [CONV_ID] });
+    });
 
     await vi.advanceTimersByTimeAsync(10);
     expect(setAuthMock).toHaveBeenCalledWith('fresh-jwt-123');
     expect(channelNames.length).toBe(1);
-    // Filter is applied to the messages bindings only.
-    const messageArgs = capturedArgs.filter((a) => a.table === 'messages');
-    expect(messageArgs).toHaveLength(2);
-    expect(messageArgs.every((a) => a.filter === `conversation_id=in.(${CONV_ID})`)).toBe(true);
 
     // Simulate initial subscribe + transient error -> reconnect creates a NEW unique channel name
     callbacks[0]?.('SUBSCRIBED');
@@ -332,10 +306,6 @@ describe('Meow Comprehensive Fixes Verification', () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(channelNames.length).toBe(2);
     expect(channelNames[1]).not.toBe(channelNames[0]);
-    // After the server rejects the filtered channel, the retry is unfiltered.
-    const retryMessageArgs = capturedArgs.filter((a) => a.table === 'messages').slice(2);
-    expect(retryMessageArgs).toHaveLength(2);
-    expect(retryMessageArgs.every((a) => !('filter' in a))).toBe(true);
     callbacks[1]?.('SUBSCRIBED');
     expect(onReconnectCatchup).toHaveBeenCalledTimes(1);
 
@@ -675,9 +645,7 @@ describe('Meow Comprehensive Fixes Verification', () => {
   it('7. PushNotificationService handles Android token lifecycle, foreground suppression, deep-link tap navigation, and signout deactivation', async () => {
     const listeners: Record<string, (ev: unknown) => void> = {};
     const mockPlugin = {
-      checkPermissions: vi.fn(
-        async (): Promise<{ receive: 'prompt' | 'denied' | 'granted' }> => ({ receive: 'prompt' })
-      ),
+      checkPermissions: vi.fn(async () => ({ receive: 'prompt' as const })),
       requestPermissions: vi.fn(async () => ({ receive: 'granted' as const })),
       register: vi.fn(async () => {
         listeners.registration?.({ value: 'fcm_token_android_1234567890abcdef' });
@@ -691,13 +659,17 @@ describe('Meow Comprehensive Fixes Verification', () => {
     const upsertRows: Array<Record<string, unknown>> = [];
     const updateCalls: Array<{ values: Record<string, unknown>; eqs: Record<string, unknown> }> = [];
     const mockClient = {
+      rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => {
+        if (fn === 'register_my_push_token') {
+          upsertRows.push(args);
+          return { data: true, error: null };
+        }
+        return { data: null, error: null };
+      }),
       from: vi.fn((table: string) => {
         if (table === 'user_push_tokens') {
           return {
-            upsert: vi.fn(async (payload: Record<string, unknown>) => {
-              upsertRows.push(payload);
-              return { error: null };
-            }),
+            upsert: vi.fn(async () => ({ error: new Error('direct upsert removed') })),
             update: vi.fn((values: Record<string, unknown>) => {
               const eqs: Record<string, unknown> = {};
               const builder = {
@@ -756,10 +728,8 @@ describe('Meow Comprehensive Fixes Verification', () => {
     expect(regResult.registered).toBe(true);
     expect(upsertRows.length).toBeGreaterThanOrEqual(1);
     expect(upsertRows[0]).toMatchObject({
-      user_id: USER_ID,
-      token: 'fcm_token_android_1234567890abcdef',
-      platform: 'android',
-      is_active: true,
+      p_token: 'fcm_token_android_1234567890abcdef',
+      p_platform: 'android',
     });
 
     // Foreground push for currently open active chat is suppressed
@@ -852,14 +822,26 @@ describe('Meow Comprehensive Fixes Verification', () => {
             select: () => ({
               eq: () => ({
                 maybeSingle: async () => ({
-                  data: { notifications_enabled: notificationsEnabled, deleted_at: null },
+                  data: { deleted_at: null },
                   error: null,
                 }),
               }),
             }),
           };
         }
-        if (table === 'conversation_user_state') {
+        if (table === 'user_private_details') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { notifications_enabled: notificationsEnabled },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'conversation_participants') {
           return {
             select: () => ({
               eq: () => ({
@@ -868,6 +850,18 @@ describe('Meow Comprehensive Fixes Verification', () => {
                     data: { is_muted: isMuted },
                     error: null,
                   }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'conversations') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { is_frozen: false },
+                  error: null,
                 }),
               }),
             }),
@@ -1107,9 +1101,7 @@ describe('Meow Comprehensive Fixes Verification', () => {
       isSupabaseConfigured: () => false,
     }));
 
-    const checkPermissions = vi.fn(
-      async (): Promise<{ receive: 'prompt' | 'denied' | 'granted' }> => ({ receive: 'prompt' })
-    );
+    const checkPermissions = vi.fn(async () => ({ receive: 'prompt' as const }));
     const requestPermissions = vi.fn(async () => ({ receive: 'denied' as const }));
     const register = vi.fn(async () => undefined);
     const mockPlugin = {
@@ -1151,7 +1143,7 @@ describe('Meow Comprehensive Fixes Verification', () => {
     });
     expect(requestPermissions).toHaveBeenCalledTimes(1);
 
-    checkPermissions.mockResolvedValueOnce({ receive: 'denied' as const });
+    checkPermissions.mockResolvedValueOnce({ receive: 'denied' } as never);
     const repeated = await pushSvc.ensureAndroidPushRegistered({
       userId: USER_ID,
       notificationsEnabled: true,

@@ -15,3 +15,4 @@ android/app/*.keystore
 android/key.properties
 public/assets/aistudio/
 .env
+supabase/redesign/staging/staging-report.json

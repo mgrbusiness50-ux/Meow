@@ -30,7 +30,7 @@ function sha256Otp(otp: string, userId: string, pepper = TEST_PEPPER): string {
 }
 
 function makeFakeClients(options: {
-  authUser?: { id: string; email?: string } | null;
+  authUser?: { id: string; email?: string; email_confirmed_at?: string | null } | null;
   profiles?: Array<Record<string, unknown>>;
   privates?: Array<Record<string, unknown>>;
   pets?: Array<Record<string, unknown>>;
@@ -48,12 +48,31 @@ function makeFakeClients(options: {
   const pets = options.pets ?? [];
   const otps = options.otps ?? [];
 
+  const roles = [
+    { id: 'role-admin', code: 'admin', is_active: true },
+    { id: 'role-mod', code: 'moderator', is_active: true },
+  ];
+  const roleAssignments = profiles
+    .filter((p) => p.role === 'admin' || p.role === 'moderator')
+    .map((p) => ({
+      user_id: p.id,
+      role_id: p.role === 'admin' ? 'role-admin' : 'role-mod',
+      is_active: true,
+      expires_at: null,
+      revoked_at: null,
+    }));
+
   const buildFilterQuery = (rows: Array<Record<string, unknown>>, table: string) => {
     let filtered = [...rows];
     const query: Record<string, unknown> = {
       select: () => query,
       eq: (col: string, val: unknown) => {
         filtered = filtered.filter((r) => r[col] === val);
+        return query;
+      },
+      in: (col: string, vals: unknown[]) => {
+        const set = new Set(vals);
+        filtered = filtered.filter((r) => set.has(r[col]));
         return query;
       },
       is: (col: string, val: unknown) => {
@@ -63,31 +82,76 @@ function makeFakeClients(options: {
       order: () => query,
       limit: () => Promise.resolve({ data: filtered, error: null }),
       maybeSingle: () => Promise.resolve({ data: filtered[0] ?? null, error: null }),
+      then: (resolve: (v: unknown) => unknown) =>
+        Promise.resolve({ data: filtered, error: null }).then(resolve),
       upsert: (payload: Record<string, unknown>) => {
         if (table === 'account_deletion_otps') {
           upsertedOtps.push(payload);
         }
         return Promise.resolve({ error: null });
       },
-      update: (payload: Record<string, unknown>) => ({
-        eq: (col: string, val: unknown) => {
-          if (table === 'account_deletion_otps' && typeof payload.attempts === 'number') {
-            updatedOtpAttempts.push(payload.attempts);
-            for (const row of rows) {
-              if (row[col] === val) row.attempts = payload.attempts;
+      update: (payload: Record<string, unknown>) => {
+        const filters: Array<[string, unknown]> = [];
+        const updateQuery = {
+          eq: (col: string, val: unknown) => {
+            filters.push([col, val]);
+            return updateQuery;
+          },
+          select: async () => {
+            const matched = rows.filter((r) => filters.every(([col, val]) => r[col] === val));
+            if (table === 'account_deletion_otps' && typeof payload.attempts === 'number') {
+              for (const row of matched) {
+                updatedOtpAttempts.push(payload.attempts);
+                row.attempts = payload.attempts;
+              }
             }
+            return { data: matched.map((r) => ({ user_id: r.user_id })), error: null };
+          },
+          then: (resolve: (v: unknown) => unknown) => {
+            if (table === 'account_deletion_otps' && typeof payload.attempts === 'number') {
+              const matched = rows.filter((r) => filters.every(([col, val]) => r[col] === val));
+              for (const row of matched) {
+                updatedOtpAttempts.push(payload.attempts);
+                row.attempts = payload.attempts;
+              }
+            }
+            return Promise.resolve({ error: null }).then(resolve);
+          },
+        };
+        return updateQuery;
+      },
+      delete: () => {
+        let deleteFiltered = filtered;
+        const removeMatches = (withRows: boolean) => {
+          const removed = withRows ? deleteFiltered.map((r) => ({ ...r })) : [];
+          for (const row of deleteFiltered) {
+            const idx = rows.indexOf(row);
+            if (idx >= 0) rows.splice(idx, 1);
           }
-          return Promise.resolve({ error: null });
-        },
-      }),
-      delete: () => ({
-        eq: (_col: string, val: unknown) => {
-          if (table === 'account_deletion_otps') {
-            deletedOtpUserIds.push(String(val));
-          }
-          return Promise.resolve({ error: null });
-        },
-      }),
+          return removed;
+        };
+        const delQuery: Record<string, unknown> = {
+          eq: (col: string, val: unknown) => {
+            if (table === 'account_deletion_otps') {
+              deletedOtpUserIds.push(String(val));
+            }
+            deleteFiltered = deleteFiltered.filter((r) => r[col] === val);
+            return delQuery;
+          },
+          select: () => {
+            const removed = removeMatches(true);
+            return Promise.resolve({
+              data: removed.map((r) => ({ user_id: r.user_id })),
+              error: null,
+            });
+          },
+          then: (resolve: (v: unknown) => unknown) => {
+            removeMatches(false);
+            return Promise.resolve({ error: null }).then(resolve);
+          },
+        };
+        return delQuery;
+      },
     };
     return query;
   };
@@ -107,6 +171,8 @@ function makeFakeClients(options: {
       if (table === 'user_private_details') return buildFilterQuery(privates, table);
       if (table === 'pets') return buildFilterQuery(pets, table);
       if (table === 'account_deletion_otps') return buildFilterQuery(otps, table);
+      if (table === 'admin_roles') return buildFilterQuery(roles, table);
+      if (table === 'user_role_assignments') return buildFilterQuery(roleAssignments, table);
       return buildFilterQuery([], table);
     },
     rpc: async (fn: string, args: Record<string, unknown>) => {
@@ -145,6 +211,7 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
     process.env.SUPABASE_URL = 'https://example.supabase.co';
     process.env.SUPABASE_ANON_KEY = 'anon-key-placeholder';
     process.env.SUPABASE_SERVICE_ROLE_KEY = TEST_PEPPER;
+    process.env.ACCOUNT_DELETION_OTP_SECRET = TEST_PEPPER;
     process.env.RESEND_API_KEY = 're_test_key';
     process.env.EMAIL_FROM = 'Meow Security <security@meow.app>';
   });
@@ -181,7 +248,7 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
     it('sends escaped OTP email, stores hashed OTP, and enforces 45s resend cooldown', async () => {
       const sentEmails: Array<{ to: string; html: string; subject: string }> = [];
       const clients = makeFakeClients({
-        authUser: { id: USER_ID, email: 'owner@meow.app' },
+        authUser: { id: USER_ID, email: 'owner@meow.app', email_confirmed_at: '2026-01-01T00:00:00.000Z' },
         profiles: [{ id: USER_ID, name: '<script>أحمد</script>', deleted_at: null }],
         otps: [],
       });
@@ -219,7 +286,7 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
 
       // Cooldown test: repeated request 10s later returns 429
       const cooldownClients = makeFakeClients({
-        authUser: { id: USER_ID, email: 'owner@meow.app' },
+        authUser: { id: USER_ID, email: 'owner@meow.app', email_confirmed_at: '2026-01-01T00:00:00.000Z' },
         profiles: [{ id: USER_ID, name: 'أحمد', deleted_at: null }],
         otps: [{ user_id: USER_ID, last_sent_at: new Date(1_700_000_000_000).toISOString() }],
       });
@@ -245,7 +312,7 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
 
       // 1) Wrong OTP increments attempt counter
       const wrongClients = makeFakeClients({
-        authUser: { id: USER_ID, email: 'owner@meow.app' },
+        authUser: { id: USER_ID, email: 'owner@meow.app', email_confirmed_at: '2026-01-01T00:00:00.000Z' },
         profiles: [{ id: USER_ID, name: 'أحمد', deleted_at: null }],
         otps: [
           {
@@ -273,7 +340,7 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
 
       // 2) 5th wrong OTP returns 429 and deletes OTP record
       const lockClients = makeFakeClients({
-        authUser: { id: USER_ID, email: 'owner@meow.app' },
+        authUser: { id: USER_ID, email: 'owner@meow.app', email_confirmed_at: '2026-01-01T00:00:00.000Z' },
         profiles: [{ id: USER_ID, name: 'أحمد', deleted_at: null }],
         otps: [
           {
@@ -301,7 +368,7 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
 
       // 3) Valid OTP invokes execute_user_account_archive + auth.admin.deleteUser
       const okClients = makeFakeClients({
-        authUser: { id: USER_ID, email: 'owner@meow.app' },
+        authUser: { id: USER_ID, email: 'owner@meow.app', email_confirmed_at: '2026-01-01T00:00:00.000Z' },
         profiles: [{ id: USER_ID, name: 'أحمد', deleted_at: null }],
         otps: [
           {
@@ -329,9 +396,7 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
         {
           fn: 'execute_user_account_archive',
           args: {
-            p_target_user_id: USER_ID,
-            p_actor_user_id: USER_ID,
-            p_reason: 'self_otp_delete',
+            p_user_id: USER_ID,
           },
         },
       ]);
@@ -406,7 +471,7 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
         pets: Array<{ id: string }>;
       };
       expect(listData.users.map((u) => u.id)).toEqual([OTHER_USER_ID]);
-      expect(listData.users[0].email).toBe('sara@meow.app');
+      expect(listData.users[0].email).toBe('');
       expect(listData.users[0].petsCount).toBe(1);
 
       // Admin soft-deletes pet
@@ -733,26 +798,26 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
       expect(chromeJava).toContain('image/avif');
       expect(chromeJava).toContain('video/x-m4v');
 
-      const mig006 = fs.readFileSync(
-        path.resolve(process.cwd(), 'supabase/migrations/006_storage_and_welcome_celebration.sql'),
+      const redesignSchema = fs.readFileSync(
+        path.resolve(process.cwd(), 'supabase/redesign/001_clean_schema.sql'),
         'utf8'
       );
-      const mig008 = fs.readFileSync(
-        path.resolve(
-          process.cwd(),
-          'supabase/migrations/008_account_delete_admin_and_media_mime_fixes.sql'
-        ),
+      const redesignStorage = fs.readFileSync(
+        path.resolve(process.cwd(), 'supabase/redesign/002_security_rls_and_storage.sql'),
+        'utf8'
+      );
+      const redesignFunctions = fs.readFileSync(
+        path.resolve(process.cwd(), 'supabase/redesign/003_functions_triggers_and_workers.sql'),
         'utf8'
       );
 
       for (const mime of requiredChatMimes) {
-        expect(mig006).toContain(mime);
-        expect(mig008).toContain(mime);
+        expect(redesignStorage).toContain(mime);
       }
-      expect(mig008).toContain('DROP CONSTRAINT IF EXISTS profiles_id_fkey');
-      expect(mig008).toContain('CREATE TABLE IF NOT EXISTS public.account_deletion_otps');
-      expect(mig008).toContain('execute_user_account_archive');
-      expect(mig008).toContain('admin_soft_delete_pet');
+      expect(redesignSchema).not.toMatch(/id\s+uuid\s+PRIMARY KEY\s+REFERENCES\s+auth\.users/i);
+      expect(redesignSchema).toContain('CREATE TABLE IF NOT EXISTS public.account_deletion_otps');
+      expect(redesignFunctions).toContain('execute_user_account_archive');
+      expect(redesignFunctions).toContain('admin_soft_delete_pet');
     });
   });
 });

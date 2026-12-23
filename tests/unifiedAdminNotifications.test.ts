@@ -249,7 +249,7 @@ describe('Meow Unified Admin Email Notifications System', () => {
     expect(resendCalls[1].html).toContain(MSG_ID);
     expect(resendCalls[1].html).toContain(`https://signed.local/report-attachments/${REPORTER_UID}/report-proof.jpg?token=abc`);
     expect(queriedTables).not.toContain('messages');
-    expect(dbUpdates.some((u) => u.table === 'reports' && u.payload.email_status === 'sent' && u.payload.email_notified === true)).toBe(true);
+    expect(dbUpdates.some((u) => u.table === 'reports' && u.payload.email_status === 'sent' && typeof u.payload.email_notified_at === 'string')).toBe(true);
   });
 
   it('2. Edge Function records failed status & retry metadata without leaking secrets on Resend failure or missing key', async () => {
@@ -264,6 +264,7 @@ describe('Meow Unified Admin Email Notifications System', () => {
             SUPABASE_ANON_KEY: 'anon-key',
             SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
             RESEND_API_KEY: currentKey,
+            EMAIL_FROM: 'Meow <noreply@meow.app>',
           };
           return map[key];
         },
@@ -382,6 +383,24 @@ describe('Meow Unified Admin Email Notifications System', () => {
 
     const uploadStorageMock = vi.fn().mockResolvedValue({ error: null });
 
+    const REPORT_REASON_OTHER_ID = '99999999-9999-4999-8999-999999999901';
+    const REPORT_REASON_INAPP_ID = '99999999-9999-4999-8999-999999999902';
+    const lookupRows: Record<string, unknown[]> = {
+      report_reasons: [
+        { id: REPORT_REASON_INAPP_ID, code: 'inappropriate_content', label_ar: 'محتوى غير لائق أو مسيء', is_active: true, sort_order: 10 },
+        { id: REPORT_REASON_OTHER_ID, code: 'other', label_ar: 'سبب آخر', is_active: true, sort_order: 50 },
+      ],
+      support_categories: [
+        { id: '99999999-9999-4999-8999-999999999911', code: 'general', label_ar: 'استفسار عام', is_active: true, sort_order: 20 },
+      ],
+    };
+    const makeLookupChain = (rows: unknown[]) => ({
+      eq: () => ({ order: async () => ({ data: rows, error: null }) }),
+      order: async () => ({ data: rows, error: null }),
+      then: (resolve: (v: { data: unknown[]; error: null }) => unknown) =>
+        Promise.resolve({ data: rows, error: null }).then(resolve),
+    });
+
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => true,
       getSupabaseClient: () => ({
@@ -390,29 +409,35 @@ describe('Meow Unified Admin Email Notifications System', () => {
           getSession: async () => ({ data: { session: null }, error: null }),
         },
         realtime: { setAuth: vi.fn() },
+        rpc: async () => ({ data: null, error: null }),
         storage: {
           from: () => ({
             upload: uploadStorageMock,
           }),
         },
-        from: () => ({
-          insert: (payload: Record<string, unknown>) => {
-            dbInsertCalls.push(payload);
-            return {
-              select: () => ({
-                single: async () => ({
-                  data: {
-                    ...payload,
-                    id: REPORT_ID,
-                    created_at: '2026-12-04T10:15:00.000Z',
-                    updated_at: '2026-12-04T10:15:00.000Z',
-                  },
-                  error: null,
+        from: (table: string) => {
+          if (table !== 'reports') {
+            return { select: () => makeLookupChain(lookupRows[table] ?? []) };
+          }
+          return {
+            insert: (payload: Record<string, unknown>) => {
+              dbInsertCalls.push(payload);
+              return {
+                select: () => ({
+                  single: async () => ({
+                    data: {
+                      ...payload,
+                      id: REPORT_ID,
+                      created_at: '2026-12-04T10:15:00.000Z',
+                      updated_at: '2026-12-04T10:15:00.000Z',
+                    },
+                    error: null,
+                  }),
                 }),
-              }),
-            };
-          },
-        }),
+              };
+            },
+          };
+        },
         functions: { invoke: invokeMock },
       }),
     }));
@@ -427,10 +452,13 @@ describe('Meow Unified Admin Email Notifications System', () => {
     const [
       { state },
       { renderReportModal, attachReportModalEvents, renderReportSubmittedToast, attachReportToastEvents },
+      { clearFoundationLookupCache },
     ] = await Promise.all([
       import('../src/state.ts'),
       import('../src/ui/components/BlockMenu.ts'),
+      import('../src/services/foundationLookupService.ts'),
     ]);
+    clearFoundationLookupCache();
 
     (state as any).supabaseAuthUserId = REPORTER_UID;
     (state as any).supabaseSession = { user: { id: REPORTER_UID } };
@@ -483,6 +511,9 @@ describe('Meow Unified Admin Email Notifications System', () => {
     expect(uploadStorageMock).toHaveBeenCalledTimes(1);
     expect(dbInsertCalls).toHaveLength(1);
     expect(dbInsertCalls[0].target_type).toBe('content');
+    expect(dbInsertCalls[0].target_user_name_snapshot).toBe('كريم خالد');
+    expect(dbInsertCalls[0].reason_id).toBeTruthy();
+    expect(dbInsertCalls[0].attachment_bucket).toBe('report-attachments');
     expect(String(dbInsertCalls[0].attachment_path)).toContain(`${REPORTER_UID}/`);
     expect(invokeMock).toHaveBeenCalledWith('send-support-email', {
       body: { kind: 'report', recordId: REPORT_ID, reportId: REPORT_ID },
@@ -618,6 +649,7 @@ describe('Meow Unified Admin Email Notifications System', () => {
             SUPABASE_ANON_KEY: 'anon-key',
             SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
             RESEND_API_KEY: 'resend-secret-key',
+            EMAIL_FROM: 'Meow <noreply@meow.app>',
           };
           return map[key] || '';
         },
@@ -637,6 +669,7 @@ describe('Meow Unified Admin Email Notifications System', () => {
       })
     );
 
+    let outboxRow: Record<string, unknown> | null = null;
     vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
       createClient: (_url: string, key: string) => {
         if (key === 'anon-key') {
@@ -650,6 +683,18 @@ describe('Meow Unified Admin Email Notifications System', () => {
           };
         }
         return {
+          rpc: async (fn: string, args: Record<string, unknown>) => {
+            if (fn === 'enqueue_email_outbox' && !outboxRow) {
+              outboxRow = {
+                id: 'outbox-concurrent-1',
+                idempotency_key: args.p_idempotency_key,
+                status: 'pending',
+                attempt_count: 0,
+                updated_at: new Date().toISOString(),
+              };
+            }
+            return { data: outboxRow?.id ?? null, error: null };
+          },
           storage: {
             from: () => ({
               createSignedUrl: async (path: string) => {
@@ -673,64 +718,52 @@ describe('Meow Unified Admin Email Notifications System', () => {
                           id: REPORT_ID,
                           reporter_id: REPORTER_UID,
                           target_type: 'user',
-                          target_id: TARGET_UID,
-                          target_name: 'حساب مخالف',
                           target_user_id: TARGET_UID,
-                          target_user_name: 'حساب مخالف',
+                          target_user_name_snapshot: 'حساب مخالف',
                           pet_id: null,
-                          pet_name: null,
                           conversation_id: null,
                           reported_message_id: null,
+                          reason_id: null,
                           reason: 'spam',
                           reason_label: 'إزعاج أو رسائل متكررة',
                           details: 'اختبار التزامن وحماية المسار',
+                          attachment_bucket: 'report-attachments',
                           attachment_path: `../etc/passwd`,
-                          email_notified: reportNotified,
                           email_status: reportStatus,
+                          email_notified_at: reportNotified ? new Date().toISOString() : null,
                           email_attempt_count: 0,
-                          email_last_attempt_at: null,
                           created_at: '2026-12-04T12:00:00Z',
                         },
                         error: null,
                       };
                     }
-                    if (table === 'profiles') return { data: { name: 'مُبلغ' }, error: null };
-                    if (table === 'user_private_details') {
-                      return { data: { email: 'reporter@example.com' }, error: null };
+                    if (table === 'email_delivery_outbox' && outboxRow && val === outboxRow.idempotency_key) {
+                      return { data: { ...outboxRow }, error: null };
                     }
+                    if (table === 'profiles') return { data: { name: 'مُبلغ' }, error: null };
                     return { data: null, error: null };
                   },
                 }),
               };
             },
             update: (payload: Record<string, unknown>) => {
-              const filters: Record<string, unknown> = {};
-              const isAtomicClaim = payload.email_status === 'sending';
               const chain: Record<string, any> = {
-                eq: (col: string, val: unknown) => {
-                  filters[col] = val;
-                  if (Object.keys(filters).length === 1 && !isAtomicClaim) {
-                    if (table === 'reports' && val === REPORT_ID) {
-                      if (payload.email_status) reportStatus = payload.email_status as any;
-                      if (typeof payload.email_notified === 'boolean') {
-                        reportNotified = payload.email_notified;
-                      }
-                    }
-                    return Promise.resolve({ error: null });
+                eq: (_col: string, val: unknown) => {
+                  if (table === 'reports' && val === REPORT_ID) {
+                    if (payload.email_status) reportStatus = payload.email_status as any;
+                    if (payload.email_notified_at) reportNotified = true;
                   }
-                  return chain;
+                  if (table === 'email_delivery_outbox' && outboxRow && payload.status !== 'processing') {
+                    Object.assign(outboxRow, payload);
+                  }
+                  return Object.assign(Promise.resolve({ error: null }), chain);
                 },
-                or: (_expr: string) => chain,
+                or: () => chain,
                 select: async () => {
-                  if (
-                    table === 'reports' &&
-                    filters.id === REPORT_ID &&
-                    filters.email_notified === false &&
-                    reportStatus === 'pending' &&
-                    reportNotified === false
-                  ) {
-                    reportStatus = 'sending';
-                    return { data: [{ id: REPORT_ID }], error: null };
+                  if (table === 'email_delivery_outbox' && outboxRow && outboxRow.status === 'pending') {
+                    outboxRow.status = 'processing';
+                    outboxRow.updated_at = payload.updated_at;
+                    return { data: [{ id: outboxRow.id }], error: null };
                   }
                   return { data: [], error: null };
                 },

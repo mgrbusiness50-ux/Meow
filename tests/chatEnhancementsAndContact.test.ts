@@ -257,18 +257,10 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
 
     const row: DbMessageRow = {
       id: 'rt-msg-1',
-      legacy_id: null,
       conversation_id: 'conv-rt-1',
       sender_id: 'user-other-9',
       type: 'text',
       text: 'رسالة معدلة عبر الوقت الفعلي',
-      file_url: null,
-      file_name: null,
-      file_size: null,
-      audio_duration: null,
-      sticker_url: null,
-      sticker_emoji: null,
-      sticker_title: null,
       edited_at: '2026-12-03T12:05:00.000Z',
       deleted_at: null,
       status: 'delivered',
@@ -750,8 +742,8 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     }
     await vi.advanceTimersByTimeAsync(10);
 
-    for (const tab of ['adoption', 'chat', 'clinic', 'profile'] as const) {
-      state.setCurrentTab(tab);
+    for (const tab of ['adoption', 'saved', 'chat', 'profile'] as const) {
+      state.setCurrentTab(tab as never);
       document.body.innerHTML = renderHeader();
       attachHeaderEvents();
 
@@ -847,6 +839,23 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     const invokeMock = vi.fn();
     const singleMock = vi.fn().mockResolvedValue({ data: { id: '33333333-3333-4333-8333-333333333333' }, error: null });
 
+    const insertedPayloads: Record<string, unknown>[] = [];
+    const lookupRows: Record<string, unknown[]> = {
+      support_categories: [
+        { id: '88888888-8888-4888-8888-888888888801', code: 'technical', label_ar: 'مشكلة تقنية', is_active: true, sort_order: 10 },
+        { id: '88888888-8888-4888-8888-888888888802', code: 'general', label_ar: 'استفسار عام', is_active: true, sort_order: 20 },
+      ],
+      report_reasons: [
+        { id: '88888888-8888-4888-8888-888888888811', code: 'other', label_ar: 'سبب آخر', is_active: true, sort_order: 50 },
+      ],
+    };
+    const makeLookupChain = (rows: unknown[]) => ({
+      eq: () => ({ order: async () => ({ data: rows, error: null }) }),
+      order: async () => ({ data: rows, error: null }),
+      then: (resolve: (v: { data: unknown[]; error: null }) => unknown) =>
+        Promise.resolve({ data: rows, error: null }).then(resolve),
+    });
+
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => true,
       getSupabaseClient: () => ({
@@ -857,25 +866,40 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
         realtime: {
           setAuth: vi.fn(),
         },
-        from: () => ({
-          insert: () => ({
-            select: () => ({
-              single: singleMock,
-            }),
-          }),
-        }),
+        rpc: async () => ({ data: null, error: null }),
+        from: (table: string) => {
+          if (table !== 'support_messages') {
+            return { select: () => makeLookupChain(lookupRows[table] ?? []) };
+          }
+          return {
+            insert: (payload: Record<string, unknown>) => {
+              insertedPayloads.push(payload);
+              return {
+                select: () => ({
+                  single: singleMock,
+                }),
+              };
+            },
+          };
+        },
         functions: {
           invoke: invokeMock,
         },
       }),
     }));
 
-    const [{ submitSupportMessageToSupabase }, { state }, { renderContactView, attachContactEvents }] =
-      await Promise.all([
-        import('../src/services/supabaseDataService.ts'),
-        import('../src/state.ts'),
-        import('../src/ui/views/ContactView.ts'),
-      ]);
+    const [
+      { submitSupportMessageToSupabase },
+      { state },
+      { renderContactView, attachContactEvents },
+      { clearFoundationLookupCache },
+    ] = await Promise.all([
+      import('../src/services/supabaseDataService.ts'),
+      import('../src/state.ts'),
+      import('../src/ui/views/ContactView.ts'),
+      import('../src/services/foundationLookupService.ts'),
+    ]);
+    clearFoundationLookupCache();
 
     const uid = '11111111-1111-4111-8111-111111111111';
 
@@ -891,6 +915,8 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
       category: 'technical',
     });
     expect(sentRes.success).toBe(true);
+    expect(insertedPayloads[0]?.category_id).toBe('88888888-8888-4888-8888-888888888801');
+    expect(insertedPayloads[0]?.reply_email).toBe('sara@example.com');
     expect(sentRes.data?.emailSent).toBe(true);
     expect(sentRes.data?.warningMessage).toBeUndefined();
 

@@ -1,0 +1,24 @@
+# Meow — Supabase CLI configuration for Edge Functions deployment.
+# Target staging project: meow-staging (xpqddjbccaqqygrmhkme)
+# Contains NO secrets. Configure all secrets via Supabase Dashboard or CLI secrets set.
+
+project_id = "xpqddjbccaqqygrmhkme"
+
+[functions.admin-moderation]
+verify_jwt = true
+
+[functions.send-support-email]
+verify_jwt = true
+
+[functions.delete-account]
+verify_jwt = true
+
+# Invoked by Supabase Database Webhook using x-webhook-secret (or service_role Bearer).
+# The function itself enforces constant-time verification and rejects user JWTs with 401.
+[functions.send-push-notification]
+verify_jwt = false
+
+# Invoked by Cron / pg_net / scheduler using x-worker-secret (or service_role Bearer).
+# The function itself enforces constant-time verification and rejects user JWTs with 401.
+[functions.process-background-jobs]
+verify_jwt = false

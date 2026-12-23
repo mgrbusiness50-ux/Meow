@@ -206,7 +206,9 @@ export interface ChatMessage {
   replyTo?: ChatMessageReply;
   editedAt?: string;
   deletedAt?: string;
+  senderIsDeleted?: boolean;
   timestamp: string;
+  createdAtIso?: string;
   createdAtMs?: number;
   isFromUser: boolean;
   status?: 'sent' | 'delivered' | 'read';
@@ -234,6 +236,9 @@ export interface Conversation {
   isPinned?: boolean;
   isMuted?: boolean;
   welcomeCelebrated?: boolean;
+  isFrozen?: boolean;
+  frozenReason?: 'participant_deleted' | 'blocked' | 'moderation' | null;
+  frozenAt?: string | null;
   pinnedAt?: number;
   updatedAt?: number;
   adoptionType?: AdoptionType;
@@ -333,7 +338,7 @@ export interface FilterState {
   smartMatchingEnabled: boolean;
   recommendedMatchEnabled?: boolean;
   recommendedForPetId?: string;
-  sortBy: 'distance' | 'newest' | 'recommended';
+  sortBy: 'oldest' | 'distance' | 'newest' | 'recommended';
 }
 
 export interface GoogleAuthAccount {

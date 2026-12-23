@@ -143,8 +143,14 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           printf '%s' "${GOOGLE_SERVICES_JSON}" > android/app/google-services.json
-          if ! node -e 'const c=JSON.parse(require("fs").readFileSync("android/app/google-services.json","utf8")); if(!c.project_info || !Array.isArray(c.client) || !c.client.length) process.exit(1);'; then
-            echo "::error::GOOGLE_SERVICES_JSON is not a valid google-services.json (missing project_info or client entries)."
+          if ! node -e '
+            const fs = require("fs");
+            const c = JSON.parse(fs.readFileSync("android/app/google-services.json", "utf8"));
+            if (!c.project_info || !Array.isArray(c.client) || !c.client.length) process.exit(1);
+            const hasMeowApp = c.client.some((x) => x?.client_info?.android_client_info?.package_name === "com.meow.app");
+            if (!hasMeowApp) process.exit(1);
+          '; then
+            echo "::error::GOOGLE_SERVICES_JSON is not a valid google-services.json for com.meow.app (missing project_info, client entries, or package com.meow.app)."
             rm -f android/app/google-services.json
             exit 1
           fi
@@ -215,7 +221,7 @@ jobs:
       - name: Clean up temporary release keystore
         if: always()
         run: |
-          rm -f "${{ runner.temp }}/meow-release.jks"
+          rm -f "${{ runner.temp }}/meow-release.jks" android/app/google-services.json
 
       - name: Remove google-services.json from the workspace
         if: always()

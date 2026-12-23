@@ -176,7 +176,6 @@ describe('Meow targeted improvements test suite', () => {
         },
       })),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(() => () => {}),
-      buildMessageConversationFilterKey: vi.fn((ids?: string[] | null) => ids && ids.filter((id) => typeof id === 'string').sort().join(',')),
     }));
 
     // Boot 1 (online): saves snapshot
@@ -230,7 +229,7 @@ describe('Meow targeted improvements test suite', () => {
 
     const revokeSpy = vi.fn();
     let uploadCall = 0;
-    const uploadControl: { resolve?: (val: { success: false; errorMessage: string }) => void } = {};
+    let resolveSecondUpload: ((val: { success: false; errorMessage: string }) => void) | null = null;
 
     vi.doMock('../src/utils/imageUpload.ts', () => ({
       createSafeObjectPreviewUrl: vi.fn(() => 'blob:mock-preview-1'),
@@ -243,7 +242,7 @@ describe('Meow targeted improvements test suite', () => {
             return { success: true, dataUrl: 'data:image/jpeg;base64,VALID1' };
           }
           return await new Promise<{ success: false; errorMessage: string }>((resolve) => {
-            uploadControl.resolve = resolve;
+            resolveSecondUpload = resolve;
           });
         }
       ),
@@ -258,13 +257,7 @@ describe('Meow targeted improvements test suite', () => {
     await vi.advanceTimersByTimeAsync(2500);
     state.setTermsAccepted(true, true);
     state.completeGoogleAuthentication(
-      {
-        uid: 'test-uid-addpet',
-        displayName: 'أحمد',
-        email: 'ahmed@example.com',
-        photoURL: '',
-        emailVerified: true,
-      },
+      { uid: 'test-uid-addpet', displayName: 'أحمد', email: 'ahmed@example.com', photoURL: '', emailVerified: true },
       'signup'
     );
     state.setOwnerDetailsCompleted('أحمد', 'القاهرة', '01012345678', 'male', 'القاهرة');
@@ -306,7 +299,7 @@ describe('Meow targeted improvements test suite', () => {
     expect(slotCard.textContent).toContain('55%');
     expect(slotCard.innerHTML).toContain('blob:mock-preview-1');
 
-    uploadControl.resolve?.({ success: false, errorMessage: 'فشل مؤقت' });
+    (resolveSecondUpload as ((val: { success: false; errorMessage: string }) => void) | null)?.({ success: false, errorMessage: 'فشل مؤقت' });
     await flushMicrotasks();
 
     expect(slotCard.innerHTML).toContain('data:image/jpeg;base64,VALID1');
@@ -324,13 +317,7 @@ describe('Meow targeted improvements test suite', () => {
     await vi.advanceTimersByTimeAsync(2500);
     state2.setTermsAccepted(true, true);
     state2.completeGoogleAuthentication(
-      {
-        uid: 'test-uid-addpet',
-        displayName: 'أحمد',
-        email: 'ahmed@example.com',
-        photoURL: '',
-        emailVerified: true,
-      },
+      { uid: 'test-uid-addpet', displayName: 'أحمد', email: 'ahmed@example.com', photoURL: '', emailVerified: true },
       'signup'
     );
     state2.setOwnerDetailsCompleted('أحمد', 'القاهرة', '01012345678', 'male', 'القاهرة');
@@ -360,13 +347,7 @@ describe('Meow targeted improvements test suite', () => {
     await vi.advanceTimersByTimeAsync(2500);
     state.setTermsAccepted(true, true);
     state.completeGoogleAuthentication(
-      {
-        uid: 'test-uid-tabs',
-        displayName: 'أحمد',
-        email: 'ahmed@example.com',
-        photoURL: '',
-        emailVerified: true,
-      },
+      { uid: 'test-uid-tabs', displayName: 'أحمد', email: 'ahmed@example.com', photoURL: '', emailVerified: true },
       'signup'
     );
     state.setOwnerDetailsCompleted('أحمد', 'القاهرة', '01012345678', 'male', 'القاهرة');
@@ -421,13 +402,7 @@ describe('Meow targeted improvements test suite', () => {
     await vi.advanceTimersByTimeAsync(2500);
     state.setTermsAccepted(true, true);
     state.completeGoogleAuthentication(
-      {
-        uid: 'test-uid-drawer',
-        displayName: 'أحمد',
-        email: 'ahmed@example.com',
-        photoURL: '',
-        emailVerified: true,
-      },
+      { uid: 'test-uid-drawer', displayName: 'أحمد', email: 'ahmed@example.com', photoURL: '', emailVerified: true },
       'signup'
     );
     state.setOwnerDetailsCompleted('أحمد', 'القاهرة', '01012345678', 'male', 'القاهرة');
@@ -535,13 +510,7 @@ describe('Meow targeted improvements test suite', () => {
     await vi.advanceTimersByTimeAsync(2500);
     state.setTermsAccepted(true, true);
     state.completeGoogleAuthentication(
-      {
-        uid: 'test-uid-autofill',
-        displayName: 'أحمد',
-        email: 'ahmed@example.com',
-        photoURL: '',
-        emailVerified: true,
-      },
+      { uid: 'test-uid-autofill', displayName: 'أحمد', email: 'ahmed@example.com', photoURL: '', emailVerified: true },
       'signup'
     );
     state.setOnboardingStep('owner_details');

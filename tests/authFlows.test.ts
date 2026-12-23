@@ -453,9 +453,9 @@ describe('Supabase Auth flows: Google OAuth deep link, Email signup (Confirm Ema
         locationId: 'loc-1',
         governorateId: 'gov-1',
         cityId: 'city-1',
+        showPhoneInProfile: false,
         privacyMode: 'private',
         showPhoneOnlyAfterApproval: false,
-        showPhoneInProfile: false,
         notificationsEnabled: true,
       },
       { onboardingDone: true }
@@ -490,9 +490,9 @@ describe('Supabase Auth flows: Google OAuth deep link, Email signup (Confirm Ema
       phone: '01012345678',
       avatar: '',
       city: 'القاهرة',
+      showPhoneInProfile: false,
       privacyMode: 'private',
       showPhoneOnlyAfterApproval: false,
-      showPhoneInProfile: false,
       notificationsEnabled: true,
     });
     expect(rlsRes.success).toBe(false);

@@ -249,7 +249,6 @@ describe('Internal Review Mode (?review=1 / VITE_INTERNAL_REVIEW) Splash-to-App 
       softDeletePetInSupabase: vi.fn(),
       submitSupportMessageToSupabase: vi.fn(),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(),
-      buildMessageConversationFilterKey: vi.fn((ids?: string[] | null) => ids && ids.filter((id) => typeof id === 'string').sort().join(',')),
       syncBlockInSupabase: vi.fn(),
       toggleSavedPetInSupabase: vi.fn(),
       upsertPetInSupabase: vi.fn(),
@@ -319,8 +318,8 @@ describe('Internal Review Mode (?review=1 / VITE_INTERNAL_REVIEW) Splash-to-App 
       petId: state.getUserPets()[0].id,
       type: 'vaccine',
       title: 'تطعيم سنوي تجريبي',
-      completed: true,
       date: '2026-11-29',
+      completed: false,
     });
     await state.submitSupportMessage('موضوع مراجعة', 'رسالة مراجعة');
     await state.checkForAppUpdates(true);
@@ -371,7 +370,7 @@ describe('Internal Review Mode (?review=1 / VITE_INTERNAL_REVIEW) Splash-to-App 
 
     vi.resetModules();
     vi.doUnmock('@capacitor/core');
-    vi.stubEnv('DEV', false);
+    vi.stubEnv('DEV', false as unknown as boolean);
     vi.stubEnv('VITE_INTERNAL_REVIEW', 'true');
     window.history.replaceState({}, '', '/?review=1');
 

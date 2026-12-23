@@ -1143,6 +1143,7 @@ export function attachAddPetModalEvents(petToEdit: Pet | null): void {
 
     try {
       const result = await processImageFileForUpload(file, {
+        bucket: 'pet-photos',
         onProgress: (percent) => {
           draft.loadingProgress[slot] = percent;
           if (draft.loadingSlots[slot]) {

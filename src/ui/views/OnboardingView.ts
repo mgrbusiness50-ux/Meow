@@ -3495,6 +3495,7 @@ function attachRemainingOnboardingEvents(): void {
 
     try {
       const result = await processImageFileForUpload(file, {
+        bucket: 'pet-photos',
         onProgress: (percent) => {
           petPhotoUploadProgress[slot] = percent;
           if (uploadingPetPhotoSlots[slot]) {

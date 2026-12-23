@@ -128,7 +128,7 @@ describe('Phase 3: Firestore Decoupling & Independent FCM Push Messaging', () =>
       city: 'المعادي',
       status: 'mating',
       vaccinationStatus: 'fully_vaccinated',
-      healthStatus: 'ممتازة',
+      healthStatus: 'ممتازة' as const,
     });
     expect(petRes.success).toBe(true);
 
@@ -151,15 +151,15 @@ describe('Phase 3: Firestore Decoupling & Independent FCM Push Messaging', () =>
       vaccinationStatus: 'fully_vaccinated' as const,
       healthStatus: 'ممتازة' as const,
       photos: ['/assets/meow-logo.png'],
-      area: 'مدينة نصر',
-      personality: ['هادئة'],
-      healthNotes: '',
-      ownerAvatar: '',
-      createdAt: '2026-01-01T00:00:00.000Z',
       ownerShowPhone: true,
       ownerPrivacy: 'public' as const,
       compatibilityScore: 92,
       distanceKm: 5,
+      area: '',
+      personality: [],
+      healthNotes: '',
+      ownerAvatar: '',
+      createdAt: '',
     };
 
     const reqRes = await state.sendContactRequestAsync(
@@ -226,17 +226,14 @@ describe('Phase 3: Firestore Decoupling & Independent FCM Push Messaging', () =>
         getSession: vi.fn(async () => ({ data: { session: null }, error: null })),
         onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
       },
-      from: vi.fn((table: string) => {
-        if (table === 'user_push_tokens') {
-          return {
-            upsert: vi.fn(async (row: Record<string, unknown>) => {
-              upsertedTokens.push(row);
-              return { error: null };
-            }),
-          };
+      rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => {
+        if (fn === 'register_my_push_token') {
+          upsertedTokens.push(args);
+          return { data: true, error: null };
         }
-        return {};
+        return { data: null, error: null };
       }),
+      from: vi.fn(() => ({})),
     };
 
     vi.doMock('@capacitor/core', () => ({
@@ -298,10 +295,8 @@ describe('Phase 3: Firestore Decoupling & Independent FCM Push Messaging', () =>
     );
     expect(registerSpy).toHaveBeenCalledTimes(1);
     expect(upsertedTokens[0]).toMatchObject({
-      user_id: USER_UUID,
-      token: 'fcm_token_phase3_independent_9999999',
-      platform: 'android',
-      is_active: true,
+      p_token: 'fcm_token_phase3_independent_9999999',
+      p_platform: 'android',
     });
 
     // Tapping a background/killed push notification routes to the exact conversation screen

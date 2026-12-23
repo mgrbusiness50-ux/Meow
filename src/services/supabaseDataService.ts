@@ -1,6 +1,10 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient.ts';
-import { resolveConversationMediaUrls } from './supabaseChatService.ts';
+import {
+  fetchMessageAttachmentsMap,
+  resolveConversationMediaUrls,
+  sendExtendedChatMessageInSupabase,
+} from './supabaseChatService.ts';
 import { isInlineOrBlobUrl } from './supabaseStorageService.ts';
 import {
   CustomStickerModel,
@@ -9,17 +13,22 @@ import {
   DbConversationRow,
   DbConversationUserStateRow,
   DbGroupAdoptionMemberRow,
+  DbGroupAdoptionMemberTraitRow,
   DbHealthRecordRow,
   DbMessageRow,
   DbNotificationRow,
+  DbPetPhotoInsert,
+  DbPetPhotoRow,
   DbPetRow,
+  DbPetTraitRow,
   DbProfileRow,
   DbReportRow,
   DbSavedPetRow,
   DbUserCustomStickerRow,
   MappedContactRequest,
+  buildPetPhotoInsertsForGroupMember,
+  buildPetPhotoInsertsForPet,
   filterVisibleMessagesForUserState,
-  formatArabicClock,
   isConversationVisibleToUser,
   mapContactFormToSupportInsert,
   mapContactRequestToDbInsert,
@@ -48,6 +57,25 @@ import type {
   ReportRecord,
 } from '../types.ts';
 import { generateUuid, isValidUuid } from '../utils/uuid.ts';
+import { DELETED_USER_DISPLAY_NAME } from '../config/domainTypes.ts';
+import {
+  loadFoundationCatalogs,
+  resolveReportReasonId,
+  resolveSupportCategoryId,
+  resolveTraitIds,
+} from './foundationLookupService.ts';
+import type { FoundationCatalogs } from './foundationLookupService.ts';
+
+function isMissingRelationError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as { code?: unknown }).code || '').trim().toUpperCase();
+  const msg = String((err as { message?: unknown }).message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    msg.includes('user_custom_stickers') && (msg.includes('does not exist') || msg.includes('not find'))
+  );
+}
 
 export interface SupabaseActionResult<T = void> {
   success: boolean;
@@ -85,6 +113,12 @@ function getDbErrorMessage(err: unknown, fallback: string): string {
     if (lower.includes('mating request requires sender_pet_id') || lower.includes('sender pet must be eligible')) {
       return 'يجب أن يكون لديك أليف معروض للتزاوج قبل إرسال طلب تزاوج.';
     }
+    if (lower.includes('conversation_frozen') || lower.includes('participant_deleted')) {
+      return 'تم إيقاف هذه المحادثة للقراءة فقط ولا يمكن إرسال رسائل جديدة.';
+    }
+    if (lower.includes('stickers_disabled')) {
+      return 'ميزة الملصقات غير مفعّلة حاليًا.';
+    }
     if (lower.includes('blocked')) {
       return 'تعذر تنفيذ العملية لأن أحد الطرفين محظور.';
     }
@@ -100,6 +134,223 @@ function resolveCurrentUserIdSync(explicitId?: string | null): string | null {
   return null;
 }
 
+const P2_QUERY_BATCH_SIZE = 100;
+
+async function fetchTableRowsByInBatches<T>(
+  ids: string[],
+  fetcher: (batch: string[]) => Promise<{ data: unknown; error: unknown }>
+): Promise<{ rows: T[]; error: unknown | null }> {
+  const uniqueIds = Array.from(new Set(ids.filter((id) => isValidUuid(id))));
+  if (uniqueIds.length === 0) return { rows: [], error: null };
+
+  const rows: T[] = [];
+  for (let i = 0; i < uniqueIds.length; i += P2_QUERY_BATCH_SIZE) {
+    const batch = uniqueIds.slice(i, i + P2_QUERY_BATCH_SIZE);
+    const res = await fetcher(batch);
+    if (res.error) {
+      return { rows: [], error: res.error };
+    }
+    if (Array.isArray(res.data)) {
+      rows.push(...(res.data as unknown as T[]));
+    }
+  }
+  return { rows, error: null };
+}
+
+/**
+ * Diff-syncs `public.pet_photos` rows where `member_id IS NULL`.
+ * Respects partial unique index `uq_pet_photos_primary` and avoids wiping existing
+ * photos before new rows succeed.
+ */
+async function syncParentPetPhotos(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  petId: string,
+  nextPhotos: DbPetPhotoInsert[]
+): Promise<{ success: boolean; errorMessage?: string }> {
+  const existingRes = await client
+    .from('pet_photos')
+    .select('id, public_url, kind, label, sort_order, is_primary')
+    .eq('pet_id', petId)
+    .is('member_id', null)
+    .order('sort_order', { ascending: true });
+
+  if (existingRes.error) {
+    return {
+      success: false,
+      errorMessage: getDbErrorMessage(existingRes.error, 'تعذر قراءة صور الأليف الحالية.'),
+    };
+  }
+
+  const existing = (existingRes.data as unknown as Array<
+    Pick<DbPetPhotoRow, 'id' | 'public_url' | 'kind' | 'label' | 'sort_order' | 'is_primary'>
+  >) || [];
+
+  const isSameSequence =
+    existing.length === nextPhotos.length &&
+    existing.every((ex, idx) => {
+      const nx = nextPhotos[idx];
+      return (
+        ex.public_url === nx.public_url &&
+        ex.kind === nx.kind &&
+        (ex.label || '') === (nx.label || '') &&
+        ex.sort_order === nx.sort_order &&
+        ex.is_primary === nx.is_primary
+      );
+    });
+  if (isSameSequence) {
+    return { success: true };
+  }
+
+  const existingByUrl = new Map(existing.map((r) => [r.public_url, r]));
+  const nextUrlSet = new Set(nextPhotos.map((p) => p.public_url));
+
+  // Clear current primary flag first so updating/inserting the new primary never hits uq_pet_photos_primary
+  const currentPrimary = existing.find((r) => r.is_primary);
+  const nextPrimaryUrl = nextPhotos.find((p) => p.is_primary)?.public_url ?? null;
+  if (currentPrimary && currentPrimary.public_url !== nextPrimaryUrl) {
+    const clearPrimaryRes = await client
+      .from('pet_photos')
+      .update({ is_primary: false })
+      .eq('id', currentPrimary.id);
+    if (clearPrimaryRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(clearPrimaryRes.error, 'تعذر تحديث الصورة الرئيسية للأليف.'),
+      };
+    }
+  }
+
+  // Insert only newly added URLs (with is_primary = false initially if an existing row still holds primary)
+  const toInsert = nextPhotos
+    .filter((p) => !existingByUrl.has(p.public_url))
+    .map((p) => ({ ...p, is_primary: false }));
+  const insertedIdByUrl = new Map<string, string>();
+  if (toInsert.length > 0) {
+    const insertRes = await client
+      .from('pet_photos')
+      .insert(toInsert)
+      .select('id, public_url');
+    if (insertRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(insertRes.error, 'تعذر حفظ صور الأليف الجديدة.'),
+      };
+    }
+    if (Array.isArray(insertRes.data)) {
+      for (const row of insertRes.data as Array<{ id?: string; public_url?: string }>) {
+        if (row.id && row.public_url) insertedIdByUrl.set(row.public_url, row.id);
+      }
+    }
+  }
+
+  // Delete photos removed by the user
+  const toDeleteIds = existing
+    .filter((r) => !nextUrlSet.has(r.public_url))
+    .map((r) => r.id);
+  if (toDeleteIds.length > 0) {
+    const delRes = await client
+      .from('pet_photos')
+      .delete()
+      .in('id', toDeleteIds);
+    if (delRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(delRes.error, 'تعذر إزالة الصور القديمة للأليف.'),
+      };
+    }
+  }
+
+  // Update order/kind/label/primary on surviving & newly inserted rows
+  for (const photo of nextPhotos) {
+    const existingRow = existingByUrl.get(photo.public_url);
+    const targetId = existingRow?.id || insertedIdByUrl.get(photo.public_url);
+    if (!targetId) continue;
+    const needsUpdate =
+      !existingRow ||
+      existingRow.sort_order !== photo.sort_order ||
+      existingRow.kind !== photo.kind ||
+      (existingRow.label || '') !== (photo.label || '') ||
+      existingRow.is_primary !== photo.is_primary;
+    if (!needsUpdate) continue;
+    const updRes = await client
+      .from('pet_photos')
+      .update({
+        kind: photo.kind,
+        label: photo.label,
+        sort_order: photo.sort_order,
+        is_primary: photo.is_primary,
+      })
+      .eq('id', targetId);
+    if (updRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(updRes.error, 'تعذر تحديث ترتيب صور الأليف.'),
+      };
+    }
+  }
+
+  return { success: true };
+}
+
+/**
+ * Diff-syncs `public.pet_traits` rows for a pet.
+ */
+async function syncPetTraits(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  petId: string,
+  nextTraitIds: string[]
+): Promise<{ success: boolean; errorMessage?: string }> {
+  const cleanNextIds = Array.from(new Set(nextTraitIds.filter((id) => isValidUuid(id))));
+  const existingRes = await client
+    .from('pet_traits')
+    .select('trait_id')
+    .eq('pet_id', petId);
+
+  if (existingRes.error) {
+    return {
+      success: false,
+      errorMessage: getDbErrorMessage(existingRes.error, 'تعذر قراءة صفات الأليف الحالية.'),
+    };
+  }
+
+  const existingIds = new Set(
+    ((existingRes.data as unknown as Array<{ trait_id?: string }>) || [])
+      .map((r) => r.trait_id)
+      .filter((id): id is string => Boolean(id))
+  );
+  const nextIdSet = new Set(cleanNextIds);
+
+  const toInsert = cleanNextIds
+    .filter((tid) => !existingIds.has(tid))
+    .map((tid) => ({ pet_id: petId, trait_id: tid }));
+  if (toInsert.length > 0) {
+    const insRes = await client.from('pet_traits').insert(toInsert);
+    if (insRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(insRes.error, 'تعذر حفظ صفات شخصية الأليف.'),
+      };
+    }
+  }
+
+  const toDelete = Array.from(existingIds).filter((tid) => !nextIdSet.has(tid));
+  if (toDelete.length > 0) {
+    const delRes = await client
+      .from('pet_traits')
+      .delete()
+      .eq('pet_id', petId)
+      .in('trait_id', toDelete);
+    if (delRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(delRes.error, 'تعذر إزالة صفات شخصية الأليف السابقة.'),
+      };
+    }
+  }
+
+  return { success: true };
+}
+
 async function fetchProfilesMap(userIds: string[]): Promise<Map<string, Partial<DbProfileRow>>> {
   const map = new Map<string, Partial<DbProfileRow>>();
   const client = getSupabaseClient();
@@ -110,7 +361,7 @@ async function fetchProfilesMap(userIds: string[]): Promise<Map<string, Partial<
 
   const { data } = await client
     .from('profiles')
-    .select('id, name, avatar_url, show_phone_in_profile, privacy_mode, city, governorate')
+    .select('id, name, avatar_url, show_phone_in_profile, city_label, area_label, deleted_at')
     .in('id', uniqueIds)
     .is('deleted_at', null);
 
@@ -122,6 +373,92 @@ async function fetchProfilesMap(userIds: string[]): Promise<Map<string, Partial<
     }
   }
   return map;
+}
+
+export interface ListPublicPetListingsParams {
+  status: 'mating' | 'adoption';
+  speciesId?: string | null;
+  gender?: 'male' | 'female' | null;
+  breedId?: string | null;
+  colorFamilyId?: string | null;
+  governorateId?: string | null;
+  cityId?: string | null;
+  vaccinationStatusId?: string | null;
+  healthStatusId?: string | null;
+  adoptionType?: 'individual' | 'group' | null;
+  sortBy?: 'newest' | 'distance' | 'recommended' | null;
+  limit?: number;
+  offset?: number;
+}
+
+/**
+ * Calls the authoritative P2 RPC `public.list_public_pet_listings(...)`.
+ * Enforces owner rule on the server:
+ *   - Unfiltered requests -> `created_at ASC, id ASC` (oldest first).
+ *   - Filtered requests -> preserves caller `sortBy` (`newest` | `distance` | `recommended`).
+ */
+export async function fetchPublicPetListingsInSupabase(
+  params: ListPublicPetListingsParams
+): Promise<SupabaseActionResult<DbPetRow[]>> {
+  if (!isSupabaseConfigured()) {
+    return { success: false, errorMessage: 'Supabase غير مُعد.' };
+  }
+  const client = getSupabaseClient();
+  if (!client) {
+    return { success: false, errorMessage: 'تعذر إنشاء اتصال Supabase.' };
+  }
+
+  try {
+    if (typeof client.rpc === 'function') {
+      const { data, error } = await client.rpc('list_public_pet_listings', {
+        p_status: params.status,
+        p_species_id: params.speciesId ?? null,
+        p_gender: params.gender ?? null,
+        p_breed_id: params.breedId ?? null,
+        p_color_family_id: params.colorFamilyId ?? null,
+        p_governorate_id: params.governorateId ?? null,
+        p_city_id: params.cityId ?? null,
+        p_vaccination_status_id: params.vaccinationStatusId ?? null,
+        p_health_status_id: params.healthStatusId ?? null,
+        p_adoption_type: params.adoptionType ?? null,
+        p_sort_by: params.sortBy ?? null,
+        p_limit: Math.min(Math.max(params.limit ?? 50, 1), 200),
+        p_offset: Math.max(params.offset ?? 0, 0),
+      });
+      if (!error && Array.isArray(data)) {
+        return { success: true, data: data as DbPetRow[] };
+      }
+      if (error) {
+        return {
+          success: false,
+          errorMessage: getDbErrorMessage(error, 'تعذر تحميل الإعلانات العامة.'),
+        };
+      }
+    }
+
+    const { data, error } = await client
+      .from('pets')
+      .select('*')
+      .is('deleted_at', null)
+      .eq('status', params.status)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(Math.min(Math.max(params.limit ?? 50, 1), 200));
+
+    if (error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(error, 'تعذر تحميل الإعلانات العامة.'),
+      };
+    }
+
+    return { success: true, data: (data as unknown as DbPetRow[]) || [] };
+  } catch (err) {
+    return {
+      success: false,
+      errorMessage: getDbErrorMessage(err, 'تعذر تحميل الإعلانات العامة.'),
+    };
+  }
 }
 
 async function fetchAllowedPhonesMap(
@@ -167,6 +504,7 @@ export async function hydrateSupabaseWorkspace(
 
   try {
     const [
+      ownPetsRes,
       petsRes,
       savedRes,
       requestsRes,
@@ -181,9 +519,38 @@ export async function hydrateSupabaseWorkspace(
       client
         .from('pets')
         .select('*')
+        .eq('owner_id', currentUserId)
         .is('deleted_at', null)
-        .order('created_at', { ascending: false })
-        .limit(300),
+        .order('created_at', { ascending: false }),
+      typeof client.rpc === 'function'
+        ? Promise.all([
+            client.rpc('list_public_pet_listings', {
+              p_status: 'mating',
+              p_limit: 200,
+              p_offset: 0,
+            }),
+            client.rpc('list_public_pet_listings', {
+              p_status: 'adoption',
+              p_limit: 200,
+              p_offset: 0,
+            }),
+          ]).then(([matingRpc, adoptionRpc]) => {
+            if (matingRpc.error || adoptionRpc.error) {
+              return { data: null, error: matingRpc.error || adoptionRpc.error };
+            }
+            const combined = [
+              ...(Array.isArray(matingRpc.data) ? matingRpc.data : []),
+              ...(Array.isArray(adoptionRpc.data) ? adoptionRpc.data : []),
+            ];
+            return { data: combined, error: null };
+          })
+        : client
+            .from('pets')
+            .select('*')
+            .is('deleted_at', null)
+            .in('status', ['mating', 'adoption'])
+            .order('created_at', { ascending: true })
+            .limit(300),
       client.from('saved_pets').select('user_id, pet_id, created_at').eq('user_id', currentUserId),
       client
         .from('contact_requests')
@@ -198,7 +565,7 @@ export async function hydrateSupabaseWorkspace(
         .order('last_message_at', { ascending: false })
         .limit(150),
       client
-        .from('conversation_user_state')
+        .from('conversation_participants')
         .select('*')
         .eq('user_id', currentUserId),
       client
@@ -209,7 +576,7 @@ export async function hydrateSupabaseWorkspace(
         .order('created_at', { ascending: false })
         .limit(100),
       client
-        .from('health_records')
+        .from('pet_health_records')
         .select('*')
         .eq('owner_id', currentUserId)
         .is('deleted_at', null)
@@ -232,7 +599,14 @@ export async function hydrateSupabaseWorkspace(
         .order('created_at', { ascending: false }),
     ]);
 
+    // Deferred feature guard: user_custom_stickers does not exist in P1-P4 clean-start schema
+    // while stickers_enabled = false; missing relation must NEVER block workspace hydration.
+    const stickersError = stickersRes.error && !isMissingRelationError(stickersRes.error)
+      ? stickersRes.error
+      : null;
+
     const queryError = [
+      ownPetsRes.error,
       petsRes.error,
       savedRes.error,
       requestsRes.error,
@@ -242,7 +616,7 @@ export async function hydrateSupabaseWorkspace(
       healthRes.error,
       blockedRes.error,
       reportsRes.error,
-      stickersRes.error,
+      stickersError,
     ].find(Boolean);
     if (queryError) {
       return {
@@ -251,7 +625,8 @@ export async function hydrateSupabaseWorkspace(
       };
     }
 
-    const petRows = (petsRes.data as unknown as DbPetRow[]) || [];
+    const ownPetRows = (ownPetsRes.data as unknown as DbPetRow[]) || [];
+    const publicPetRows = (petsRes.data as unknown as DbPetRow[]) || [];
     const requestRows = (requestsRes.data as unknown as DbContactRequestRow[]) || [];
     const convRows = (convRes.data as unknown as DbConversationRow[]) || [];
     const convStateRows = (convStateRes.data as unknown as DbConversationUserStateRow[]) || [];
@@ -260,27 +635,137 @@ export async function hydrateSupabaseWorkspace(
     const healthRows = (healthRes.data as unknown as DbHealthRecordRow[]) || [];
     const blockedRows = (blockedRes.data as unknown as DbBlockedUserRow[]) || [];
     const reportRows = (reportsRes.data as unknown as DbReportRow[]) || [];
-    const stickerRows = (stickersRes.data as unknown as DbUserCustomStickerRow[]) || [];
+    const stickerRows = stickersRes.error
+      ? []
+      : (stickersRes.data as unknown as DbUserCustomStickerRow[]) || [];
 
+    const mergedPetMap = new Map<string, DbPetRow>();
+    for (const p of ownPetRows) {
+      if (p?.id) mergedPetMap.set(p.id, p);
+    }
+    for (const p of publicPetRows) {
+      if (p?.id && !mergedPetMap.has(p.id)) {
+        mergedPetMap.set(p.id, p);
+      }
+    }
+
+    const referencedPetIds = new Set<string>();
+    for (const req of requestRows) {
+      if (req.receiver_pet_id && !mergedPetMap.has(req.receiver_pet_id)) {
+        referencedPetIds.add(req.receiver_pet_id);
+      }
+      if (req.sender_pet_id && !mergedPetMap.has(req.sender_pet_id)) {
+        referencedPetIds.add(req.sender_pet_id);
+      }
+    }
+    for (const conv of convRows) {
+      if (conv.pet_id && !mergedPetMap.has(conv.pet_id)) {
+        referencedPetIds.add(conv.pet_id);
+      }
+    }
+
+    if (referencedPetIds.size > 0) {
+      const refPetsRes = await client
+        .from('pets')
+        .select('*')
+        .in('id', Array.from(referencedPetIds).slice(0, 150))
+        .is('deleted_at', null);
+      if (!refPetsRes.error && Array.isArray(refPetsRes.data)) {
+        for (const p of refPetsRes.data as unknown as DbPetRow[]) {
+          if (p?.id && !mergedPetMap.has(p.id)) {
+            mergedPetMap.set(p.id, p);
+          }
+        }
+      }
+    }
+
+    const catalogs = await loadFoundationCatalogs();
+    if (!catalogs) {
+      return {
+        success: false,
+        errorMessage: 'تعذر تحميل البيانات المرجعية من قاعدة البيانات.',
+      };
+    }
+
+    const petRows = Array.from(mergedPetMap.values());
+    const allPetIds = petRows.map((p) => p.id);
     const groupPetIds = petRows
       .filter((p) => p.status === 'adoption' && p.adoption_type === 'group')
       .map((p) => p.id);
 
-    let groupMemberRows: DbGroupAdoptionMemberRow[] = [];
-    if (groupPetIds.length > 0) {
-      const gmRes = await client
-        .from('group_adoption_members')
-        .select('*')
-        .in('group_pet_id', groupPetIds)
-        .is('deleted_at', null)
-        .order('sort_order', { ascending: true });
-      if (gmRes.error) {
-        return {
-          success: false,
-          errorMessage: getDbErrorMessage(gmRes.error, 'تعذر تحميل بيانات التبني الجماعي من الخادم.'),
-        };
-      }
-      groupMemberRows = (gmRes.data as unknown as DbGroupAdoptionMemberRow[]) || [];
+    const [petPhotosRes, petTraitsRes, groupMembersRes] = await Promise.all([
+      fetchTableRowsByInBatches<DbPetPhotoRow>(allPetIds, async (batch) =>
+        client
+          .from('pet_photos')
+          .select('*')
+          .in('pet_id', batch)
+          .order('sort_order', { ascending: true })
+      ),
+      fetchTableRowsByInBatches<DbPetTraitRow>(allPetIds, async (batch) =>
+        client.from('pet_traits').select('pet_id, trait_id').in('pet_id', batch)
+      ),
+      fetchTableRowsByInBatches<DbGroupAdoptionMemberRow>(groupPetIds, async (batch) =>
+        client
+          .from('group_adoption_members')
+          .select('*')
+          .in('group_pet_id', batch)
+          .is('deleted_at', null)
+          .order('sort_order', { ascending: true })
+      ),
+    ]);
+
+    if (petPhotosRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(petPhotosRes.error, 'تعذر تحميل صور الحيوانات من الخادم.'),
+      };
+    }
+    if (petTraitsRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(petTraitsRes.error, 'تعذر تحميل صفات الحيوانات من الخادم.'),
+      };
+    }
+    if (groupMembersRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(groupMembersRes.error, 'تعذر تحميل بيانات التبني الجماعي من الخادم.'),
+      };
+    }
+
+    const groupMemberRows = groupMembersRes.rows;
+    const memberTraitsRes = await fetchTableRowsByInBatches<DbGroupAdoptionMemberTraitRow>(
+      groupMemberRows.map((m) => m.id),
+      async (batch) =>
+        client
+          .from('group_adoption_member_traits')
+          .select('member_id, trait_id')
+          .in('member_id', batch)
+    );
+    if (memberTraitsRes.error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(
+          memberTraitsRes.error,
+          'تعذر تحميل صفات حيوانات المجموعة من الخادم.'
+        ),
+      };
+    }
+
+    const photosByPetId = new Map<string, DbPetPhotoRow[]>();
+    for (const ph of petPhotosRes.rows) {
+      if (!ph?.pet_id) continue;
+      const list = photosByPetId.get(ph.pet_id) || [];
+      list.push(ph);
+      photosByPetId.set(ph.pet_id, list);
+    }
+
+    const traitIdsByPetId = new Map<string, string[]>();
+    for (const pt of petTraitsRes.rows) {
+      if (!pt?.pet_id || !pt?.trait_id) continue;
+      const list = traitIdsByPetId.get(pt.pet_id) || [];
+      list.push(pt.trait_id);
+      traitIdsByPetId.set(pt.pet_id, list);
     }
 
     const groupMembersByPetId = new Map<string, DbGroupAdoptionMemberRow[]>();
@@ -290,15 +775,23 @@ export async function hydrateSupabaseWorkspace(
       groupMembersByPetId.set(gm.group_pet_id, list);
     }
 
+    const memberTraitsByMemberId = new Map<string, string[]>();
+    for (const mt of memberTraitsRes.rows) {
+      if (!mt?.member_id || !mt?.trait_id) continue;
+      const list = memberTraitsByMemberId.get(mt.member_id) || [];
+      list.push(mt.trait_id);
+      memberTraitsByMemberId.set(mt.member_id, list);
+    }
+
     const userIdsToFetch = new Set<string>([currentUserId]);
     petRows.forEach((p) => userIdsToFetch.add(p.owner_id));
     requestRows.forEach((r) => {
-      userIdsToFetch.add(r.sender_id);
-      userIdsToFetch.add(r.receiver_id);
+      if (r.sender_id) userIdsToFetch.add(r.sender_id);
+      if (r.receiver_id) userIdsToFetch.add(r.receiver_id);
     });
     convRows.forEach((c) => {
-      userIdsToFetch.add(c.user_a_id);
-      userIdsToFetch.add(c.user_b_id);
+      if (c.user_a_id) userIdsToFetch.add(c.user_a_id);
+      if (c.user_b_id) userIdsToFetch.add(c.user_b_id);
     });
 
     const profilesMap = await fetchProfilesMap(Array.from(userIdsToFetch));
@@ -312,9 +805,13 @@ export async function hydrateSupabaseWorkspace(
 
     for (const row of petRows) {
       const mapped = mapDbPetToModel(row, {
+        catalogs,
         ownerProfile: profilesMap.get(row.owner_id) || null,
         ownerPhone: phonesMap.get(row.owner_id) || null,
+        photos: photosByPetId.get(row.id) || [],
+        traitIds: traitIdsByPetId.get(row.id) || [],
         groupMembers: groupMembersByPetId.get(row.id) || [],
+        memberTraitsByMemberId,
       });
       allPetsMap.set(mapped.id, mapped);
 
@@ -343,15 +840,24 @@ export async function hydrateSupabaseWorkspace(
 
     const messagesByConvId = new Map<string, DbMessageRow[]>();
     if (visibleConvRows.length > 0) {
-      const msgRes = await client
+      const msgBaseQuery = client
         .from('messages')
         .select('*')
         .in(
           'conversation_id',
           visibleConvRows.map((c) => c.id)
         )
-        .order('created_at', { ascending: true })
-        .limit(1200);
+        .order('created_at', { ascending: false }) as unknown as {
+        order?: (col: string, opts: { ascending: boolean }) => {
+          limit: (n: number) => Promise<{ data: unknown; error: unknown }>;
+        };
+        limit: (n: number) => Promise<{ data: unknown; error: unknown }>;
+      };
+      const orderedMsgQuery =
+        typeof msgBaseQuery.order === 'function'
+          ? msgBaseQuery.order('id', { ascending: false })
+          : msgBaseQuery;
+      const msgRes = await orderedMsgQuery.limit(1200);
       if (msgRes.error) {
         return {
           success: false,
@@ -364,28 +870,49 @@ export async function hydrateSupabaseWorkspace(
         arr.push(m);
         messagesByConvId.set(m.conversation_id, arr);
       }
+      for (const [, arr] of messagesByConvId) {
+        arr.sort((a, b) => {
+          const timeDiff = Date.parse(a.created_at) - Date.parse(b.created_at);
+          if (timeDiff !== 0) return timeDiff;
+          return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+        });
+      }
     }
 
+    const allMediaMessageIds: string[] = [];
+    for (const arr of messagesByConvId.values()) {
+      for (const m of arr) {
+        if (!m.deleted_at && m.type !== 'text') {
+          allMediaMessageIds.push(m.id);
+        }
+      }
+    }
+    const attachmentsByMessageId = await fetchMessageAttachmentsMap(allMediaMessageIds);
+
     const conversations: Conversation[] = visibleConvRows.map((row) => {
-      const otherId = row.user_a_id === currentUserId ? row.user_b_id : row.user_a_id;
+      const otherId =
+        (row.user_a_id === currentUserId ? row.user_b_id : row.user_a_id) || '';
       const mappedConv = mapDbConversationToModel(row, currentUserId, {
         userState: convStateMap.get(row.id) || null,
-        otherUserProfile: profilesMap.get(otherId) || null,
-        otherUserPhone: phonesMap.get(otherId) || null,
+        otherUserProfile: otherId ? profilesMap.get(otherId) || null : null,
+        otherUserPhone: otherId ? phonesMap.get(otherId) || null : null,
         pet: row.pet_id ? allPetsMap.get(row.pet_id) || null : null,
         messages: messagesByConvId.get(row.id) || [],
+        attachmentsByMessageId,
       });
-      // Populate senderName for non-system messages nicely
+      // Populate senderName cleanly, preserving 'مستخدم غير متاح' for deleted participants
       const otherName = mappedConv.otherUserName;
       mappedConv.messages = mappedConv.messages.map((m) =>
         m.senderId === 'system'
           ? m
-          : {
-              ...m,
-              senderName: m.isFromUser
-                ? profilesMap.get(currentUserId)?.name || 'أنت'
-                : otherName,
-            }
+          : m.senderIsDeleted || m.senderId === 'deleted'
+            ? { ...m, senderName: DELETED_USER_DISPLAY_NAME }
+            : {
+                ...m,
+                senderName: m.isFromUser
+                  ? profilesMap.get(currentUserId)?.name || 'أنت'
+                  : otherName,
+              }
       );
       return mappedConv;
     });
@@ -431,7 +958,7 @@ export async function hydrateSupabaseWorkspace(
 export async function upsertPetInSupabase(
   pet: Pet,
   ownerId: string,
-  opts?: { legacyId?: string }
+  opts?: { catalogs?: FoundationCatalogs }
 ): Promise<SupabaseActionResult<Pet>> {
   const client = getSupabaseClient();
   const uid = resolveCurrentUserIdSync(ownerId);
@@ -452,10 +979,18 @@ export async function upsertPetInSupabase(
   }
 
   try {
+    const catalogs = opts?.catalogs || (await loadFoundationCatalogs());
+    if (!catalogs) {
+      return {
+        success: false,
+        errorMessage: 'تعذر تحميل البيانات المرجعية من قاعدة البيانات لحفظ الأليف.',
+      };
+    }
+
     const petId = isValidUuid(pet.id) ? pet.id : generateUuid();
     const payload = {
       id: petId,
-      ...mapPetToDbPayload(pet, uid, opts?.legacyId),
+      ...mapPetToDbPayload(pet, uid, catalogs),
     };
 
     const { data, error } = await client
@@ -469,6 +1004,18 @@ export async function upsertPetInSupabase(
         success: false,
         errorMessage: getDbErrorMessage(error, 'تعذر حفظ بيانات الأليف في قاعدة البيانات.'),
       };
+    }
+
+    const photoInserts = buildPetPhotoInsertsForPet(petId, pet);
+    const photosSyncRes = await syncParentPetPhotos(client, petId, photoInserts);
+    if (!photosSyncRes.success) {
+      return { success: false, errorMessage: photosSyncRes.errorMessage };
+    }
+
+    const traitIds = resolveTraitIds(catalogs, pet.personality);
+    const traitsSyncRes = await syncPetTraits(client, petId, traitIds);
+    if (!traitsSyncRes.success) {
+      return { success: false, errorMessage: traitsSyncRes.errorMessage };
     }
 
     const row = data as unknown as DbPetRow;
@@ -540,6 +1087,7 @@ export async function saveGroupAdoptionInSupabase(params: {
   updatedMemberPets: Pet[];
   revertedMemberPets: Pet[];
   ownerId: string;
+  catalogs?: FoundationCatalogs;
 }): Promise<SupabaseActionResult<Pet>> {
   const client = getSupabaseClient();
   const uid = resolveCurrentUserIdSync(params.ownerId);
@@ -564,10 +1112,24 @@ export async function saveGroupAdoptionInSupabase(params: {
   }
 
   try {
+    const catalogs = params.catalogs || (await loadFoundationCatalogs());
+    if (!catalogs) {
+      return {
+        success: false,
+        errorMessage: 'تعذر تحميل البيانات المرجعية من قاعدة البيانات لحفظ التبني الجماعي.',
+      };
+    }
+
     const groupId = isValidUuid(params.groupPet.id) ? params.groupPet.id : generateUuid();
+    const normalizedGroupPet: Pet = {
+      ...params.groupPet,
+      status: 'adoption',
+      adoptionType: 'group',
+      groupMembers: params.members,
+    };
     const groupPayload = {
       id: groupId,
-      ...mapPetToDbPayload({ ...params.groupPet, status: 'adoption', adoptionType: 'group' }, uid),
+      ...mapPetToDbPayload(normalizedGroupPet, uid, catalogs),
     };
 
     // 1. Upsert parent group pet listing first (required by validate_group_adoption_member trigger)
@@ -581,10 +1143,25 @@ export async function saveGroupAdoptionInSupabase(params: {
       };
     }
 
-    // 2. Sync updated and reverted member pets in public.pets
+    // 1b. Sync collective parent photos & group traits
+    const collectivePhotoInserts = buildPetPhotoInsertsForPet(groupId, normalizedGroupPet);
+    const parentPhotosRes = await syncParentPetPhotos(client, groupId, collectivePhotoInserts);
+    if (!parentPhotosRes.success) {
+      return { success: false, errorMessage: parentPhotosRes.errorMessage };
+    }
+    const parentTraitsRes = await syncPetTraits(
+      client,
+      groupId,
+      resolveTraitIds(catalogs, normalizedGroupPet.personality)
+    );
+    if (!parentTraitsRes.success) {
+      return { success: false, errorMessage: parentTraitsRes.errorMessage };
+    }
+
+    // 2. Sync updated and reverted member pets in public.pets + their photos & traits
     for (const memberPet of [...params.updatedMemberPets, ...params.revertedMemberPets]) {
       if (!isValidUuid(memberPet.id)) continue;
-      const pPayload = mapPetToDbPayload(memberPet, uid);
+      const pPayload = mapPetToDbPayload(memberPet, uid, catalogs);
       const { error: memberPetErr } = await client
         .from('pets')
         .update(pPayload)
@@ -596,9 +1173,39 @@ export async function saveGroupAdoptionInSupabase(params: {
           errorMessage: getDbErrorMessage(memberPetErr, 'تعذر تحديث بيانات الحيوانات المرتبطة بالمجموعة.'),
         };
       }
+      const mpPhotosRes = await syncParentPetPhotos(
+        client,
+        memberPet.id,
+        buildPetPhotoInsertsForPet(memberPet.id, memberPet)
+      );
+      if (!mpPhotosRes.success) {
+        return { success: false, errorMessage: mpPhotosRes.errorMessage };
+      }
+      const mpTraitsRes = await syncPetTraits(
+        client,
+        memberPet.id,
+        resolveTraitIds(catalogs, memberPet.personality)
+      );
+      if (!mpTraitsRes.success) {
+        return { success: false, errorMessage: mpTraitsRes.errorMessage };
+      }
     }
 
-    // 3. Soft-delete existing active group_adoption_members rows for this group
+    // 3. Snapshot previous active member IDs so we can restore them if fresh insert fails
+    const prevMembersRes = await client
+      .from('group_adoption_members')
+      .select('id')
+      .eq('group_pet_id', groupId)
+      .eq('owner_id', uid)
+      .is('deleted_at', null);
+    const prevMemberIds =
+      !prevMembersRes.error && Array.isArray(prevMembersRes.data)
+        ? (prevMembersRes.data as Array<{ id?: string }>)
+            .map((r) => r.id)
+            .filter((id): id is string => Boolean(id))
+        : [];
+
+    // 3b. Soft-delete existing active members (required before re-inserting same linked_pet_id due to uq_gam_group_linked_pet_active)
     const { error: clearMembersErr } = await client
       .from('group_adoption_members')
       .update({ deleted_at: new Date().toISOString() })
@@ -612,24 +1219,102 @@ export async function saveGroupAdoptionInSupabase(params: {
       };
     }
 
-    // 4. Insert fresh active group_adoption_members rows
-    const memberInserts = params.members.map((m, idx) =>
-      mapGroupMemberToDbInsert(
+    const restorePreviousMembers = async () => {
+      if (prevMemberIds.length === 0) return;
+      try {
+        await client
+          .from('group_adoption_members')
+          .update({ deleted_at: null })
+          .in('id', prevMemberIds)
+          .eq('owner_id', uid);
+      } catch {
+        // Best-effort restore
+      }
+    };
+
+    // 4. Insert fresh active group_adoption_members + their traits & individual pet_photos
+    const preparedMembers = params.members.map((m, idx) => {
+      const memberId = generateUuid();
+      const mapped = mapGroupMemberToDbInsert(
         m,
         groupId,
         uid,
         idx,
-        isValidUuid(m.petId) ? m.petId : null
-      )
-    );
-    const { error: membersErr } = await client
-      .from('group_adoption_members')
-      .insert(memberInserts);
-    if (membersErr) {
+        catalogs,
+        isValidUuid(m.petId) && m.petId !== groupId ? m.petId : null
+      );
       return {
-        success: false,
-        errorMessage: getDbErrorMessage(membersErr, 'تعذر حفظ حيوانات المجموعة.'),
+        memberId,
+        source: m,
+        insertRow: { id: memberId, ...mapped.row },
+        traitIds: mapped.traitIds,
       };
+    });
+
+    if (preparedMembers.length > 0) {
+      const { error: membersErr } = await client
+        .from('group_adoption_members')
+        .insert(preparedMembers.map((p) => p.insertRow));
+      if (membersErr) {
+        await restorePreviousMembers();
+        return {
+          success: false,
+          errorMessage: getDbErrorMessage(membersErr, 'تعذر حفظ حيوانات المجموعة.'),
+        };
+      }
+
+      const rollbackInsertedMembers = async () => {
+        try {
+          await client
+            .from('group_adoption_members')
+            .update({ deleted_at: new Date().toISOString() })
+            .in(
+              'id',
+              preparedMembers.map((p) => p.memberId)
+            )
+            .eq('owner_id', uid);
+        } catch {
+          // Best-effort cleanup
+        }
+        await restorePreviousMembers();
+      };
+
+      const memberTraitInserts: DbGroupAdoptionMemberTraitRow[] = [];
+      const memberPhotoInserts: DbPetPhotoInsert[] = [];
+      for (const prep of preparedMembers) {
+        for (const tid of prep.traitIds) {
+          memberTraitInserts.push({ member_id: prep.memberId, trait_id: tid });
+        }
+        memberPhotoInserts.push(
+          ...buildPetPhotoInsertsForGroupMember(groupId, prep.memberId, prep.source)
+        );
+      }
+
+      if (memberTraitInserts.length > 0) {
+        const { error: mtErr } = await client
+          .from('group_adoption_member_traits')
+          .insert(memberTraitInserts);
+        if (mtErr) {
+          await rollbackInsertedMembers();
+          return {
+            success: false,
+            errorMessage: getDbErrorMessage(mtErr, 'تعذر حفظ صفات حيوانات المجموعة.'),
+          };
+        }
+      }
+
+      if (memberPhotoInserts.length > 0) {
+        const { error: mpErr } = await client
+          .from('pet_photos')
+          .insert(memberPhotoInserts);
+        if (mpErr) {
+          await rollbackInsertedMembers();
+          return {
+            success: false,
+            errorMessage: getDbErrorMessage(mpErr, 'تعذر حفظ صور حيوانات المجموعة.'),
+          };
+        }
+      }
     }
 
     return {
@@ -652,6 +1337,7 @@ export async function removeGroupAdoptionInSupabase(params: {
   groupPetId: string;
   ownerId: string;
   updatedPets: Pet[];
+  catalogs?: FoundationCatalogs;
 }): Promise<SupabaseActionResult> {
   const client = getSupabaseClient();
   const uid = resolveCurrentUserIdSync(params.ownerId);
@@ -660,6 +1346,18 @@ export async function removeGroupAdoptionInSupabase(params: {
   }
 
   try {
+    const validUpdatedPets = params.updatedPets.filter((p) => isValidUuid(p.id));
+    const catalogs =
+      validUpdatedPets.length > 0
+        ? params.catalogs || (await loadFoundationCatalogs())
+        : null;
+    if (validUpdatedPets.length > 0 && !catalogs) {
+      return {
+        success: false,
+        errorMessage: 'تعذر تحميل البيانات المرجعية لتحديث الحيوانات الفردية.',
+      };
+    }
+
     const nowIso = new Date().toISOString();
     // 1. Soft-delete group_adoption_members first
     const { error: membersErr } = await client
@@ -678,7 +1376,14 @@ export async function removeGroupAdoptionInSupabase(params: {
     // 2. Soft-delete group parent listing
     const { error: groupErr } = await client
       .from('pets')
-      .update({ deleted_at: nowIso, status: 'not_available', adoption_type: null })
+      .update({
+        deleted_at: nowIso,
+        status: 'not_available',
+        adoption_type: null,
+        also_listed_individually: false,
+        group_count: null,
+        must_adopt_together: false,
+      })
       .eq('id', params.groupPetId)
       .eq('owner_id', uid);
     if (groupErr) {
@@ -688,19 +1393,39 @@ export async function removeGroupAdoptionInSupabase(params: {
       };
     }
 
-    // 3. Update affected individual pets
-    for (const pet of params.updatedPets) {
-      if (!isValidUuid(pet.id)) continue;
-      const { error: petErr } = await client
-        .from('pets')
-        .update(mapPetToDbPayload(pet, uid))
-        .eq('id', pet.id)
-        .eq('owner_id', uid);
-      if (petErr) {
-        return {
-          success: false,
-          errorMessage: getDbErrorMessage(petErr, 'تعذر تحديث حالة الحيوانات الفردية بعد إيقاف المجموعة.'),
-        };
+    // 3. Update affected individual pets with canonical P2 payload
+    if (catalogs) {
+      for (const pet of validUpdatedPets) {
+        const { error: petErr } = await client
+          .from('pets')
+          .update(mapPetToDbPayload(pet, uid, catalogs))
+          .eq('id', pet.id)
+          .eq('owner_id', uid);
+        if (petErr) {
+          return {
+            success: false,
+            errorMessage: getDbErrorMessage(
+              petErr,
+              'تعذر تحديث حالة الحيوانات الفردية بعد إيقاف المجموعة.'
+            ),
+          };
+        }
+        const photosRes = await syncParentPetPhotos(
+          client,
+          pet.id,
+          buildPetPhotoInsertsForPet(pet.id, pet)
+        );
+        if (!photosRes.success) {
+          return { success: false, errorMessage: photosRes.errorMessage };
+        }
+        const traitsRes = await syncPetTraits(
+          client,
+          pet.id,
+          resolveTraitIds(catalogs, pet.personality)
+        );
+        if (!traitsRes.success) {
+          return { success: false, errorMessage: traitsRes.errorMessage };
+        }
       }
     }
 
@@ -917,12 +1642,12 @@ export async function markConversationWelcomeCelebratedInSupabase(
   if (!client || !isValidUuid(conversationId) || !isValidUuid(userId)) return;
   try {
     await client
-      .from('conversation_user_state')
+      .from('conversation_participants')
       .update({ welcome_celebrated: true })
       .eq('conversation_id', conversationId)
       .eq('user_id', userId);
   } catch {
-    // Ignore if migration 006 column not applied yet or offline
+    // Non-fatal if offline or transient network error
   }
 }
 
@@ -932,64 +1657,7 @@ export async function sendMessageInSupabase(params: {
   senderId: string;
   message: ChatMessage;
 }): Promise<SupabaseActionResult<ChatMessage>> {
-  const client = getSupabaseClient();
-  if (
-    !client ||
-    !isValidUuid(params.conversationId) ||
-    !isValidUuid(params.senderId)
-  ) {
-    return { success: false, errorMessage: 'بيانات المحادثة غير صالحة.' };
-  }
-
-  try {
-    const msgId = params.id && isValidUuid(params.id) ? params.id : generateUuid();
-    const { data, error } = await client
-      .from('messages')
-      .insert({
-        id: msgId,
-        conversation_id: params.conversationId,
-        sender_id: params.senderId,
-        is_system: false,
-        type: params.message.type || 'text',
-        text: params.message.text ?? null,
-        file_url: params.message.fileUrl ?? null,
-        file_name: params.message.fileName ?? null,
-        file_size: params.message.fileSize ?? null,
-        audio_duration:
-          typeof params.message.audioDuration === 'number'
-            ? Math.max(0, Math.round(params.message.audioDuration))
-            : null,
-        sticker_url: params.message.stickerUrl ?? null,
-        sticker_emoji: params.message.stickerEmoji ?? null,
-        sticker_title: params.message.stickerTitle ?? null,
-        status: 'sent',
-      })
-      .select('*')
-      .single();
-
-    if (error || !data) {
-      return {
-        success: false,
-        errorMessage: getDbErrorMessage(error, 'تعذر إرسال الرسالة.'),
-      };
-    }
-
-    const row = data as unknown as DbMessageRow;
-    return {
-      success: true,
-      data: {
-        ...params.message,
-        id: row.id,
-        timestamp: formatArabicClock(row.created_at),
-        status: row.status,
-      },
-    };
-  } catch (err) {
-    return {
-      success: false,
-      errorMessage: getDbErrorMessage(err, 'تعذر إرسال الرسالة.'),
-    };
-  }
+  return sendExtendedChatMessageInSupabase(params);
 }
 
 export async function markConversationReadInSupabase(conversationId: string): Promise<void> {
@@ -1021,7 +1689,7 @@ export async function setConversationPinnedInSupabase(
   if (!client || !isValidUuid(conversationId) || !isValidUuid(userId)) return;
   try {
     await client
-      .from('conversation_user_state')
+      .from('conversation_participants')
       .update({
         is_pinned: pinned,
         pinned_at: pinned ? new Date().toISOString() : null,
@@ -1079,7 +1747,7 @@ export async function addHealthRecordInSupabase(
   try {
     const id = generateUuid();
     const { data, error } = await client
-      .from('health_records')
+      .from('pet_health_records')
       .insert({ id, ...mapHealthRecordToDbPayload(record, ownerId) })
       .select('*')
       .single();
@@ -1131,9 +1799,7 @@ export async function syncBlockInSupabase(
       const { error } = await client.from('blocked_users').insert({
         blocker_id: blockerId,
         blocked_id: entry.userId,
-        blocked_user_name: entry.userName || null,
-        blocked_user_avatar: entry.userAvatar || null,
-        pet_name: entry.petName || null,
+        pet_name_context: entry.petName || null,
       });
       if (error) {
         const errCode = String((error as { code?: unknown }).code || '').trim();
@@ -1282,73 +1948,48 @@ export async function createReportInSupabase(
     return { success: false, errorMessage: 'بيانات البلاغ غير مكتملة.' };
   }
   try {
+    const catalogs = await loadFoundationCatalogs();
+    const resolvedReasonId =
+      resolveReportReasonId(catalogs, report.reason, report.targetType) ||
+      resolveReportReasonId(catalogs, report.reasonLabel, report.targetType) ||
+      resolveReportReasonId(catalogs, 'other', report.targetType);
+    if (!resolvedReasonId) {
+      return {
+        success: false,
+        errorMessage: 'تعذر تحديد سبب البلاغ من إعدادات قاعدة البيانات.',
+      };
+    }
+
     const reportId = isValidUuid(report.id) ? report.id : generateUuid();
-    const basePayload = {
+    const extendedPayload: Record<string, unknown> = {
       id: reportId,
       reporter_id: reporterId,
       target_user_id: report.targetUserId,
-      target_user_name: report.targetUserName,
+      target_user_name_snapshot: (report.targetUserName || '').trim(),
       target_type: report.targetType,
       pet_id: report.petId && isValidUuid(report.petId) ? report.petId : null,
-      pet_name: report.petName || null,
       conversation_id:
         report.conversationId && isValidUuid(report.conversationId)
           ? report.conversationId
           : null,
-      reason: report.reason,
-      reason_label: report.reasonLabel,
+      reason_id: resolvedReasonId,
       details: report.details || '',
       status: 'pending_review',
-      reviewed_by: null,
-      admin_notes: null,
     };
-
-    const extendedPayload: Record<string, unknown> = {
-      ...basePayload,
-    };
-    if (report.attachmentPath) {
-      extendedPayload.attachment_path = report.attachmentPath;
+    const cleanAttachmentPath = (report.attachmentPath || '').trim();
+    if (cleanAttachmentPath) {
+      extendedPayload.attachment_bucket = 'report-attachments';
+      extendedPayload.attachment_path = cleanAttachmentPath;
     }
     if (report.reportedMessageId && isValidUuid(report.reportedMessageId)) {
       extendedPayload.reported_message_id = report.reportedMessageId;
     }
 
-    let { data, error } = await client
+    const { data, error } = await client
       .from('reports')
       .insert(extendedPayload)
       .select('*')
       .single();
-
-    if (error) {
-      const errCode = String((error as { code?: unknown }).code || '').trim();
-      const errMsg = String((error as { message?: unknown }).message || '').toLowerCase();
-      const needsLegacyFallback =
-        errCode === '42703' ||
-        errCode === 'PGRST204' ||
-        errMsg.includes('attachment_path') ||
-        errMsg.includes('reported_message_id') ||
-        errMsg.includes('target_type') ||
-        errMsg.includes('check constraint');
-
-      if (needsLegacyFallback) {
-        const legacyTargetType: 'pet' | 'chat' | 'request' =
-          report.targetType === 'chat' || report.targetType === 'message'
-            ? 'chat'
-            : report.targetType === 'request'
-              ? 'request'
-              : 'pet';
-        const retry = await client
-          .from('reports')
-          .insert({
-            ...basePayload,
-            target_type: legacyTargetType,
-          })
-          .select('*')
-          .single();
-        data = retry.data;
-        error = retry.error;
-      }
-    }
 
     if (error || !data) {
       const rawMsg = String((error as { message?: string } | null)?.message || '').toLowerCase();
@@ -1420,31 +2061,34 @@ export async function submitSupportMessageToSupabase(input: {
   }
 
   try {
-    const payload = mapContactFormToSupportInsert(input);
-    let { data, error } = await client
+    const catalogs = await loadFoundationCatalogs();
+    const resolvedCategoryId = resolveSupportCategoryId(catalogs, input.category);
+    if (!resolvedCategoryId) {
+      return {
+        success: false,
+        errorMessage: 'تعذر تحديد تصنيف رسالة الدعم من إعدادات قاعدة البيانات.',
+      };
+    }
+
+    const legacyMapped = mapContactFormToSupportInsert(input);
+    const payload: Record<string, unknown> = {
+      user_id: legacyMapped.user_id,
+      category_id: resolvedCategoryId,
+      sender_name: legacyMapped.sender_name,
+      reply_email: legacyMapped.sender_email,
+      sender_phone: legacyMapped.sender_phone,
+      subject: legacyMapped.subject,
+      message: legacyMapped.message,
+    };
+    if (legacyMapped.attachment_path) {
+      payload.attachment_bucket = 'support-attachments';
+      payload.attachment_path = legacyMapped.attachment_path;
+    }
+    const { data, error } = await client
       .from('support_messages')
       .insert(payload)
       .select('id')
       .single();
-
-    if (error && (payload.category || payload.attachment_path !== undefined)) {
-      const errMsg = String(error.message || '').toLowerCase();
-      if (
-        error.code === '42703' ||
-        error.code === 'PGRST204' ||
-        errMsg.includes('category') ||
-        errMsg.includes('attachment_path')
-      ) {
-        const { category: _cat, attachment_path: _att, ...legacyPayload } = payload;
-        const retry = await client
-          .from('support_messages')
-          .insert(legacyPayload)
-          .select('id')
-          .single();
-        data = retry.data;
-        error = retry.error;
-      }
-    }
 
     if (error || !data) {
       const rawMsg = String((error as { message?: string } | null)?.message || '').toLowerCase();
@@ -1520,6 +2164,12 @@ export async function addCustomStickerInSupabase(params: {
       .single();
 
     if (error || !data) {
+      if (isMissingRelationError(error)) {
+        return {
+          success: false,
+          errorMessage: 'ميزة الملصقات المخصصة غير مفعّلة حاليًا.',
+        };
+      }
       return {
         success: false,
         errorMessage: getDbErrorMessage(error, 'تعذر حفظ الملصق المخصص.'),
@@ -1553,6 +2203,12 @@ export async function deleteCustomStickerInSupabase(
       .eq('id', stickerId)
       .eq('user_id', userId);
     if (error) {
+      if (isMissingRelationError(error)) {
+        return {
+          success: false,
+          errorMessage: 'ميزة الملصقات المخصصة غير مفعّلة حاليًا.',
+        };
+      }
       return { success: false, errorMessage: getDbErrorMessage(error, 'تعذر حذف الملصق.') };
     }
     return { success: true };
@@ -1561,14 +2217,30 @@ export async function deleteCustomStickerInSupabase(
   }
 }
 
+export interface ConversationMessageCursor {
+  createdAt: string;
+  id: string;
+}
+
+export interface FetchConversationMessagesResult extends SupabaseActionResult<ChatMessage[]> {
+  hasMore?: boolean;
+  oldestCreatedAt?: string | null;
+  oldestCursor?: ConversationMessageCursor | null;
+}
+
+const SAFE_CURSOR_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+
 export async function fetchConversationMessagesInSupabase(
   conversationId: string,
   currentUserId: string,
   options?: {
     otherUserName?: string;
     currentUserName?: string;
+    limit?: number;
+    beforeCursor?: ConversationMessageCursor | null;
+    beforeCreatedAt?: string;
   }
-): Promise<SupabaseActionResult<ChatMessage[]>> {
+): Promise<FetchConversationMessagesResult> {
   if (!isSupabaseConfigured()) {
     return { success: false, errorMessage: 'Supabase غير مُعد.' };
   }
@@ -1577,20 +2249,65 @@ export async function fetchConversationMessagesInSupabase(
     return { success: false, errorMessage: 'بيانات المحادثة غير صالحة.' };
   }
 
+  const pageSize = Math.min(Math.max(Number(options?.limit) || 100, 1), 400);
+  const fetchLimit = pageSize + 1;
+
   try {
+    let msgQuery = client
+      .from('messages')
+      .select('*')
+      .eq('conversation_id', conversationId);
+
+    const rawBeforeCursor = options?.beforeCursor;
+    const hasValidCompositeCursor = Boolean(
+      rawBeforeCursor &&
+        typeof rawBeforeCursor.createdAt === 'string' &&
+        !Number.isNaN(Date.parse(rawBeforeCursor.createdAt)) &&
+        typeof rawBeforeCursor.id === 'string' &&
+        SAFE_CURSOR_ID_REGEX.test(rawBeforeCursor.id.trim())
+    );
+
+    if (hasValidCompositeCursor && rawBeforeCursor) {
+      const cleanCreatedAt = rawBeforeCursor.createdAt.trim();
+      const cleanId = rawBeforeCursor.id.trim();
+      if (typeof (msgQuery as { or?: unknown }).or === 'function') {
+        // PostgREST composite cursor: (created_at, id) < (cursor.createdAt, cursor.id)
+        msgQuery = (msgQuery as unknown as {
+          or: (filter: string) => typeof msgQuery;
+        }).or(
+          `created_at.lt.${cleanCreatedAt},and(created_at.eq.${cleanCreatedAt},id.lt.${cleanId})`
+        );
+      } else if (typeof (msgQuery as { lt?: unknown }).lt === 'function') {
+        msgQuery = (msgQuery as unknown as {
+          lt: (col: string, val: string) => typeof msgQuery;
+        }).lt('created_at', cleanCreatedAt);
+      }
+    } else if (
+      options?.beforeCreatedAt &&
+      !Number.isNaN(Date.parse(options.beforeCreatedAt)) &&
+      typeof (msgQuery as { lt?: unknown }).lt === 'function'
+    ) {
+      msgQuery = (msgQuery as unknown as {
+        lt: (col: string, val: string) => typeof msgQuery;
+      }).lt('created_at', options.beforeCreatedAt);
+    }
+
+    const orderedPrimary = msgQuery.order('created_at', { ascending: false }) as typeof msgQuery & {
+      order?: (col: string, opts: { ascending: boolean }) => typeof msgQuery;
+    };
+    const finalMsgQuery =
+      typeof orderedPrimary.order === 'function'
+        ? orderedPrimary.order('id', { ascending: false })
+        : orderedPrimary;
+
     const [stateRes, msgRes] = await Promise.all([
       client
-        .from('conversation_user_state')
+        .from('conversation_participants')
         .select('*')
         .eq('conversation_id', conversationId)
         .eq('user_id', currentUserId)
         .maybeSingle(),
-      client
-        .from('messages')
-        .select('*')
-        .eq('conversation_id', conversationId)
-        .order('created_at', { ascending: true })
-        .limit(400),
+      finalMsgQuery.limit(fetchLimit),
     ]);
 
     if (msgRes.error) {
@@ -1603,11 +2320,34 @@ export async function fetchConversationMessagesInSupabase(
     const userState = (!stateRes.error
       ? (stateRes.data as unknown as DbConversationUserStateRow | null)
       : null);
-    const rawRows = (msgRes.data as unknown as DbMessageRow[]) || [];
-    const visibleRows = filterVisibleMessagesForUserState(rawRows, userState);
+    const fetchedDescRows = (msgRes.data as unknown as DbMessageRow[]) || [];
+    const hasMoreRaw = fetchedDescRows.length > pageSize;
+    const pageRowsDesc = hasMoreRaw ? fetchedDescRows.slice(0, pageSize) : fetchedDescRows;
+    const pageRowsAsc = [...pageRowsDesc].sort((a, b) => {
+      const timeDiff = Date.parse(a.created_at) - Date.parse(b.created_at);
+      if (timeDiff !== 0) return timeDiff;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+    const visibleRows = filterVisibleMessagesForUserState(pageRowsAsc, userState);
+    const hasMore =
+      hasMoreRaw && visibleRows.length > 0 && visibleRows.length === pageRowsAsc.length;
+    const oldestRow = visibleRows[0] ?? null;
+    const oldestCursor: ConversationMessageCursor | null = oldestRow
+      ? { createdAt: oldestRow.created_at, id: oldestRow.id }
+      : null;
+    const oldestCreatedAt = oldestCursor?.createdAt ?? null;
+
+    const mediaMsgIds = visibleRows
+      .filter((r) => !r.deleted_at && r.type !== 'text')
+      .map((r) => r.id);
+    const attachmentsByMessageId = await fetchMessageAttachmentsMap(mediaMsgIds);
 
     const mapped = visibleRows.map((row) => {
-      const msg = mapDbMessageToModel(row, currentUserId);
+      const msg = mapDbMessageToModel(
+        row,
+        currentUserId,
+        attachmentsByMessageId.get(row.id)
+      );
       if (msg.senderId !== 'system') {
         msg.senderName = msg.isFromUser
           ? options?.currentUserName || 'أنت'
@@ -1617,7 +2357,13 @@ export async function fetchConversationMessagesInSupabase(
     });
 
     await resolveConversationMediaUrls(mapped);
-    return { success: true, data: mapped };
+    return {
+      success: true,
+      data: mapped,
+      hasMore,
+      oldestCreatedAt,
+      oldestCursor,
+    };
   } catch (err) {
     return {
       success: false,
@@ -1645,6 +2391,7 @@ export function updateRealtimeAuthToken(accessToken?: string | null): void {
 }
 
 export interface SupabaseRealtimeHandlers {
+  conversationIds?: string[];
   onMessageEvent?: (eventType: 'INSERT' | 'UPDATE', row: DbMessageRow) => void;
   onConversationEvent?: (eventType: string) => void;
   onConversationUserStateEvent?: (row: DbConversationUserStateRow) => void;
@@ -1655,69 +2402,21 @@ export interface SupabaseRealtimeHandlers {
 
 let realtimeChannelCounter = 0;
 
-/** Upper bound for the conversation list inside a Postgres Changes filter. */
-const MAX_MESSAGE_FILTER_CONVERSATIONS = 100;
+const REALTIME_CONV_FILTER_CHUNK_SIZE = 100;
+const REALTIME_MAX_MSG_CHUNKS_PER_CHANNEL = 8;
 
-export interface SupabaseRealtimeOptions {
-  /** Conversation ids the client already knows; used to filter message events. */
-  messageConversationIds?: string[];
-}
-
-/**
- * Builds a Postgres Changes filter that limits `messages` events to the
- * conversations this user already has. Returns null when the filter is unsafe
- * or useless (no ids, or too many ids for the filter payload). In that case the
- * caller subscribes without a filter; RLS on `messages` still hides other rows.
- */
-export function buildMessageConversationFilter(
-  conversationIds?: string[] | null
-): string | null {
-  if (!Array.isArray(conversationIds)) return null;
-  const ids = normalizeMessageConversationIds(conversationIds);
-  if (ids.length === 0 || ids.length > MAX_MESSAGE_FILTER_CONVERSATIONS) return null;
-  return `conversation_id=in.(${ids.join(',')})`;
-}
-
-/**
- * Normalizes conversation ids for the Realtime message filter: valid UUIDs
- * only, de-duplicated, sorted. This is the single source of truth shared by
- * the filter builder and the caller's resubscribe key, so the key changes
- * exactly when the effective filter changes.
- */
-export function normalizeMessageConversationIds(
-  conversationIds?: string[] | null
-): string[] {
-  if (!Array.isArray(conversationIds)) return [];
-  return Array.from(
-    new Set(
-      conversationIds.filter(
-        (id): id is string => typeof id === 'string' && isValidUuid(id)
-      )
-    )
-  ).sort();
-}
-
-/**
- * Resubscribe key for the workspace Realtime subscription. Returns null when
- * `buildMessageConversationFilter` would return null (no valid ids, or more
- * than the filter cap): the effective subscription is then unfiltered, so
- * further list changes must not churn it. Otherwise the key is the normalized
- * id list, so order changes, duplicates, and non-UUID/local ids never trigger
- * a resubscribe.
- */
-export function buildMessageConversationFilterKey(
-  conversationIds?: string[] | null
-): string | null {
-  const ids = normalizeMessageConversationIds(conversationIds);
-  if (ids.length === 0 || ids.length > MAX_MESSAGE_FILTER_CONVERSATIONS) return null;
-  return ids.join(',');
+function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
 }
 
 export function subscribeToSupabaseWorkspaceRealtime(
   userId: string,
   onWorkspaceChange: () => void,
-  handlers?: SupabaseRealtimeHandlers,
-  options?: SupabaseRealtimeOptions
+  handlers?: SupabaseRealtimeHandlers
 ): () => void {
   const client = getSupabaseClient();
   if (!client || !isValidUuid(userId) || typeof client.channel !== 'function') {
@@ -1729,9 +2428,8 @@ export function subscribeToSupabaseWorkspaceRealtime(
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let retryAttempt = 0;
   let hasSubscribedOnce = false;
-  let channel: RealtimeChannel | null = null;
-  // Set when the server rejects the message filter, so chat keeps working unfiltered.
-  let messageFilterSuppressed = false;
+  let activeChannels: RealtimeChannel[] = [];
+  let activeChannelGeneration = 0;
 
   const triggerRefresh = () => {
     if (disposed) return;
@@ -1742,11 +2440,14 @@ export function subscribeToSupabaseWorkspaceRealtime(
     }, 300);
   };
 
-  const cleanupChannel = () => {
-    const prevChannel = channel;
-    channel = null;
-    if (prevChannel && typeof client.removeChannel === 'function') {
-      void client.removeChannel(prevChannel);
+  const cleanupChannels = () => {
+    activeChannelGeneration += 1;
+    const prevChannels = activeChannels;
+    activeChannels = [];
+    if (typeof client.removeChannel === 'function') {
+      for (const ch of prevChannels) {
+        void client.removeChannel(ch);
+      }
     }
   };
 
@@ -1765,17 +2466,13 @@ export function subscribeToSupabaseWorkspaceRealtime(
 
   const connect = async () => {
     if (disposed) return;
-    cleanupChannel();
-
-    const messageFilter = messageFilterSuppressed
-      ? null
-      : buildMessageConversationFilter(options?.messageConversationIds);
-    const messageFilterArgs = messageFilter ? { filter: messageFilter } : {};
+    cleanupChannels();
+    const generationAtConnect = activeChannelGeneration;
 
     try {
       if (typeof client.auth?.getSession === 'function') {
         const { data } = await client.auth.getSession();
-        if (disposed) return;
+        if (disposed || generationAtConnect !== activeChannelGeneration) return;
         if (data?.session?.access_token) {
           updateRealtimeAuthToken(data.session.access_token);
         }
@@ -1784,13 +2481,13 @@ export function subscribeToSupabaseWorkspaceRealtime(
       // Non-fatal: continue with current Realtime auth token
     }
 
-    if (disposed) return;
+    if (disposed || generationAtConnect !== activeChannelGeneration) return;
 
     try {
       realtimeChannelCounter += 1;
-      const channelTopic = `meow_workspace_${userId}_${realtimeChannelCounter}`;
-      const nextChannel = client
-        .channel(channelTopic)
+      const baseTopic = `meow_workspace_${userId}_${realtimeChannelCounter}`;
+      const primaryChannel = client
+        .channel(baseTopic)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'contact_requests', filter: `receiver_id=eq.${userId}` },
@@ -1823,34 +2520,67 @@ export function subscribeToSupabaseWorkspaceRealtime(
               triggerRefresh();
             }
           }
-        )
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'messages', ...messageFilterArgs },
-          (payload) => {
+        );
+
+      const attachMessageListeners = (targetChannel: RealtimeChannel, convFilter?: string) => {
+        const insertCfg = convFilter
+          ? { event: 'INSERT' as const, schema: 'public', table: 'messages', filter: convFilter }
+          : { event: 'INSERT' as const, schema: 'public', table: 'messages' };
+        const updateCfg = convFilter
+          ? { event: 'UPDATE' as const, schema: 'public', table: 'messages', filter: convFilter }
+          : { event: 'UPDATE' as const, schema: 'public', table: 'messages' };
+
+        targetChannel
+          .on('postgres_changes', insertCfg, (payload) => {
             const row = (payload as unknown as { new?: DbMessageRow }).new;
             if (row && handlers?.onMessageEvent) {
               handlers.onMessageEvent('INSERT', row);
             } else {
               triggerRefresh();
             }
-          }
-        )
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'messages', ...messageFilterArgs },
-          (payload) => {
+          })
+          .on('postgres_changes', updateCfg, (payload) => {
             const row = (payload as unknown as { new?: DbMessageRow }).new;
             if (row && handlers?.onMessageEvent) {
               handlers.onMessageEvent('UPDATE', row);
             } else {
               triggerRefresh();
             }
-          }
-        )
+          });
+      };
+
+      const hasExplicitConversationIds = Array.isArray(handlers?.conversationIds);
+      const filteredConversationIds = hasExplicitConversationIds
+        ? Array.from(new Set(handlers!.conversationIds!.filter((id) => isValidUuid(id)))).sort()
+        : null;
+
+      const overflowMessageChannels: RealtimeChannel[] = [];
+      if (filteredConversationIds === null) {
+        attachMessageListeners(primaryChannel);
+      } else if (filteredConversationIds.length > 0) {
+        const idChunks = chunkArray(filteredConversationIds, REALTIME_CONV_FILTER_CHUNK_SIZE);
+        const primaryChunks = idChunks.slice(0, REALTIME_MAX_MSG_CHUNKS_PER_CHANNEL);
+        for (const chunk of primaryChunks) {
+          attachMessageListeners(primaryChannel, `conversation_id=in.(${chunk.join(',')})`);
+        }
+
+        const remainingChunks = idChunks.slice(REALTIME_MAX_MSG_CHUNKS_PER_CHANNEL);
+        if (remainingChunks.length > 0) {
+          const channelGroups = chunkArray(remainingChunks, REALTIME_MAX_MSG_CHUNKS_PER_CHANNEL);
+          channelGroups.forEach((group, shardIdx) => {
+            const shardChannel = client.channel(`${baseTopic}_msg_${shardIdx + 1}`);
+            for (const chunk of group) {
+              attachMessageListeners(shardChannel, `conversation_id=in.(${chunk.join(',')})`);
+            }
+            overflowMessageChannels.push(shardChannel);
+          });
+        }
+      }
+
+      primaryChannel
         .on(
           'postgres_changes',
-          { event: '*', schema: 'public', table: 'conversation_user_state', filter: `user_id=eq.${userId}` },
+          { event: '*', schema: 'public', table: 'conversation_participants', filter: `user_id=eq.${userId}` },
           (payload) => {
             const row = (payload as unknown as { new?: DbConversationUserStateRow }).new;
             if (row && handlers?.onConversationUserStateEvent) {
@@ -1883,21 +2613,29 @@ export function subscribeToSupabaseWorkspaceRealtime(
           }
         );
 
-      channel = nextChannel;
-      const isCurrentChannel = () => !disposed && channel === nextChannel;
+      const nextChannelSet = [primaryChannel, ...overflowMessageChannels];
+      activeChannels = nextChannelSet;
+      const isCurrentChannelSet = () =>
+        !disposed && generationAtConnect === activeChannelGeneration;
 
-      nextChannel.subscribe((status, err) => {
-        if (!isCurrentChannel()) return;
+      const handleChannelStatus = (
+        isPrimary: boolean,
+        status: string,
+        err?: unknown
+      ) => {
+        if (!isCurrentChannelSet()) return;
         if (status === 'SUBSCRIBED') {
-console.info('[Meow Realtime] SUBSCRIBED');
-          const isReconnect = hasSubscribedOnce || retryAttempt > 0;
-          hasSubscribedOnce = true;
-          retryAttempt = 0;
-          if (isReconnect) {
-            if (handlers?.onReconnectCatchup) {
-              handlers.onReconnectCatchup();
-            } else {
-              triggerRefresh();
+          if (isPrimary) {
+            console.info('[Meow Realtime] SUBSCRIBED');
+            const isReconnect = hasSubscribedOnce || retryAttempt > 0;
+            hasSubscribedOnce = true;
+            retryAttempt = 0;
+            if (isReconnect) {
+              if (handlers?.onReconnectCatchup) {
+                handlers.onReconnectCatchup();
+              } else {
+                triggerRefresh();
+              }
             }
           }
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -1906,17 +2644,16 @@ console.info('[Meow Realtime] SUBSCRIBED');
           console.warn(
             `[Meow Realtime] subscription ${status}${safeErrMsg ? `: ${safeErrMsg}` : ''}`
           );
-          if (messageFilter) {
-            messageFilterSuppressed = true;
-            console.warn(
-              '[Meow Realtime] message conversation filter was rejected; resubscribing without it.'
-            );
-          }
           scheduleReconnect();
         } else if (status === 'CLOSED') {
           scheduleReconnect();
         }
-      });
+      };
+
+      primaryChannel.subscribe((status, err) => handleChannelStatus(true, status, err));
+      for (const shardCh of overflowMessageChannels) {
+        shardCh.subscribe((status, err) => handleChannelStatus(false, status, err));
+      }
     } catch {
       scheduleReconnect();
     }
@@ -1928,6 +2665,6 @@ console.info('[Meow Realtime] SUBSCRIBED');
     disposed = true;
     if (debounceTimer) clearTimeout(debounceTimer);
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    cleanupChannel();
+    cleanupChannels();
   };
 }

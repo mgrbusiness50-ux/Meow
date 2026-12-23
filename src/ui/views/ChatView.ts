@@ -7,10 +7,13 @@ import {
   formatVaccinationStatus,
 } from '../../utils/petFormatters.ts';
 import {
+  IMAGE_BUCKET_ALLOWED_MIMES,
   SAFE_FALLBACK_AVATAR_SVG,
   SAFE_FALLBACK_PET_SVG,
+  VIDEO_BUCKET_ALLOWED_MIMES,
   escapeAttr,
   escapeHtml,
+  resolveTrustedUploadMime,
   sanitizeAudioSrc,
   sanitizeImageSrc,
   sanitizeTelUrl,
@@ -70,6 +73,15 @@ let contextMenuState: {
 } | null = null;
 let activeContextMenuKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 const knownConvMsgCountMap = new Map<string, number>();
+let loadingOlderConvId: string | null = null;
+const olderMessagesErrorByConvId = new Map<string, string>();
+const reachedConversationStartIds = new Set<string>();
+let pendingOlderScrollAnchor: {
+  convId: string;
+  prevScrollHeight: number;
+  prevScrollTop: number;
+  prevOldestMsgId: string | null;
+} | null = null;
 
 export const CHAT_WALLPAPER_IMAGE_URL = '/assets/chat-wallpaper.jpg';
 const CHAT_PAW_BACKDROP_STYLE = `background-color: #FAF4ED; background-image: url('${CHAT_WALLPAPER_IMAGE_URL}'); background-size: cover; background-position: center; background-repeat: no-repeat;`;
@@ -1074,6 +1086,148 @@ function renderPinnedPrivacyNoticeHtml(pinnedMsg: ChatMessage | undefined): stri
   `;
 }
 
+function renderOlderMessagesSlotHtml(conv: Conversation): string {
+  const isLoading = loadingOlderConvId === conv.id;
+  const hasMore = state.hasOlderConversationMessages(conv.id);
+  const errorMsg = olderMessagesErrorByConvId.get(conv.id);
+  const reachedStart = reachedConversationStartIds.has(conv.id);
+
+  if (isLoading) {
+    return `
+      <div id="chat-older-messages-loading" class="flex justify-center py-1.5 select-none">
+        <span class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 dark:bg-[#27201B]/95 border border-brand-peachBorder dark:border-warm-darkBorder text-xs font-bold text-brand-orange shadow-xs font-baloo">
+          <i class="fa-solid fa-spinner fa-spin text-[11px]"></i>
+          <span>جاري تحميل الرسائل الأقدم...</span>
+        </span>
+      </div>
+    `;
+  }
+
+  if (errorMsg) {
+    return `
+      <div id="chat-older-messages-error" class="flex flex-col items-center gap-1.5 py-1.5 text-center">
+        <span class="text-[11px] font-bold text-red-600 dark:text-red-400 font-baloo">${escapeHtml(errorMsg)}</span>
+        <button
+          id="chat-load-older-btn"
+          type="button"
+          data-conv-id="${escapeAttr(conv.id)}"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/95 dark:bg-[#27201B]/95 border border-red-300 dark:border-red-800 text-xs font-black text-red-600 dark:text-red-400 hover:bg-red-50 transition cursor-pointer active:scale-95 shadow-xs font-baloo"
+        >
+          <i class="fa-solid fa-rotate-right text-[11px]"></i>
+          <span>إعادة المحاولة</span>
+        </button>
+      </div>
+    `;
+  }
+
+  if (hasMore) {
+    return `
+      <div class="flex justify-center py-1.5">
+        <button
+          id="chat-load-older-btn"
+          type="button"
+          data-conv-id="${escapeAttr(conv.id)}"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/95 dark:bg-[#27201B]/95 border border-brand-peachBorder dark:border-warm-darkBorder text-xs font-black text-brand-orange hover:bg-brand-orange hover:text-white transition cursor-pointer active:scale-95 shadow-xs font-baloo"
+        >
+          <i class="fa-solid fa-clock-rotate-left text-[11px]"></i>
+          <span>تحميل رسائل أقدم</span>
+        </button>
+      </div>
+    `;
+  }
+
+  if (reachedStart && conv.messages.length > 0) {
+    return `
+      <div id="chat-older-messages-end" class="flex justify-center py-1 select-none">
+        <span class="px-3 py-1 rounded-full bg-white/80 dark:bg-[#27201B]/80 border border-brand-peachBorder/50 dark:border-warm-darkBorder text-[11px] font-bold text-brand-subtleGray dark:text-[#A89F91] font-baloo">
+          وصلت لبداية المحادثة 🐾
+        </span>
+      </div>
+    `;
+  }
+
+  return '';
+}
+
+function bindOlderMessagesSlotEvents(convId: string): void {
+  const btn = document.getElementById('chat-load-older-btn') as HTMLButtonElement | null;
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    void triggerLoadOlderMessages(convId, 'click');
+  });
+}
+
+function updateOlderMessagesSlotInPlace(conv: Conversation, preserveScroll = false): void {
+  const slot = document.getElementById('chat-older-messages-slot');
+  if (!slot) return;
+  const scrollContainer = preserveScroll
+    ? document.getElementById('chat-messages-container')
+    : null;
+  const prevHeight = scrollContainer?.scrollHeight ?? 0;
+  const prevTop = scrollContainer?.scrollTop ?? 0;
+
+  slot.innerHTML = renderOlderMessagesSlotHtml(conv);
+  bindOlderMessagesSlotEvents(conv.id);
+
+  if (scrollContainer && !userIsNearBottom) {
+    const delta = scrollContainer.scrollHeight - prevHeight;
+    if (delta !== 0) {
+      scrollContainer.scrollTop = Math.max(0, prevTop + delta);
+    }
+  }
+}
+
+async function triggerLoadOlderMessages(
+  convId: string,
+  source: 'click' | 'scroll'
+): Promise<void> {
+  const activeConv = state.getActiveConversation();
+  if (!activeConv || activeConv.id !== convId) return;
+  if (loadingOlderConvId === convId) return;
+  if (!state.hasOlderConversationMessages(convId)) return;
+  if (source === 'scroll' && olderMessagesErrorByConvId.has(convId)) return;
+
+  const scrollContainer = document.getElementById('chat-messages-container');
+  if (scrollContainer) {
+    pendingOlderScrollAnchor = {
+      convId,
+      prevScrollHeight: scrollContainer.scrollHeight,
+      prevScrollTop: scrollContainer.scrollTop,
+      prevOldestMsgId: activeConv.messages[0]?.id ?? null,
+    };
+  }
+  userIsNearBottom = false;
+  loadingOlderConvId = convId;
+  olderMessagesErrorByConvId.delete(convId);
+  updateOlderMessagesSlotInPlace(activeConv, Boolean(scrollContainer));
+
+  let loaded = false;
+  try {
+    loaded = await state.loadOlderMessagesForConversationAsync(convId);
+    if (loaded && !state.hasOlderConversationMessages(convId)) {
+      reachedConversationStartIds.add(convId);
+    }
+    if (!loaded && state.getActiveConversation()?.id === convId && state.hasOlderConversationMessages(convId)) {
+      olderMessagesErrorByConvId.set(convId, 'تعذر تحميل الرسائل الأقدم. حاول مرة أخرى.');
+    }
+  } catch {
+    if (state.getActiveConversation()?.id === convId && state.hasOlderConversationMessages(convId)) {
+      olderMessagesErrorByConvId.set(convId, 'تعذر تحميل الرسائل الأقدم. حاول مرة أخرى.');
+    }
+  } finally {
+    if (loadingOlderConvId === convId) {
+      loadingOlderConvId = null;
+    }
+    if (!loaded && pendingOlderScrollAnchor?.convId === convId) {
+      pendingOlderScrollAnchor = null;
+    }
+    const latestConv = state.getActiveConversation();
+    if (latestConv && latestConv.id === convId) {
+      updateOlderMessagesSlotInPlace(latestConv, !loaded);
+    }
+  }
+}
+
 function renderChatMessagesListHtml(
   conv: Conversation,
   pinnedSystemMsgId?: string
@@ -1590,6 +1744,8 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
     userIsNearBottom = true;
     justSentMessageFlag = false;
     contextMenuState = null;
+    loadingOlderConvId = null;
+    pendingOlderScrollAnchor = null;
     knownConvMsgCountMap.set(conv.id, conv.messages.length);
   }
 
@@ -1879,6 +2035,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
             class="flex-1 overflow-y-auto px-3.5 pt-2.5 pb-4 space-y-2 overscroll-contain bg-transparent"
           >
             ${renderPinnedPrivacyNoticeHtml(pinnedPrivacyMsg)}
+            <div id="chat-older-messages-slot">${renderOlderMessagesSlotHtml(conv)}</div>
             <div id="chat-messages-list" class="space-y-2">
               ${renderChatMessagesListHtml(conv, pinnedPrivacyMsg?.id)}
             </div>
@@ -1960,6 +2117,26 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
           id="chat-composer-dock"
           class="shrink-0 px-2.5 sm:px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] z-40 pointer-events-none"
         >
+          ${
+            conv.isFrozen
+              ? `
+          <div
+            id="chat-composer-frozen-banner"
+            class="pointer-events-auto rounded-[24px] bg-[#FFF9E9]/95 dark:bg-[#27201B]/95 backdrop-blur-md border-2 border-brand-peachBorder dark:border-warm-darkBorder px-4 py-3 shadow-card text-center"
+            role="status"
+            aria-live="polite"
+          >
+            <p class="text-[13px] sm:text-sm font-bold text-warm-textSec dark:text-[#D1C7BD] font-baloo flex items-center justify-center gap-2">
+              <i class="fa-solid fa-lock text-brand-orange text-xs" aria-hidden="true"></i>
+              <span>${
+                conv.frozenReason === 'participant_deleted'
+                  ? 'المحادثة للقراءة فقط بعد حذف الطرف الآخر لحسابه'
+                  : 'المحادثة للقراءة فقط ولا يمكن إرسال رسائل جديدة'
+              }</span>
+            </p>
+          </div>
+          `
+              : `
           <div
             id="chat-composer-bar"
             class="pointer-events-auto rounded-[28px] bg-[#FFF9E9]/95 dark:bg-[#27201B]/95 backdrop-blur-md border-2 border-brand-peachBorder dark:border-warm-darkBorder px-2 sm:px-2.5 py-2 shadow-card flex items-center gap-1.5 sm:gap-2"
@@ -2013,6 +2190,8 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
               <i id="chat-action-icon" class="fa-solid ${state.getChatDraft(conv.id).trim() ? 'fa-paper-plane' : 'fa-microphone'} text-base sm:text-lg"></i>
             </button>
           </div>
+          `
+          }
         </div>
       </div>
 
@@ -3290,12 +3469,27 @@ export function patchActiveChatRoomInPlace(): boolean {
   if (!scrollContainer || !listEl) return false;
 
   const prevScrollTop = scrollContainer.scrollTop;
+  const prevScrollHeight = scrollContainer.scrollHeight;
   const distFromBottom =
-    scrollContainer.scrollHeight - prevScrollTop - scrollContainer.clientHeight;
-  const wasNearBottom = distFromBottom <= 90 || userIsNearBottom;
+    prevScrollHeight - prevScrollTop - scrollContainer.clientHeight;
+  const anchor =
+    pendingOlderScrollAnchor && pendingOlderScrollAnchor.convId === conv.id
+      ? pendingOlderScrollAnchor
+      : null;
+  const oldestPrepended = Boolean(
+    anchor && (conv.messages[0]?.id ?? null) !== anchor.prevOldestMsgId
+  );
+  const wasNearBottom = oldestPrepended
+    ? false
+    : distFromBottom <= 90 || userIsNearBottom;
 
   const prevMsgCount = knownConvMsgCountMap.get(conv.id) ?? conv.messages.length;
-  if (conv.messages.length > prevMsgCount && !wasNearBottom && !firstUnreadMsgId) {
+  if (
+    !oldestPrepended &&
+    conv.messages.length > prevMsgCount &&
+    !wasNearBottom &&
+    !firstUnreadMsgId
+  ) {
     const newlyAdded = conv.messages.slice(prevMsgCount);
     const firstIncoming = newlyAdded.find(
       (m) => !m.isFromUser && m.senderId !== 'system'
@@ -3346,6 +3540,17 @@ export function patchActiveChatRoomInPlace(): boolean {
     pinnedSlot.outerHTML = renderPinnedPrivacyNoticeHtml(pinnedPrivacyMsg);
   }
 
+  if (oldestPrepended) {
+    pendingOlderScrollAnchor = null;
+    if (loadingOlderConvId === conv.id) {
+      loadingOlderConvId = null;
+    }
+    if (!state.hasOlderConversationMessages(conv.id)) {
+      reachedConversationStartIds.add(conv.id);
+    }
+  }
+  updateOlderMessagesSlotInPlace(conv);
+
   if (editingMessageState) {
     const editedTarget = conv.messages.find((m) => m.id === editingMessageState?.msgId);
     if (!canEditChatMessage(editedTarget)) {
@@ -3358,7 +3563,18 @@ export function patchActiveChatRoomInPlace(): boolean {
   listEl.innerHTML = renderChatMessagesListHtml(conv, pinnedPrivacyMsg?.id);
   attachChatMessagesEvents(listEl, conv);
 
-  if (justSentMessageFlag || wasNearBottom) {
+  if (oldestPrepended && anchor) {
+    const heightDelta = Math.max(0, scrollContainer.scrollHeight - anchor.prevScrollHeight);
+    scrollContainer.scrollTop = anchor.prevScrollTop + heightDelta;
+    const nextDistFromBottom =
+      scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight;
+    userIsNearBottom = nextDistFromBottom <= 90;
+    const jumpBtn = document.getElementById('chat-scroll-to-bottom-btn');
+    if (jumpBtn) {
+      jumpBtn.classList.toggle('hidden', userIsNearBottom);
+      jumpBtn.classList.toggle('flex', !userIsNearBottom);
+    }
+  } else if (justSentMessageFlag || wasNearBottom) {
     scrollChatToBottom();
     justSentMessageFlag = false;
   } else {
@@ -3459,6 +3675,8 @@ export function attachChatEvents(): void {
       inRoomSearchOpen = false;
       inRoomSearchQuery = '';
       firstUnreadMsgId = null;
+      loadingOlderConvId = null;
+      pendingOlderScrollAnchor = null;
       dismissMessageContextMenu();
       state.setActiveConversationId(null);
     });
@@ -3538,6 +3756,8 @@ export function attachChatEvents(): void {
   const container = document.getElementById('chat-messages-container');
   const jumpBottomBtn = document.getElementById('chat-scroll-to-bottom-btn');
 
+  // Bind older-messages pagination slot + scroll-to-bottom
+  bindOlderMessagesSlotEvents(currentActiveConv.id);
   scrollChatToBottom();
 
   if (container) {
@@ -3556,6 +3776,17 @@ export function attachChatEvents(): void {
         } else {
           jumpBottomBtn?.classList.remove('hidden');
           jumpBottomBtn?.classList.add('flex');
+        }
+
+        const activeConvId = state.getActiveConversation()?.id;
+        if (
+          activeConvId &&
+          container.scrollTop <= 40 &&
+          state.hasOlderConversationMessages(activeConvId) &&
+          loadingOlderConvId !== activeConvId &&
+          !olderMessagesErrorByConvId.has(activeConvId)
+        ) {
+          void triggerLoadOlderMessages(activeConvId, 'scroll');
         }
       },
       { passive: true }
@@ -3595,8 +3826,10 @@ export function attachChatEvents(): void {
   }
 
   const handleSend = () => {
+    const activeConv = state.getActiveConversation();
+    if (activeConv?.isFrozen) return;
     if (input && input.value.trim()) {
-      const convId = state.getActiveConversation()?.id;
+      const convId = activeConv?.id;
       const textToSend = input.value.trim();
       const replyToSend = activeReplyTarget ?? undefined;
       input.value = '';
@@ -3613,6 +3846,7 @@ export function attachChatEvents(): void {
 
   if (actionBtn) {
     actionBtn.addEventListener('click', () => {
+      if (state.getActiveConversation()?.isFrozen) return;
       if (input && input.value.trim().length > 0) {
         handleSend();
       } else {
@@ -3624,6 +3858,7 @@ export function attachChatEvents(): void {
   // File Attachment click (stages preview confirmation modal before sending)
   if (attachmentBtn && filePicker) {
     attachmentBtn.addEventListener('click', () => {
+      if (state.getActiveConversation()?.isFrozen) return;
       filePicker.click();
     });
 
@@ -3631,16 +3866,22 @@ export function attachChatEvents(): void {
       const file = filePicker.files?.[0];
       if (!file) return;
 
-      const lowerMime = (file.type || '').toLowerCase().trim();
-      const isImage =
-        lowerMime.startsWith('image/') ||
-        ((lowerMime === '' || lowerMime === 'application/octet-stream') &&
-          /\.(?:jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.test(file.name || ''));
-      const isVideo =
-        !isImage &&
-        (lowerMime.startsWith('video/') || /\.(?:mp4|webm|mov|m4v|3gp)$/i.test(file.name || ''));
+      const imageMime = resolveTrustedUploadMime({
+        rawMime: file.type,
+        fileName: file.name,
+        allowedMimes: IMAGE_BUCKET_ALLOWED_MIMES,
+      });
+      const videoMime = !imageMime
+        ? resolveTrustedUploadMime({
+            rawMime: file.type,
+            fileName: file.name,
+            allowedMimes: VIDEO_BUCKET_ALLOWED_MIMES,
+          })
+        : null;
+      const isImage = Boolean(imageMime);
+      const isVideo = Boolean(!isImage && videoMime);
       const validationKind = isImage ? 'image' : isVideo ? 'video' : 'document';
-      const check = validateUploadedFile(file, validationKind);
+      const check = validateUploadedFile(file, validationKind, { bucket: 'chat-media' });
       if (!check.valid) {
         showMobileToast(check.errorMessage || 'الملف ده مش مدعوم أو أكبر من الحجم المسموح.', 'danger');
         filePicker.value = '';

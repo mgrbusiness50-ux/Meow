@@ -1,4 +1,10 @@
-import { sanitizeImageSrc, validateUploadedFile } from './sanitize.ts';
+import {
+  IMAGE_BUCKET_ALLOWED_MIMES,
+  resolveTrustedUploadMime,
+  sanitizeImageSrc,
+  StorageBucketId,
+  validateUploadedFile,
+} from './sanitize.ts';
 
 export type ImageUploadResult =
   | { success: true; dataUrl: string }
@@ -7,6 +13,8 @@ export type ImageUploadResult =
 export interface ImageUploadProcessOptions {
   maxDimension?: number;
   quality?: number;
+  bucket?: StorageBucketId;
+  maxBytes?: number;
   onProgress?: (percent: number, stageLabel: string) => void;
 }
 
@@ -157,7 +165,10 @@ export async function processImageFileForUpload(
   const onProgress = options.onProgress;
   onProgress?.(12, 'بنفحص الصورة...');
 
-  const validation = validateUploadedFile(file, 'image');
+  const validation = validateUploadedFile(file, 'image', {
+    bucket: options.bucket,
+    maxBytes: options.maxBytes,
+  });
   if (!validation.valid || !file) {
     return {
       success: false,
@@ -178,27 +189,31 @@ export async function processImageFileForUpload(
 
   onProgress?.(64, 'بنضغط ونجهّز الصورة...');
   // Some Android WebView content:// picks return data:application/octet-stream;base64,...
-  // Normalize unknown base64 prefix to image mime guess before canvas decoding if needed.
-  if (rawDataUrl.startsWith('data:application/octet-stream;base64,')) {
-    const ext = (file.name || '').split('.').pop()?.toLowerCase();
-    const mimeGuess =
-      ext === 'png'
-        ? 'image/png'
-        : ext === 'webp'
-          ? 'image/webp'
-          : ext === 'gif'
-            ? 'image/gif'
-            : 'image/jpeg';
+  // Resolve ONLY when the file has a trusted allowed image MIME/extension; otherwise reject safely.
+  if (/^data:application\/octet-stream;base64,/i.test(rawDataUrl)) {
+    const trustedMime =
+      validation.resolvedMime ||
+      resolveTrustedUploadMime({
+        rawMime: file.type || 'application/octet-stream',
+        fileName: file.name,
+        allowedMimes: IMAGE_BUCKET_ALLOWED_MIMES,
+      });
+    if (!trustedMime) {
+      return {
+        success: false,
+        errorMessage: 'صيغة الصورة مش مدعومة. اختار صورة JPG أو PNG أو WEBP.',
+      };
+    }
     rawDataUrl = rawDataUrl.replace(
-      'data:application/octet-stream;base64,',
-      `data:${mimeGuess};base64,`
+      /^data:application\/octet-stream;base64,/i,
+      `data:${trustedMime};base64,`
     );
   }
 
   const maxDimension = options.maxDimension ?? DEFAULT_MAX_DIMENSION;
   const quality = options.quality ?? DEFAULT_JPEG_QUALITY;
-  const isSmallGif =
-    (file.type || '').toLowerCase() === 'image/gif' && file.size <= 1_500_000;
+  const effectiveMime = (validation.resolvedMime || file.type || '').toLowerCase();
+  const isSmallGif = effectiveMime === 'image/gif' && file.size <= 1_500_000;
 
   if (!isSmallGif) {
     const compressed = await compressDataUrlWithCanvas(rawDataUrl, maxDimension, quality);
@@ -221,7 +236,7 @@ export async function processImageFileForUpload(
     };
   }
 
-  if (/^data:image\/(?:heic|heif|avif|bmp);base64,/i.test(safeRaw)) {
+  if (/^data:image\/(?:heic|heif|avif);base64,/i.test(safeRaw)) {
     return {
       success: false,
       errorMessage:

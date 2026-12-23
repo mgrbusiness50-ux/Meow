@@ -992,7 +992,7 @@ export function attachGroupAdoptionModalEvents(): void {
     rerenderEditorOnly();
 
     try {
-      const result = await processImageFileForUpload(file);
+      const result = await processImageFileForUpload(file, { bucket: 'pet-photos' });
       if (!result.success) {
         draft.validationMessage = result.errorMessage;
         return;
@@ -1055,7 +1055,7 @@ export function attachGroupAdoptionModalEvents(): void {
     rerenderEditorOnly();
 
     try {
-      const result = await processImageFileForUpload(file);
+      const result = await processImageFileForUpload(file, { bucket: 'pet-photos' });
       if (!result.success) {
         draft.validationMessage = result.errorMessage;
         return;

@@ -1,4 +1,9 @@
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient.ts';
+import {
+  normalizeMimeAlias,
+  resolveTrustedUploadMime,
+  STORAGE_BUCKET_CONFIG,
+} from '../utils/sanitize.ts';
 import { generateUuid, isValidUuid } from '../utils/uuid.ts';
 
 export const AVATARS_BUCKET = 'avatars';
@@ -142,7 +147,6 @@ export function classifyStorageUploadError(
 
 const MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': 'jpg',
-  'image/jpg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
   'image/gif': 'gif',
@@ -152,12 +156,16 @@ const MIME_TO_EXT: Record<string, string> = {
 };
 
 export function inferExtensionFromMimeOrName(mimeType: string, fileName?: string): string {
-  const cleanMime = (mimeType || '').split(';')[0].trim().toLowerCase();
+  const cleanMime = normalizeMimeAlias(mimeType);
   if (MIME_TO_EXT[cleanMime]) return MIME_TO_EXT[cleanMime];
 
-  const nameExt = (fileName || '').trim().split('.').pop()?.toLowerCase() || '';
-  if (/^[a-z0-9]{2,5}$/.test(nameExt)) {
-    return nameExt === 'jpeg' ? 'jpg' : nameExt;
+  const resolvedMime = resolveTrustedUploadMime({
+    rawMime: cleanMime,
+    fileName,
+    allowedMimes: Object.keys(MIME_TO_EXT),
+  });
+  if (resolvedMime && MIME_TO_EXT[resolvedMime]) {
+    return MIME_TO_EXT[resolvedMime];
   }
   return 'jpg';
 }
@@ -167,7 +175,8 @@ export function dataUrlToBlob(dataUrl: string): { blob: Blob; mimeType: string }
   const match = trimmed.match(/^data:([^;,]+);base64,(.+)$/i);
   if (!match) return null;
 
-  const mimeType = match[1].toLowerCase().trim() || 'image/jpeg';
+  const mimeType = normalizeMimeAlias(match[1]);
+  if (!mimeType) return null;
   const base64Body = match[2].replace(/\s+/g, '');
 
   try {
@@ -201,6 +210,7 @@ export async function uploadBlobToPublicBucket(params: {
   mimeType: string;
   subFolder?: string;
   extension?: string;
+  fileName?: string;
 }): Promise<StorageUploadResult> {
   if (!isSupabaseConfigured()) {
     return { success: false, errorMessage: 'خدمة التخزين غير متاحة حالياً.' };
@@ -214,12 +224,38 @@ export async function uploadBlobToPublicBucket(params: {
     return { success: false, errorMessage: 'يجب تسجيل الدخول قبل رفع الملف.' };
   }
 
-  const rawMime = (params.mimeType || params.blob.type || 'image/jpeg')
-    .split(';')[0]
-    .trim()
-    .toLowerCase();
-  const cleanMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
-  const ext = params.extension || inferExtensionFromMimeOrName(cleanMime);
+  const rule = STORAGE_BUCKET_CONFIG[params.bucket];
+  if (
+    !params.blob ||
+    typeof params.blob.size !== 'number' ||
+    !Number.isFinite(params.blob.size) ||
+    params.blob.size <= 0
+  ) {
+    return { success: false, errorMessage: 'الملف ده فاضي أو مش شغال.' };
+  }
+  if (params.blob.size > rule.maxBytes) {
+    return {
+      success: false,
+      errorCategory: 'file_too_large',
+      errorMessage: `حجم الملف أكبر من الحد المسموح (${rule.maxSizeLabel}).`,
+    };
+  }
+
+  const resolvedMime = resolveTrustedUploadMime({
+    rawMime: params.mimeType || params.blob.type,
+    fileName: params.fileName,
+    extension: params.extension,
+    allowedMimes: rule.allowedMimes,
+  });
+  if (!resolvedMime) {
+    return {
+      success: false,
+      errorCategory: 'invalid_mime',
+      errorMessage: 'صيغة أو نوع الملف ده مش مدعوم للرفع في هذا المخزن.',
+    };
+  }
+
+  const ext = MIME_TO_EXT[resolvedMime] || inferExtensionFromMimeOrName(resolvedMime, params.fileName);
   const folderPrefix = params.subFolder
     ? `${params.userId}/${params.subFolder.replace(/^\/+|\/+$/g, '')}`
     : params.userId;
@@ -229,13 +265,18 @@ export async function uploadBlobToPublicBucket(params: {
     const { error } = await client.storage
       .from(params.bucket)
       .upload(filePath, params.blob, {
-        contentType: cleanMime,
+        contentType: resolvedMime,
         upsert: false,
         cacheControl: '3600',
       });
 
     if (error) {
-      const classified = classifyStorageUploadError(error, params.bucket, 'الصور');
+      const classified = classifyStorageUploadError(
+        error,
+        params.bucket,
+        rule.kindLabel,
+        rule.maxSizeLabel
+      );
       return {
         success: false,
         bucketUnavailable: classified.bucketUnavailable,
@@ -258,7 +299,12 @@ export async function uploadBlobToPublicBucket(params: {
       publicUrl: pubData.publicUrl,
     };
   } catch (err) {
-    const classified = classifyStorageUploadError(err, params.bucket, 'الصور');
+    const classified = classifyStorageUploadError(
+      err,
+      params.bucket,
+      rule.kindLabel,
+      rule.maxSizeLabel
+    );
     return {
       success: false,
       errorCategory: classified.category,
@@ -362,19 +408,44 @@ async function uploadPrivateAttachmentInSupabase(params: {
     return { success: false, errorMessage: 'يجب تسجيل الدخول قبل إرفاق صورة.' };
   }
 
-  const rawMime = (params.mimeType || params.blob.type || 'image/jpeg')
-    .split(';')[0]
-    .trim()
-    .toLowerCase();
-  const cleanMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
-  const ext = inferExtensionFromMimeOrName(cleanMime, params.fileName);
+  const rule = STORAGE_BUCKET_CONFIG[params.bucket];
+  if (
+    !params.blob ||
+    typeof params.blob.size !== 'number' ||
+    !Number.isFinite(params.blob.size) ||
+    params.blob.size <= 0
+  ) {
+    return { success: false, errorMessage: 'ملف المرفق فاضي أو غير صالح.' };
+  }
+  if (params.blob.size > rule.maxBytes) {
+    return {
+      success: false,
+      errorCategory: 'file_too_large',
+      errorMessage: `حجم المرفق أكبر من الحد المسموح (${rule.maxSizeLabel}).`,
+    };
+  }
+
+  const resolvedMime = resolveTrustedUploadMime({
+    rawMime: params.mimeType || params.blob.type,
+    fileName: params.fileName,
+    allowedMimes: rule.allowedMimes,
+  });
+  if (!resolvedMime) {
+    return {
+      success: false,
+      errorCategory: 'invalid_mime',
+      errorMessage: 'صيغة أو نوع الملف ده مش مدعوم للرفع في هذا المخزن.',
+    };
+  }
+
+  const ext = MIME_TO_EXT[resolvedMime] || inferExtensionFromMimeOrName(resolvedMime, params.fileName);
   const filePath = `${params.userId}/${Date.now()}-${generateUuid().slice(0, 8)}.${ext}`;
 
   try {
     const { error } = await client.storage
       .from(params.bucket)
       .upload(filePath, params.blob, {
-        contentType: cleanMime,
+        contentType: resolvedMime,
         upsert: false,
         cacheControl: '3600',
       });
@@ -384,7 +455,7 @@ async function uploadPrivateAttachmentInSupabase(params: {
         error,
         params.bucket,
         params.kindLabel,
-        '12 MB'
+        rule.maxSizeLabel
       );
       return {
         success: false,
@@ -403,7 +474,7 @@ async function uploadPrivateAttachmentInSupabase(params: {
       err,
       params.bucket,
       params.kindLabel,
-      '12 MB'
+      rule.maxSizeLabel
     );
     return {
       success: false,

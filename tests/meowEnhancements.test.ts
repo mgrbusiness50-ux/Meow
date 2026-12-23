@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation, Pet } from '../src/types.ts';
-import type { CustomStickerModel } from '../src/services/supabaseMappers.ts';
 
 const flushMicrotasks = async (rounds = 8) => {
   for (let i = 0; i < rounds; i += 1) {
@@ -26,16 +25,12 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
     photos: overrides.photos ?? ['https://example.com/cat.jpg'],
     vaccinationStatus: overrides.vaccinationStatus ?? 'fully_vaccinated',
     personality: overrides.personality ?? ['لطيفة', 'هادئة'],
-    color: overrides.color ?? 'أبيض',
-    area: overrides.area ?? 'مدينة نصر',
-    distanceKm: overrides.distanceKm ?? 3,
-    healthStatus: overrides.healthStatus ?? 'ممتازة',
-    healthNotes: overrides.healthNotes ?? '',
     governorate: overrides.governorate ?? 'القاهرة',
     city: overrides.city ?? 'مدينة نصر',
+    color: overrides.color ?? 'أبيض',
     createdAt: overrides.createdAt ?? '2026-10-01T10:00:00.000Z',
     ...overrides,
-  };
+  } as unknown as Pet;
 }
 
 describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', () => {
@@ -533,7 +528,7 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
       ],
     };
     (state as unknown as { conversations: Conversation[] }).conversations = [conv];
-    (state as unknown as { customStickers: CustomStickerModel[] }).customStickers = [
+    (state as unknown as { customStickers: Array<{ id: string; [key: string]: unknown }> }).customStickers = [
       {
         id: 'stk-test-1',
         imageUrl:
@@ -791,19 +786,19 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     }));
     const existingRow = {
       id: '77777777-7777-4777-8777-777777777777',
-      legacy_id: `auto_mating_greeting:${reqMatingId}`,
+      client_message_id: `auto_mating_greeting:${reqMatingId}`,
       conversation_id: convId,
       sender_id: uid,
+      sender_is_deleted: false,
       is_system: false,
       type: 'text',
       text: 'داااوووووود',
-      file_url: null,
-      file_name: null,
-      file_size: null,
-      audio_duration: null,
-      sticker_url: null,
-      sticker_emoji: null,
-      sticker_title: null,
+      reply_to_id: null,
+      reply_to_sender_name: null,
+      reply_to_text: null,
+      reply_to_type: null,
+      edited_at: null,
+      deleted_at: null,
       status: 'sent',
       created_at: new Date().toISOString(),
     };
@@ -816,7 +811,9 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
           insert: insertMock,
           select: () => ({
             eq: () => ({
-              maybeSingle: maybeSingleMock,
+              eq: () => ({
+                maybeSingle: maybeSingleMock,
+              }),
             }),
           }),
         }),

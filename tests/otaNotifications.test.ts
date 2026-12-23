@@ -6,7 +6,7 @@ function makeOtaManifest(version: string, mandatory = false): OtaManifest {
     version,
     buildNumber: 3,
     bundleUrl: `https://updates.example.com/bundles/${version}/bundle.zip`,
-    checksum: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    checksum: 'deadbeef',
     minNativeVersion: '1.2.0',
     channel: 'production',
     releaseNotes: 'تحسينات في الأداء وإصلاحات مهمة.',

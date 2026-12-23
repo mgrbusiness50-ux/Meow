@@ -26,6 +26,7 @@ import {
 } from './types.ts';
 import type { PreviewWorkspaceFixtures } from './dev/previewFixtures.ts';
 import {
+  type ConversationMessageCursor,
   addCustomStickerInSupabase,
   addHealthRecordInSupabase,
   createContactRequestInSupabase,
@@ -47,7 +48,6 @@ import {
   setConversationPinnedInSupabase,
   softDeletePetInSupabase,
   submitSupportMessageToSupabase,
-  buildMessageConversationFilterKey,
   subscribeToSupabaseWorkspaceRealtime,
   syncBlockInSupabase,
   toggleSavedPetInSupabase,
@@ -56,8 +56,10 @@ import {
   withdrawContactRequestInSupabase,
 } from './services/supabaseDataService.ts';
 import {
+  clearChatSignedUrlCache,
   deleteChatMediaObjects,
   editMessageInSupabase,
+  fetchMessageAttachmentsMap,
   markMessagesDeliveredInSupabase,
   resolveChatMediaSignedUrl,
   sendExtendedChatMessageInSupabase,
@@ -71,6 +73,8 @@ import {
   dataUrlToBlob,
   isDataUrl,
   isInlineOrBlobUrl,
+  REPORT_ATTACHMENTS_BUCKET,
+  SUPPORT_ATTACHMENTS_BUCKET,
   uploadImageOrPassThrough,
   uploadPetPhotosToStorage,
   uploadReportAttachmentInSupabase,
@@ -96,7 +100,11 @@ import {
   requestAccountDeletionOtpInSupabase,
 } from './services/accountManagementService.ts';
 import { processImageFileForUpload } from './utils/imageUpload.ts';
-import { validateUploadedFile } from './utils/sanitize.ts';
+import {
+  AUDIO_BUCKET_ALLOWED_MIMES,
+  resolveTrustedUploadMime,
+  validateUploadedFile,
+} from './utils/sanitize.ts';
 import { generateUuid, isValidUuid } from './utils/uuid.ts';
 import {
   getAgeRangeMonthBounds,
@@ -125,7 +133,10 @@ import {
   deactivatePushTokenInSupabase,
   ensureAndroidPushRegistered,
   getCachedAndroidPushToken,
+  getCurrentPushSessionGeneration,
   initAndroidPushNotifications,
+  invalidatePendingAndroidPushRegistrations,
+  isAndroidPushRegistrationListenerReady,
   type PushNotificationTapPayload,
   syncAndroidPushForegroundContext,
   unregisterAndroidPushNotifications,
@@ -193,16 +204,40 @@ import {
   scheduleDiscoveryAssetPreload,
 } from './services/localCacheService.ts';
 
-const SPLASH_MIN_DURATION_MS = 2000;
-const SPLASH_MAX_WAIT_MS = 15000;
-const OTA_DISMISSED_VERSION_STORAGE_KEY = 'meow_dismissed_ota_version';
-const OTA_AUTO_CHECK_COOLDOWN_MS = 10 * 60 * 1000;
-const CHAT_DRAFTS_STORAGE_KEY = 'meow_chat_drafts_v1';
-const CLINIC_NOTIFY_STORAGE_KEY = 'meow_clinic_notify_v1';
-const STORE_NOTIFY_STORAGE_KEY = 'meow_store_notify_v1';
-const SENT_MATING_GREETINGS_STORAGE_KEY = 'meow_sent_mating_greetings_v1';
-const RECENT_STICKERS_STORAGE_KEY = 'meow_recent_sticker_ids_v1';
-const FAVORITE_STICKERS_STORAGE_KEY = 'meow_favorite_sticker_ids_v1';
+import {
+  CELEBRATED_APPROVALS_STORAGE_KEY,
+  CHAT_DRAFTS_STORAGE_KEY,
+  CLINIC_NOTIFY_STORAGE_KEY,
+  DISMISSED_NOTIFICATION_IDS_STORAGE_KEY,
+  FAVORITE_STICKERS_STORAGE_KEY,
+  OTA_AUTO_CHECK_COOLDOWN_MS,
+  READ_NOTIFICATION_IDS_STORAGE_KEY,
+  RECENT_STICKERS_STORAGE_KEY,
+  REQUEST_STATUSES_STORAGE_KEY,
+  SENT_MATING_GREETINGS_STORAGE_KEY,
+  SPLASH_MAX_WAIT_MS,
+  SPLASH_MIN_DURATION_MS,
+  STORE_NOTIFY_STORAGE_KEY,
+  readStoredBooleanFlag,
+  readStoredChatDrafts,
+  readStoredDismissedOtaVersion,
+  readStoredRecord,
+  readStoredStringArray,
+  readStoredStringSet,
+  writeStoredBooleanFlag,
+  writeStoredChatDrafts,
+  writeStoredDismissedOtaVersion,
+} from './store/storageHelpers.ts';
+import {
+  DEFAULT_USER_AVATAR_FALLBACK,
+  type OnboardingStep,
+  createUnauthenticatedUserProfile,
+  detectDevAppPreviewSession,
+  detectDevOnboardingPreviewSession,
+  detectInternalReviewSession,
+} from './store/sessionDetection.ts';
+
+export type { OnboardingStep };
 export const AUTO_MATING_GREETING_TEXT = 'داااوووووود';
 export const MAIN_TAB_ORDER: MainTab[] = [
   'mating',
@@ -235,186 +270,7 @@ interface OfflineAccountCacheSnapshot {
   customStickers: CustomStickerModel[];
 }
 
-function readStoredBooleanFlag(key: string): boolean {
-  try {
-    if (typeof localStorage === 'undefined') return false;
-    return localStorage.getItem(key) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function writeStoredBooleanFlag(key: string, value: boolean): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    if (value) {
-      localStorage.setItem(key, 'true');
-    } else {
-      localStorage.removeItem(key);
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function readStoredDismissedOtaVersion(): string | null {
-  try {
-    if (typeof localStorage === 'undefined') return null;
-    const val = localStorage.getItem(OTA_DISMISSED_VERSION_STORAGE_KEY);
-    return val && val.trim() ? val.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredDismissedOtaVersion(key: string | null): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    if (key) {
-      localStorage.setItem(OTA_DISMISSED_VERSION_STORAGE_KEY, key);
-    } else {
-      localStorage.removeItem(OTA_DISMISSED_VERSION_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
-}
-
-function readStoredChatDrafts(): Map<string, string> {
-  const map = new Map<string, string>();
-  try {
-    if (typeof localStorage === 'undefined') return map;
-    const raw = localStorage.getItem(CHAT_DRAFTS_STORAGE_KEY);
-    if (!raw) return map;
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-        if (typeof k === 'string' && k && typeof v === 'string' && v) {
-          map.set(k, v);
-        }
-      }
-    }
-  } catch {
-    // Ignore malformed draft storage
-  }
-  return map;
-}
-
-function writeStoredChatDrafts(drafts: Map<string, string>): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    if (drafts.size === 0) {
-      localStorage.removeItem(CHAT_DRAFTS_STORAGE_KEY);
-      return;
-    }
-    const serialized: Record<string, string> = {};
-    for (const [k, v] of drafts.entries()) {
-      if (k && v) serialized[k] = v;
-    }
-    localStorage.setItem(CHAT_DRAFTS_STORAGE_KEY, JSON.stringify(serialized));
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
-}
-
-const DEFAULT_USER_AVATAR_FALLBACK =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Ccircle cx='60' cy='60' r='60' fill='%23F7E1C3'/%3E%3Ccircle cx='42' cy='46' r='8' fill='%23E67E22'/%3E%3Ccircle cx='60' cy='38' r='8' fill='%23E67E22'/%3E%3Ccircle cx='78' cy='46' r='8' fill='%23E67E22'/%3E%3Cpath d='M60 54c-13 0-23 9-23 20 0 9 9 15 23 15s23-6 23-15c0-11-10-20-23-20z' fill='%23E67E22'/%3E%3C/svg%3E";
-
-function createUnauthenticatedUserProfile(notificationsEnabled = true): UserProfile {
-  return {
-    id: '',
-    name: '',
-    avatar: '',
-    email: '',
-    phone: '',
-    city: '',
-    privacyMode: 'private',
-    showPhoneOnlyAfterApproval: false,
-    showPhoneInProfile: false,
-    notificationsEnabled,
-  };
-}
-
-function detectDevAppPreviewSession(): boolean {
-  if (!import.meta.env.DEV) return false;
-  if (typeof window === 'undefined') return false;
-  try {
-    if (Capacitor.isNativePlatform()) return false;
-  } catch {
-    return false;
-  }
-  const params = new URLSearchParams(window.location.search);
-  return params.get('preview') === 'app';
-}
-
-function detectInternalReviewSession(): boolean {
-  if (!(import.meta.env.DEV || (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__))) {
-    return false;
-  }
-  if (typeof window === 'undefined') return false;
-  try {
-    if (Capacitor.isNativePlatform()) return false;
-  } catch {
-    return false;
-  }
-  const params = new URLSearchParams(window.location.search);
-  const reviewParam = params.get('review');
-  if (reviewParam === '0' || reviewParam === 'false') {
-    return false;
-  }
-  if (params.get('preview') === 'app') {
-    return false;
-  }
-  if (typeof __MEOW_REVIEW_MODE__ !== 'undefined' && __MEOW_REVIEW_MODE__) {
-    return true;
-  }
-  if (reviewParam === '1' || reviewParam === 'true' || reviewParam === 'internal') {
-    return true;
-  }
-  if (params.get('preview') === 'review') {
-    return true;
-  }
-  if (import.meta.env.DEV && import.meta.env.VITE_INTERNAL_REVIEW === 'true') {
-    return true;
-  }
-  return false;
-}
-
-function detectDevOnboardingPreviewSession(): boolean {
-  if (!import.meta.env.DEV) return false;
-  if (typeof window === 'undefined') return false;
-  try {
-    if (Capacitor.isNativePlatform()) return false;
-  } catch {
-    return false;
-  }
-  const params = new URLSearchParams(window.location.search);
-  const preview = params.get('preview');
-  const step = params.get('step');
-  const validSteps: OnboardingStep[] = [
-    'splash',
-    'welcome',
-    'auth_method',
-    'owner_details',
-    'has_pet',
-    'pet_details',
-  ];
-  return (
-    preview === 'onboarding' ||
-    (step !== null && validSteps.includes(step as OnboardingStep))
-  );
-}
-
 type Listener = () => void;
-
-export type OnboardingStep =
-  | 'splash'
-  | 'welcome'
-  | 'auth_method'
-  | 'owner_details'
-  | 'has_pet'
-  | 'pet_details'
-  | 'completed';
 
 class AppStateManager {
   // Must remain first fields so subsequent initializers & constructor respect preview/review isolation
@@ -491,86 +347,28 @@ class AppStateManager {
       : true;
   private isNotificationsModalOpen: boolean = false;
   private notifications: AppNotification[] = [];
-  private readNotificationIds: Set<string> = new Set(
-    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
-      ? (() => {
-          try {
-            const parsed = JSON.parse(localStorage.getItem('meow_read_notification_ids_v1') || '[]');
-            return Array.isArray(parsed) ? parsed : [];
-          } catch {
-            return [];
-          }
-        })()
-      : []
-  );
-  private dismissedNotificationIds: Set<string> = new Set(
-    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
-      ? (() => {
-          try {
-            const parsed = JSON.parse(localStorage.getItem('meow_dismissed_notification_ids_v1') || '[]');
-            return Array.isArray(parsed) ? parsed : [];
-          } catch {
-            return [];
-          }
-        })()
-      : []
-  );
+  private readNotificationIds: Set<string> = this.canPersistLocalStorage()
+    ? readStoredStringSet(READ_NOTIFICATION_IDS_STORAGE_KEY)
+    : new Set();
+  private dismissedNotificationIds: Set<string> = this.canPersistLocalStorage()
+    ? readStoredStringSet(DISMISSED_NOTIFICATION_IDS_STORAGE_KEY)
+    : new Set();
   private processedRequestStatuses: Record<string, 'accepted' | 'rejected'> =
-    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
-      ? (() => {
-          try {
-            const parsed = JSON.parse(localStorage.getItem('meow_request_statuses_v1') || '{}');
-            return parsed && typeof parsed === 'object' ? parsed : {};
-          } catch {
-            return {};
-          }
-        })()
+    this.canPersistLocalStorage()
+      ? readStoredRecord<Record<string, 'accepted' | 'rejected'>>(REQUEST_STATUSES_STORAGE_KEY)
       : {};
-  private celebratedApprovals: Set<string> = new Set(
-    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
-      ? (() => {
-          try {
-            return JSON.parse(localStorage.getItem('meow_celebrated_approvals_v1') || '[]');
-          } catch {
-            return [];
-          }
-        })()
-      : []
-  );
-  private sentMatingGreetingRequestIds: Set<string> = new Set(
-    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
-      ? (() => {
-          try {
-            const parsed = JSON.parse(localStorage.getItem(SENT_MATING_GREETINGS_STORAGE_KEY) || '[]');
-            return Array.isArray(parsed) ? parsed : [];
-          } catch {
-            return [];
-          }
-        })()
-      : []
-  );
-  private recentStickerIds: string[] =
-    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
-      ? (() => {
-          try {
-            const parsed = JSON.parse(localStorage.getItem(RECENT_STICKERS_STORAGE_KEY) || '[]');
-            return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
-          } catch {
-            return [];
-          }
-        })()
-      : [];
-  private favoriteStickerIds: string[] =
-    this.canPersistLocalStorage() && typeof window !== 'undefined' && typeof localStorage !== 'undefined'
-      ? (() => {
-          try {
-            const parsed = JSON.parse(localStorage.getItem(FAVORITE_STICKERS_STORAGE_KEY) || '[]');
-            return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
-          } catch {
-            return [];
-          }
-        })()
-      : [];
+  private celebratedApprovals: Set<string> = this.canPersistLocalStorage()
+    ? readStoredStringSet(CELEBRATED_APPROVALS_STORAGE_KEY)
+    : new Set();
+  private sentMatingGreetingRequestIds: Set<string> = this.canPersistLocalStorage()
+    ? readStoredStringSet(SENT_MATING_GREETINGS_STORAGE_KEY)
+    : new Set();
+  private recentStickerIds: string[] = this.canPersistLocalStorage()
+    ? readStoredStringArray(RECENT_STICKERS_STORAGE_KEY)
+    : [];
+  private favoriteStickerIds: string[] = this.canPersistLocalStorage()
+    ? readStoredStringArray(FAVORITE_STICKERS_STORAGE_KEY)
+    : [];
   private chatDraftsByConvId: Map<string, string> = this.canPersistLocalStorage()
     ? readStoredChatDrafts()
     : new Map();
@@ -582,9 +380,13 @@ class AppStateManager {
   private activeConfettiBurstKey: string | null = null;
   private workspaceRealtimeUnsub: (() => void) | null = null;
   private workspaceRealtimeUserId: string | null = null;
-  private workspaceRealtimeConversationKey: string | null = null;
+  private workspaceRealtimeConversationKey: string = '';
   private activeConvRefreshInFlightId: string | null = null;
+  private conversationHasMoreById: Map<string, boolean> = new Map();
+  private conversationOldestCursorById: Map<string, ConversationMessageCursor> = new Map();
+  private loadingOlderConvIds: Set<string> = new Set();
   private androidPushUnsub: (() => void) | null = null;
+  private androidPushInitPromise: Promise<(() => void) | null> | null = null;
   private permissionModalState: {
     kind: PermissionModalKind;
     phase: PermissionModalPhase;
@@ -737,7 +539,7 @@ class AppStateManager {
   private filteringLoadingLabel: string = '';
   private filteringLoadingTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Filters (Default sortBy to 'newest' as requested)
+  // Filters (Confirmed owner rule: default unfiltered listing sort is oldest-first)
   private matingFilters: FilterState = {
     species: 'all',
     gender: 'all',
@@ -762,7 +564,7 @@ class AppStateManager {
     smartMatchingEnabled: true,
     recommendedMatchEnabled: false,
     recommendedForPetId: undefined,
-    sortBy: 'newest',
+    sortBy: 'oldest',
   };
 
   private adoptionFilters: FilterState = {
@@ -788,7 +590,7 @@ class AppStateManager {
     locationId: '',
     adoptionType: 'all',
     smartMatchingEnabled: true,
-    sortBy: 'newest',
+    sortBy: 'oldest',
   };
 
   private listeners: Set<Listener> = new Set();
@@ -1319,32 +1121,7 @@ class AppStateManager {
       }
     });
 
-    void initAndroidPushNotifications({
-      getContext: () => ({
-        activeConversationId: this.activeConversationId,
-        currentTab: this.currentTab,
-        notificationsEnabled: this.notificationsEnabled,
-      }),
-      onTokenReceived: async (token) => {
-        if (this.supabaseAuthUserId && this.notificationsEnabled && this.canSyncToSupabase()) {
-          await upsertPushTokenInSupabase({
-            userId: this.supabaseAuthUserId,
-            token,
-            platform: 'android',
-          });
-        }
-      },
-      onForegroundNotification: () => {
-        if (this.supabaseAuthUserId && this.canSyncToSupabase()) {
-          void this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
-        }
-      },
-      onNotificationTap: (payload) => {
-        this.handleExternalPushTap(payload);
-      },
-    }).then((unsub) => {
-      this.androidPushUnsub = unsub;
-    });
+    void this.ensureAndroidPushListenersInitialized();
 
     window.addEventListener('meow:open-notification', ((event: CustomEvent<{ notificationId?: string }>) => {
       if (event.detail?.notificationId) {
@@ -1355,6 +1132,117 @@ class AppStateManager {
     if (isSupabaseConfigured()) {
       this.initSupabaseAuthSync();
     }
+  }
+
+  private ensureAndroidPushListenersInitialized(): Promise<(() => void) | null> {
+    if (!this.canSyncRemotely() || typeof window === 'undefined') {
+      return Promise.resolve(null);
+    }
+    if (this.androidPushInitPromise) {
+      return this.androidPushInitPromise;
+    }
+
+    let initPromise: Promise<(() => void) | null> | null = null;
+    initPromise = initAndroidPushNotifications({
+      getContext: () => ({
+        activeConversationId: this.activeConversationId,
+        currentTab: this.currentTab,
+        notificationsEnabled: this.notificationsEnabled,
+      }),
+      onTokenReceived: async (token) => {
+        const expectedGeneration = getCurrentPushSessionGeneration();
+        const targetUserId = this.supabaseAuthUserId;
+        if (
+          targetUserId &&
+          !this.isSigningOutSupabase &&
+          this.notificationsEnabled &&
+          this.canSyncToSupabase()
+        ) {
+          await upsertPushTokenInSupabase({
+            userId: targetUserId,
+            token,
+            platform: 'android',
+            expectedGeneration,
+          });
+        }
+      },
+      onForegroundNotification: () => {
+        if (this.supabaseAuthUserId && !this.isSigningOutSupabase && this.canSyncToSupabase()) {
+          void this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
+        }
+      },
+      onNotificationTap: (payload) => {
+        this.handleExternalPushTap(payload);
+      },
+    })
+      .then((unsub) => {
+        let isAndroidNative = false;
+        try {
+          isAndroidNative =
+            typeof Capacitor !== 'undefined' &&
+            Capacitor.isNativePlatform() &&
+            Capacitor.getPlatform() === 'android';
+        } catch {
+          isAndroidNative = false;
+        }
+
+        if (isAndroidNative && !isAndroidPushRegistrationListenerReady()) {
+          if (this.androidPushInitPromise === initPromise) {
+            this.androidPushInitPromise = null;
+          }
+          this.androidPushUnsub = null;
+          return null;
+        }
+
+        this.androidPushUnsub = unsub;
+        return unsub;
+      })
+      .catch(() => {
+        if (this.androidPushInitPromise === initPromise) {
+          this.androidPushInitPromise = null;
+        }
+        this.androidPushUnsub = null;
+        return null;
+      });
+
+    this.androidPushInitPromise = initPromise;
+    return initPromise;
+  }
+
+  private async registerAndroidPushForUser(options: {
+    userId: string;
+    notificationsEnabled: boolean;
+    promptIfNeeded?: boolean;
+  }) {
+    if (
+      this.isSigningOutSupabase ||
+      !this.supabaseAuthUserId ||
+      this.supabaseAuthUserId !== options.userId
+    ) {
+      return { registered: false, reason: 'registration_superseded' };
+    }
+    await this.ensureAndroidPushListenersInitialized();
+    if (
+      this.isSigningOutSupabase ||
+      !this.supabaseAuthUserId ||
+      this.supabaseAuthUserId !== options.userId
+    ) {
+      return { registered: false, reason: 'registration_superseded' };
+    }
+    let result = await ensureAndroidPushRegistered(options);
+    if (result?.reason === 'registration_listener_not_ready') {
+      this.androidPushInitPromise = null;
+      await this.ensureAndroidPushListenersInitialized();
+      if (
+        this.isSigningOutSupabase ||
+        !this.supabaseAuthUserId ||
+        this.supabaseAuthUserId !== options.userId
+      ) {
+        return { registered: false, reason: 'registration_superseded' };
+      }
+      result = await ensureAndroidPushRegistered(options);
+    }
+    return result;
   }
 
   private initSupabaseAuthSync(): void {
@@ -1518,6 +1406,9 @@ class AppStateManager {
       }
       this.activeSupabaseAuthVersion += 1;
       this.inFlightSupabaseProfileFetch = null;
+      if (event === 'SIGNED_OUT' || this.supabaseAuthUserId || this.loadedSupabaseUserId) {
+        invalidatePendingAndroidPushRegistrations();
+      }
       this.clearLocalSupabaseSessionState({
         errorMessage: null,
         markReady: true,
@@ -1537,6 +1428,19 @@ class AppStateManager {
     }
 
     const userId = session.user.id;
+    const prevUserId = this.supabaseAuthUserId || this.loadedSupabaseUserId;
+    if (prevUserId && prevUserId !== userId) {
+      invalidatePendingAndroidPushRegistrations();
+      clearChatSignedUrlCache();
+      this.activeSupabaseAuthVersion += 1;
+      this.inFlightSupabaseProfileFetch = null;
+      this.handledDeepLinkUrls.clear();
+      this.clearLocalSupabaseSessionState({
+        errorMessage: null,
+        markReady: false,
+        preserveOnboardingSubstep: false,
+      });
+    }
     this.supabaseSession = session;
     this.supabaseAuthUserId = userId;
     this.isSupabasePasswordRecoveryState = Boolean(isPasswordRecovery || isSupabasePasswordRecoveryActive());
@@ -1710,6 +1614,44 @@ class AppStateManager {
         return res;
       }
 
+      if (res.bundle.isDeleted) {
+        this.activeSupabaseAuthVersion += 1;
+        this.inFlightSupabaseProfileFetch = null;
+        invalidatePendingAndroidPushRegistrations();
+        this.isSigningOutSupabase = true;
+        try {
+          try {
+            await unregisterAndroidPushNotifications({
+              userId: null,
+              token: getCachedAndroidPushToken(),
+            });
+          } catch {
+            // Non-fatal cleanup for deleted account
+          }
+          try {
+            await signOutFromSupabase();
+          } catch {
+            // Non-fatal if auth user already purged
+          }
+          this.clearStoredOfflineCache(userId);
+          this.clearLocalSupabaseSessionState({
+            errorMessage: 'تم حذف هذا الحساب نهائيًا ولم يعد متاحًا للاستخدام.',
+            markReady: true,
+            preserveOnboardingSubstep: false,
+          });
+          if (!this.isOnboardingPreviewSession) {
+            this.clearSplashTimers();
+            this.splashTransitionLocked = true;
+            this.onboardingStep = 'auth_method';
+          }
+        } finally {
+          this.isSigningOutSupabase = false;
+        }
+        this.cleanupWebAuthCallbackParams();
+        this.notify();
+        return res;
+      }
+
       if (!res.bundle.exists || !res.bundle.profile) {
         // Brand-new Auth user whose profiles row hasn't been created yet: let them complete owner_details (upsert creates the row)
         const sessionUser = opts?.session?.user ?? this.supabaseSession?.user ?? null;
@@ -1765,7 +1707,7 @@ class AppStateManager {
       }
       this.ensureWorkspaceRealtime(userId);
       if (res.bundle.onboardingDone) {
-        void ensureAndroidPushRegistered({
+        void this.registerAndroidPushForUser({
           userId,
           notificationsEnabled: this.notificationsEnabled,
           promptIfNeeded: false,
@@ -2052,7 +1994,7 @@ class AppStateManager {
                 clonedMessages.push({ ...pMsg });
               }
             }
-            clonedMessages.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
+            clonedMessages.sort((a, b) => this.compareMessagesChronological(a, b));
           }
 
           const isViewingThisConv =
@@ -2123,6 +2065,18 @@ class AppStateManager {
         this.syncSelectedPetForDetailAfterSync();
         this.isUsingOfflineCacheState = false;
         this.persistOfflineSnapshotForCurrentUser();
+        const nextConvKey = mergedConversations
+          .map((c) => c.id)
+          .filter((id) => isValidUuid(id))
+          .sort()
+          .join(',');
+        if (
+          this.workspaceRealtimeUnsub &&
+          this.workspaceRealtimeUserId === userId &&
+          nextConvKey !== this.workspaceRealtimeConversationKey
+        ) {
+          this.ensureWorkspaceRealtime(userId, true);
+        }
         scheduleDiscoveryAssetPreload([
           ...this.userPets,
           ...this.matingPets,
@@ -2138,10 +2092,6 @@ class AppStateManager {
         return false;
       } finally {
         this.isWorkspaceHydrating = false;
-        if (this.supabaseAuthUserId === userId) {
-          // Rebuild the Realtime message filter when the conversation list changed.
-          this.ensureWorkspaceRealtime(userId);
-        }
         if (this.activeWorkspaceHydratePromise === run) {
           this.activeWorkspaceHydratePromise = null;
         }
@@ -2171,7 +2121,12 @@ class AppStateManager {
       return;
     }
 
-    const mapped = mapDbMessageToModel(row, userId);
+    const isMediaRow = !row.deleted_at && row.type !== 'text';
+    const attachments = isMediaRow
+      ? (await fetchMessageAttachmentsMap([row.id])).get(row.id)
+      : undefined;
+
+    const mapped = mapDbMessageToModel(row, userId, attachments);
     mapped.senderName =
       mapped.senderId === 'system'
         ? 'Meow'
@@ -2209,20 +2164,22 @@ class AppStateManager {
         localError: undefined,
         editedAt: isDeletedRow ? undefined : mapped.editedAt || existing.editedAt,
         fileUrl: isDeletedRow ? undefined : mapped.fileUrl || existing.fileUrl,
-        storagePath: isDeletedRow ? undefined : mapped.storagePath,
-        fileName: isDeletedRow ? undefined : mapped.fileName,
-        stickerUrl: isDeletedRow ? undefined : mapped.stickerUrl,
+        storagePath: isDeletedRow ? undefined : mapped.storagePath || existing.storagePath,
+        fileName: isDeletedRow ? undefined : mapped.fileName || existing.fileName,
+        fileSize: isDeletedRow ? undefined : mapped.fileSize || existing.fileSize,
+        audioDuration: isDeletedRow ? undefined : mapped.audioDuration ?? existing.audioDuration,
+        stickerUrl: isDeletedRow ? undefined : mapped.stickerUrl || existing.stickerUrl,
         replyTo: isDeletedRow ? undefined : mapped.replyTo || existing.replyTo,
       };
     } else {
       conv.messages.push(mapped);
     }
 
-    conv.messages.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
+    conv.messages.sort((a, b) => this.compareMessagesChronological(a, b));
 
     const latestMsg = conv.messages[conv.messages.length - 1];
     if (latestMsg && latestMsg.id === mapped.id) {
-      conv.lastMessage = formatDbMessagePreview(row);
+      conv.lastMessage = formatDbMessagePreview(row, attachments);
       if (eventType === 'INSERT') {
         conv.lastMessageTime = 'الآن';
       }
@@ -2274,19 +2231,41 @@ class AppStateManager {
     this.notify();
   }
 
+  private compareMessagesChronological(a: ChatMessage, b: ChatMessage): number {
+    const timeDiff = (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0);
+    if (timeDiff !== 0) return timeDiff;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  }
+
+  private isMessageOlderThanCursor(
+    msg: ChatMessage,
+    cursor: ConversationMessageCursor | null
+  ): boolean {
+    if (!cursor) return false;
+    const cursorMs = Date.parse(cursor.createdAt);
+    if (Number.isNaN(cursorMs)) return false;
+    const msgMs = msg.createdAtMs ?? 0;
+    if (msgMs < cursorMs) return true;
+    if (msgMs > cursorMs) return false;
+    if (msg.createdAtIso && msg.createdAtIso !== cursor.createdAt) {
+      return msg.createdAtIso < cursor.createdAt;
+    }
+    return msg.id < cursor.id;
+  }
+
   private ensureWorkspaceRealtime(userId: string, force = false): void {
     if (!this.canSyncRemotely() || !isSupabaseConfigured() || !isValidUuid(userId)) {
       return;
     }
-    const conversationIds = this.conversations.map((c) => c.id).filter(Boolean);
-    // Key = the effective Realtime message filter. Null when unfiltered (no
-    // valid ids, or >100 conversations): list churn then cannot resubscribe.
-    const conversationKey = buildMessageConversationFilterKey(conversationIds);
+    const conversationIds = Array.from(
+      new Set(this.conversations.map((c) => c.id).filter((id) => isValidUuid(id)))
+    ).sort();
+    const nextConvKey = conversationIds.join(',');
     if (
       !force &&
       this.workspaceRealtimeUnsub &&
       this.workspaceRealtimeUserId === userId &&
-      this.workspaceRealtimeConversationKey === conversationKey
+      this.workspaceRealtimeConversationKey === nextConvKey
     ) {
       return;
     }
@@ -2294,11 +2273,10 @@ class AppStateManager {
       this.workspaceRealtimeUnsub();
       this.workspaceRealtimeUnsub = null;
       this.workspaceRealtimeUserId = null;
-      this.workspaceRealtimeConversationKey = null;
     }
     try {
       this.workspaceRealtimeUserId = userId;
-      this.workspaceRealtimeConversationKey = conversationKey;
+      this.workspaceRealtimeConversationKey = nextConvKey;
       this.workspaceRealtimeUnsub = subscribeToSupabaseWorkspaceRealtime(
         userId,
         () => {
@@ -2307,6 +2285,7 @@ class AppStateManager {
           }
         },
         {
+          conversationIds,
           onMessageEvent: (eventType, row) => {
             void this.handleRealtimeMessageEvent(userId, eventType, row);
           },
@@ -2333,13 +2312,11 @@ class AppStateManager {
               void this.hydrateSupabaseWorkspaceForUser(userId);
             }
           },
-        },
-        { messageConversationIds: conversationIds }
+        }
       );
     } catch {
       this.workspaceRealtimeUnsub = null;
       this.workspaceRealtimeUserId = null;
-      this.workspaceRealtimeConversationKey = null;
     }
   }
 
@@ -2353,8 +2330,12 @@ class AppStateManager {
       this.workspaceRealtimeUnsub = null;
     }
     this.workspaceRealtimeUserId = null;
-    this.workspaceRealtimeConversationKey = null;
+    this.workspaceRealtimeConversationKey = '';
     this.activeConvRefreshInFlightId = null;
+    this.conversationHasMoreById.clear();
+    this.conversationOldestCursorById.clear();
+    this.loadingOlderConvIds.clear();
+    clearChatSignedUrlCache();
     this.activeWorkspaceHydratePromise = null;
     this.isWorkspaceHydrating = false;
     this.hasCompletedInitialWorkspaceLoad =
@@ -3402,29 +3383,34 @@ class AppStateManager {
       return res;
     }
 
+    this.isSigningOutSupabase = true;
     try {
-      await unregisterAndroidPushNotifications({
-        userId: deletingUserId,
-        token: getCachedAndroidPushToken(),
-      });
-    } catch {
-      // Server already cleared user_push_tokens
-    }
-    try {
-      await signOutFromSupabase();
-    } catch {
-      // Auth record already deleted on server; clean local session below
-    }
+      try {
+        await unregisterAndroidPushNotifications({
+          userId: deletingUserId,
+          token: getCachedAndroidPushToken(),
+        });
+      } catch {
+        // Server already cleared user_push_tokens
+      }
+      try {
+        await signOutFromSupabase();
+      } catch {
+        // Auth record already deleted on server; clean local session below
+      }
 
-    this.activeSupabaseAuthVersion += 1;
-    this.inFlightSupabaseProfileFetch = null;
-    this.handledDeepLinkUrls.clear();
-    this.clearStoredOfflineCache(deletingUserId);
-    this.clearLocalSupabaseSessionState({
-      errorMessage: null,
-      markReady: true,
-      preserveOnboardingSubstep: false,
-    });
+      this.activeSupabaseAuthVersion += 1;
+      this.inFlightSupabaseProfileFetch = null;
+      this.handledDeepLinkUrls.clear();
+      this.clearStoredOfflineCache(deletingUserId);
+      this.clearLocalSupabaseSessionState({
+        errorMessage: null,
+        markReady: true,
+        preserveOnboardingSubstep: false,
+      });
+    } finally {
+      this.isSigningOutSupabase = false;
+    }
     this.onboardingStep = 'auth_method';
     this.isSettingsDrawerOpen = false;
     this.isEditOwnerModalOpen = false;
@@ -3626,7 +3612,7 @@ class AppStateManager {
       if (result.ran && result.notifications?.granted && this.notificationsEnabled) {
         const activeUid = this.supabaseAuthUserId || this.user.id;
         if (activeUid && this.canSyncToSupabase()) {
-          void ensureAndroidPushRegistered({
+          void this.registerAndroidPushForUser({
             userId: activeUid,
             notificationsEnabled: true,
             promptIfNeeded: false,
@@ -3651,7 +3637,7 @@ class AppStateManager {
     if (status === 'granted') {
       const activeUid = this.supabaseAuthUserId || this.user.id;
       if (activeUid && this.canSyncToSupabase()) {
-        void ensureAndroidPushRegistered({
+        void this.registerAndroidPushForUser({
           userId: activeUid,
           notificationsEnabled: true,
           promptIfNeeded: false,
@@ -3675,7 +3661,7 @@ class AppStateManager {
     if (outcome.granted) {
       const activeUid = this.supabaseAuthUserId || this.user.id;
       if (activeUid && this.canSyncToSupabase()) {
-        void ensureAndroidPushRegistered({
+        void this.registerAndroidPushForUser({
           userId: activeUid,
           notificationsEnabled: true,
           promptIfNeeded: false,
@@ -3816,7 +3802,7 @@ class AppStateManager {
         this.permissionModalState = null;
         const activeUid = this.supabaseAuthUserId || this.user.id;
         if (activeUid && this.canSyncToSupabase()) {
-          void ensureAndroidPushRegistered({
+          void this.registerAndroidPushForUser({
             userId: activeUid,
             notificationsEnabled: true,
             promptIfNeeded: false,
@@ -3902,7 +3888,7 @@ class AppStateManager {
       this.supabaseAuthUserId &&
       this.canSyncToSupabase()
     ) {
-      void ensureAndroidPushRegistered({
+      void this.registerAndroidPushForUser({
         userId: this.supabaseAuthUserId,
         notificationsEnabled: true,
         promptIfNeeded: false,
@@ -3940,7 +3926,7 @@ class AppStateManager {
     const res = await this.triggerNotificationPermissionFlow();
     if (res.granted && isNative) {
       const activeUid = this.supabaseAuthUserId || this.user.id;
-      await ensureAndroidPushRegistered({
+      await this.registerAndroidPushForUser({
         userId: activeUid,
         notificationsEnabled: this.notificationsEnabled,
         promptIfNeeded: false,
@@ -4668,6 +4654,13 @@ class AppStateManager {
     if (this.supabaseAuthUserId) {
       void this.hydrateSupabaseWorkspaceForUser(this.supabaseAuthUserId);
       this.ensureWorkspaceRealtime(this.supabaseAuthUserId);
+      if (this.notificationsEnabled && this.canSyncToSupabase()) {
+        void this.registerAndroidPushForUser({
+          userId: this.supabaseAuthUserId,
+          notificationsEnabled: true,
+          promptIfNeeded: false,
+        });
+      }
     }
     this.scheduleStartupPermissionsIfEligible();
     this.notify();
@@ -5500,7 +5493,7 @@ class AppStateManager {
         locationId: '',
         recommendedMatchEnabled: false,
         recommendedForPetId: undefined,
-        sortBy: 'newest',
+        sortBy: 'oldest',
       };
       this.recalculateAllCompatibilities();
       this.notify();
@@ -5610,7 +5603,7 @@ class AppStateManager {
       smartMatchingEnabled: true,
       recommendedMatchEnabled: false,
       recommendedForPetId: undefined,
-      sortBy: 'newest',
+      sortBy: 'oldest',
     };
     this.recalculateAllCompatibilities();
     this.notify();
@@ -5640,7 +5633,7 @@ class AppStateManager {
       locationId: '',
       adoptionType: 'all',
       smartMatchingEnabled: true,
-      sortBy: 'newest',
+      sortBy: 'oldest',
     };
     this.notify();
   }
@@ -5998,11 +5991,24 @@ class AppStateManager {
       const res = await fetchConversationMessagesInSupabase(conversationId, actorId, {
         otherUserName: conv.otherUserName,
         currentUserName: this.user.name || 'أنت',
+        limit: 100,
       });
       if (!res.success || !res.data || this.supabaseAuthUserId !== actorId) return;
 
       const targetConv = this.conversations.find((c) => c.id === conversationId);
       if (!targetConv) return;
+
+      if (typeof res.hasMore === 'boolean' && !this.conversationHasMoreById.has(conversationId)) {
+        this.conversationHasMoreById.set(conversationId, res.hasMore);
+      }
+      const nextOldestCursor: ConversationMessageCursor | null =
+        res.oldestCursor ??
+        (res.oldestCreatedAt && res.data[0]?.id
+          ? { createdAt: res.oldestCreatedAt, id: res.data[0].id }
+          : null);
+      if (nextOldestCursor && !this.conversationOldestCursorById.has(conversationId)) {
+        this.conversationOldestCursorById.set(conversationId, nextOldestCursor);
+      }
 
       const pendingLocal = targetConv.messages.filter(
         (m) => m.localStatus === 'sending' || m.localStatus === 'failed'
@@ -6021,12 +6027,35 @@ class AppStateManager {
           : srvMsg;
       });
       const mergedIds = new Set(merged.map((m) => m.id));
+      const sortedFetched = [...merged].sort((a, b) => this.compareMessagesChronological(a, b));
+      const oldestFetchedMsg = sortedFetched[0] ?? null;
+      const oldestFetchedCursor: ConversationMessageCursor | null =
+        res.oldestCursor ??
+        (oldestFetchedMsg
+          ? {
+              createdAt:
+                oldestFetchedMsg.createdAtIso ||
+                new Date(oldestFetchedMsg.createdAtMs ?? 0).toISOString(),
+              id: oldestFetchedMsg.id,
+            }
+          : null);
+      for (const existingMsg of targetConv.messages) {
+        if (
+          !mergedIds.has(existingMsg.id) &&
+          this.isMessageOlderThanCursor(existingMsg, oldestFetchedCursor) &&
+          existingMsg.localStatus !== 'sending' &&
+          existingMsg.localStatus !== 'failed'
+        ) {
+          merged.push(existingMsg);
+          mergedIds.add(existingMsg.id);
+        }
+      }
       for (const pendingMsg of pendingLocal) {
         if (!mergedIds.has(pendingMsg.id)) {
           merged.push(pendingMsg);
         }
       }
-      merged.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
+      merged.sort((a, b) => this.compareMessagesChronological(a, b));
       targetConv.messages = merged;
       if (this.activeConversationId === conversationId && this.currentTab === 'chat') {
         targetConv.unreadCount = 0;
@@ -6037,6 +6066,79 @@ class AppStateManager {
       if (this.activeConvRefreshInFlightId === conversationId) {
         this.activeConvRefreshInFlightId = null;
       }
+    }
+  }
+
+  public hasOlderConversationMessages(conversationId: string): boolean {
+    return this.conversationHasMoreById.get(conversationId) === true;
+  }
+
+  public async loadOlderMessagesForConversationAsync(conversationId: string): Promise<boolean> {
+    if (
+      !this.canSyncToSupabase() ||
+      this.isNetworkCurrentlyOffline() ||
+      !isValidUuid(conversationId) ||
+      this.loadingOlderConvIds.has(conversationId)
+    ) {
+      return false;
+    }
+    const actorId = this.supabaseAuthUserId || this.user.id;
+    const conv = this.conversations.find((c) => c.id === conversationId);
+    if (!conv || !isValidUuid(actorId)) return false;
+
+    const oldestSyncedMsg = conv.messages.find(
+      (m) => m.localStatus !== 'sending' && m.localStatus !== 'failed'
+    );
+    const fallbackCursor: ConversationMessageCursor | undefined =
+      oldestSyncedMsg && (oldestSyncedMsg.createdAtIso || oldestSyncedMsg.createdAtMs)
+        ? {
+            createdAt:
+              oldestSyncedMsg.createdAtIso ||
+              new Date(oldestSyncedMsg.createdAtMs!).toISOString(),
+            id: oldestSyncedMsg.id,
+          }
+        : undefined;
+    const cursor = this.conversationOldestCursorById.get(conversationId) || fallbackCursor;
+    if (!cursor) {
+      this.conversationHasMoreById.set(conversationId, false);
+      return false;
+    }
+
+    this.loadingOlderConvIds.add(conversationId);
+    try {
+      const res = await fetchConversationMessagesInSupabase(conversationId, actorId, {
+        otherUserName: conv.otherUserName,
+        currentUserName: this.user.name || 'أنت',
+        limit: 100,
+        beforeCursor: cursor,
+      });
+      if (!res.success || !res.data || this.supabaseAuthUserId !== actorId) {
+        return false;
+      }
+      const targetConv = this.conversations.find((c) => c.id === conversationId);
+      if (!targetConv) return false;
+
+      const existingIds = new Set(targetConv.messages.map((m) => m.id));
+      const olderToPrepend = res.data.filter((m) => !existingIds.has(m.id));
+      if (olderToPrepend.length > 0) {
+        targetConv.messages = [...olderToPrepend, ...targetConv.messages].sort((a, b) =>
+          this.compareMessagesChronological(a, b)
+        );
+      }
+      this.conversationHasMoreById.set(conversationId, Boolean(res.hasMore));
+      const nextCursor: ConversationMessageCursor | null =
+        res.oldestCursor ??
+        (res.oldestCreatedAt && res.data[0]?.id
+          ? { createdAt: res.oldestCreatedAt, id: res.data[0].id }
+          : null);
+      if (nextCursor) {
+        this.conversationOldestCursorById.set(conversationId, nextCursor);
+      }
+      this.persistOfflineSnapshotForCurrentUser();
+      this.notify();
+      return true;
+    } finally {
+      this.loadingOlderConvIds.delete(conversationId);
     }
   }
 
@@ -7098,10 +7200,17 @@ class AppStateManager {
         if (distA !== distB) return distA - distB;
         return new Date(b.pet.createdAt).getTime() - new Date(a.pet.createdAt).getTime();
       });
-    } else {
+    } else if (f.sortBy === 'newest') {
       ranked.sort(
         (a, b) => new Date(b.pet.createdAt).getTime() - new Date(a.pet.createdAt).getTime()
       );
+    } else {
+      // Confirmed owner rule: unfiltered default sort is oldest-first (created_at ASC, id ASC)
+      ranked.sort((a, b) => {
+        const diff = new Date(a.pet.createdAt).getTime() - new Date(b.pet.createdAt).getTime();
+        if (diff !== 0) return diff;
+        return a.pet.id < b.pet.id ? -1 : a.pet.id > b.pet.id ? 1 : 0;
+      });
     }
 
     return ranked.map((r) => r.pet);
@@ -7188,10 +7297,17 @@ class AppStateManager {
         if (distA !== distB) return distA - distB;
         return new Date(b.pet.createdAt).getTime() - new Date(a.pet.createdAt).getTime();
       });
-    } else {
+    } else if (f.sortBy === 'newest') {
       ranked.sort(
         (a, b) => new Date(b.pet.createdAt).getTime() - new Date(a.pet.createdAt).getTime()
       );
+    } else {
+      // Confirmed owner rule: unfiltered default sort is oldest-first (created_at ASC, id ASC)
+      ranked.sort((a, b) => {
+        const diff = new Date(a.pet.createdAt).getTime() - new Date(b.pet.createdAt).getTime();
+        if (diff !== 0) return diff;
+        return a.pet.id < b.pet.id ? -1 : a.pet.id > b.pet.id ? 1 : 0;
+      });
     }
 
     return ranked.map((r) => r.pet);
@@ -9379,7 +9495,7 @@ class AppStateManager {
   ): void {
     if (!this.activeConversationId) return;
     const conv = this.conversations.find((c) => c.id === this.activeConversationId);
-    if (!conv || this.isUserBlocked(conv.otherUserId)) return;
+    if (!conv || conv.isFrozen || this.isUserBlocked(conv.otherUserId)) return;
 
     const actorId = this.canSyncToSupabase()
       ? this.supabaseAuthUserId || this.user.id
@@ -9578,6 +9694,7 @@ class AppStateManager {
     const compressed = await processImageFileForUpload(params.file, {
       maxDimension: 1280,
       quality: 0.82,
+      bucket: 'chat-media',
     });
     if (!compressed.success) {
       return {
@@ -9668,7 +9785,7 @@ class AppStateManager {
     }
 
     const validationKind = params.kind === 'video' ? 'video' : 'document';
-    const check = validateUploadedFile(params.file, validationKind);
+    const check = validateUploadedFile(params.file, validationKind, { bucket: 'chat-media' });
     if (!check.valid) {
       return {
         success: false,
@@ -9686,7 +9803,7 @@ class AppStateManager {
         conversationId: conv.id,
         senderId: this.supabaseAuthUserId || this.user.id,
         blob: params.file,
-        mimeType: params.file.type || 'application/octet-stream',
+        mimeType: check.resolvedMime || params.file.type,
         fileName: params.file.name,
       });
       if (!uploadRes.success || !uploadRes.storagePath) {
@@ -9752,6 +9869,17 @@ class AppStateManager {
     if (params.audioBlob.size > 10 * 1024 * 1024) {
       return { success: false, errorMessage: 'حجم الرسالة الصوتية أكبر من المسموح (10 ميجابايت).' };
     }
+    const resolvedAudioMime = resolveTrustedUploadMime({
+      rawMime: params.mimeType || params.audioBlob.type,
+      allowedMimes: AUDIO_BUCKET_ALLOWED_MIMES,
+    });
+    if (!resolvedAudioMime) {
+      return {
+        success: false,
+        errorMessage:
+          'صيغة الرسالة الصوتية مش مدعومة. الصيغ المسموحة: WEBM / OGG / MP4 / M4A / MP3 / WAV / AAC / 3GP / AMR.',
+      };
+    }
 
     if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return {
@@ -9767,7 +9895,7 @@ class AppStateManager {
         conversationId: conv.id,
         senderId: this.supabaseAuthUserId || this.user.id,
         blob: params.audioBlob,
-        mimeType: params.mimeType || params.audioBlob.type || 'audio/webm',
+        mimeType: resolvedAudioMime,
       });
       if (!uploadRes.success || !uploadRes.storagePath) {
         const errMsg = uploadRes.errorMessage || 'ماقدرناش نرفع الرسالة الصوتية، جرب تاني.';
@@ -9820,7 +9948,7 @@ class AppStateManager {
   ): Promise<void> {
     const conv = this.conversations.find((c) => c.id === conversationId);
     const targetMsg = conv?.messages.find((m) => m.id === messageId);
-    if (!conv || !targetMsg || targetMsg.localStatus !== 'failed') return;
+    if (!conv || conv.isFrozen || !targetMsg || targetMsg.localStatus !== 'failed') return;
     if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return;
     }
@@ -9874,6 +10002,9 @@ class AppStateManager {
   ): Promise<{ success: boolean; errorMessage?: string }> {
     const conv = this.conversations.find((c) => c.id === conversationId);
     const msg = conv?.messages.find((m) => m.id === messageId);
+    if (conv?.isFrozen) {
+      return { success: false, errorMessage: 'المحادثة للقراءة فقط ولا يمكن تعديل الرسائل.' };
+    }
     if (
       !conv ||
       !msg ||
@@ -10244,14 +10375,18 @@ class AppStateManager {
       }
     }
 
+    let supportAttachmentMime: string | undefined;
     if (options?.attachmentFile) {
-      const check = validateUploadedFile(options.attachmentFile, 'image');
+      const check = validateUploadedFile(options.attachmentFile, 'image', {
+        bucket: SUPPORT_ATTACHMENTS_BUCKET,
+      });
       if (!check.valid) {
         return {
           success: false,
           errorMessage: check.errorMessage || 'صيغة الصورة المرفقة مش مدعومة.',
         };
       }
+      supportAttachmentMime = check.resolvedMime;
     }
 
     if (this.isReviewOrPreviewMode()) {
@@ -10279,6 +10414,7 @@ class AppStateManager {
         const compressed = await processImageFileForUpload(options.attachmentFile, {
           maxDimension: 1280,
           quality: 0.82,
+          bucket: SUPPORT_ATTACHMENTS_BUCKET,
         });
         if (!compressed.success) {
           return {
@@ -10288,7 +10424,8 @@ class AppStateManager {
         }
         const converted = dataUrlToBlob(compressed.dataUrl);
         const blob = converted?.blob || options.attachmentFile;
-        const mimeType = converted?.mimeType || options.attachmentFile.type || 'image/jpeg';
+        const mimeType =
+          converted?.mimeType || supportAttachmentMime || options.attachmentFile.type;
         const uploadRes = await uploadSupportAttachmentInSupabase({
           userId: this.supabaseAuthUserId,
           blob,
@@ -10617,14 +10754,18 @@ class AppStateManager {
       return { success: false, errorMessage: 'لا يوجد اتصال بالإنترنت' };
     }
 
+    let reportAttachmentMime: string | undefined;
     if (options?.attachmentFile) {
-      const check = validateUploadedFile(options.attachmentFile, 'image');
+      const check = validateUploadedFile(options.attachmentFile, 'image', {
+        bucket: REPORT_ATTACHMENTS_BUCKET,
+      });
       if (!check.valid) {
         return {
           success: false,
           errorMessage: check.errorMessage || 'صيغة الصورة المرفقة مش مدعومة.',
         };
       }
+      reportAttachmentMime = check.resolvedMime;
     }
 
     const target = this.pendingReportTarget;
@@ -10635,6 +10776,7 @@ class AppStateManager {
         const compressed = await processImageFileForUpload(options.attachmentFile, {
           maxDimension: 1280,
           quality: 0.82,
+          bucket: REPORT_ATTACHMENTS_BUCKET,
         });
         if (!compressed.success) {
           return {
@@ -10644,7 +10786,8 @@ class AppStateManager {
         }
         const converted = dataUrlToBlob(compressed.dataUrl);
         const blob = converted?.blob || options.attachmentFile;
-        const mimeType = converted?.mimeType || options.attachmentFile.type || 'image/jpeg';
+        const mimeType =
+          converted?.mimeType || reportAttachmentMime || options.attachmentFile.type;
         const uploadRes = await uploadReportAttachmentInSupabase({
           userId: this.supabaseAuthUserId || this.user.id,
           blob,

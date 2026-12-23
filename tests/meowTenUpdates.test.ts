@@ -20,14 +20,8 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
     governorate: 'القاهرة',
     city: 'المعادي',
     area: 'دجلة',
-    color: 'أبيض',
-    distanceKm: 3,
-    healthStatus: 'ممتازة',
-    healthNotes: '',
-    ownerPrivacy: 'private',
-    createdAt: '2026-10-01T10:00:00.000Z',
     ...overrides,
-  };
+  } as unknown as Pet;
 }
 
 describe('Meow 10-Item Targeted Updates & Fixes', () => {
@@ -170,7 +164,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       lastMessage: 'مرحبا',
       lastMessageTime: 'الآن',
       unreadCount: 0,
-      ownerPrivacy: 'public',
+      ownerPrivacy: 'private',
       messages: [
         {
           id: 'msg-sys-approve',
@@ -247,7 +241,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     });
     const immutErrRes = await softDeleteMessageInSupabase(msgId, userId);
     expect(immutErrRes.success).toBe(false);
-    expect(immutErrRes.errorMessage).toContain('migration 003');
+    expect(immutErrRes.errorMessage).toContain('تمنع تعديل أو مسح الرسالة');
 
     maybeSingleMock.mockResolvedValueOnce({
       data: { id: msgId, deleted_at: '2026-12-02T10:00:00.000Z' },
@@ -435,11 +429,11 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
   });
 
   it('Item 6: MatingView and AdoptionView show loading state during initial hydration and retry error on failure instead of premature empty state', async () => {
-    const hydrateControl: { resolve?: (val: unknown) => void } = {};
+    let resolveHydrate: ((val: any) => void) | null = null;
     const hydrateMock = vi.fn(
       () =>
         new Promise((resolve) => {
-          hydrateControl.resolve = resolve;
+          resolveHydrate = resolve;
         })
     );
 
@@ -466,10 +460,6 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       setConversationPinnedInSupabase: vi.fn(),
       softDeletePetInSupabase: vi.fn(),
       submitSupportMessageToSupabase: vi.fn(),
-      buildMessageConversationFilterKey: vi.fn(
-        (ids?: string[] | null) =>
-          ids && ids.filter((id) => typeof id === 'string').sort().join(',')
-      ),
       subscribeToSupabaseWorkspaceRealtime: vi.fn(() => () => {}),
       syncBlockInSupabase: vi.fn(),
       toggleSavedPetInSupabase: vi.fn(),
@@ -495,7 +485,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
     expect(renderAdoptionView()).toContain('adoption-initial-loading-state');
     expect(renderAdoptionView()).not.toContain('لا توجد حالات تبني مطابقة');
 
-    hydrateControl.resolve?.({
+    (resolveHydrate as ((val: any) => void) | null)?.({
       success: false,
       data: null,
       errorMessage: 'تعذر الوصول للخادم',
@@ -619,7 +609,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
       name: 'عائلة قطط كبيرة جداً ذات وصف طويل لا يجب أن يمدد ارتفاع البطاقة',
       groupMembers: [
         {
-          petId: 'gm-1',
+          id: 'gm-1',
           name: 'لولي',
           species: 'cat',
           breed: 'شيرازي',
@@ -631,9 +621,9 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
           personality: [],
           healthNotes: '',
           individualPhotos: ['https://example.com/c1.jpg'],
-        },
+        } as unknown as NonNullable<Pet['groupMembers']>[number],
         {
-          petId: 'gm-2',
+          id: 'gm-2',
           name: 'مشمش',
           species: 'cat',
           breed: 'بلدي',
@@ -645,7 +635,7 @@ describe('Meow 10-Item Targeted Updates & Fixes', () => {
           personality: [],
           healthNotes: '',
           individualPhotos: ['https://example.com/c2.jpg'],
-        },
+        } as unknown as NonNullable<Pet['groupMembers']>[number],
       ],
     });
 

@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation, Pet } from '../src/types.ts';
-import type { DbProfileRow, DbUserPrivateDetailsRow } from '../src/services/supabaseMappers.ts';
 
 function makePet(overrides: Partial<Pet> = {}): Pet {
   return {
@@ -26,8 +25,8 @@ function makePet(overrides: Partial<Pet> = {}): Pet {
     status: overrides.status || 'mating',
     ownerId: overrides.ownerId || 'owner-other',
     ownerName: overrides.ownerName || 'محمد',
+    ownerPrivacy: overrides.ownerPrivacy ?? 'private',
     ownerAvatar: '',
-    ownerPrivacy: overrides.ownerPrivacy || 'private',
     createdAt: overrides.createdAt || '2026-12-01',
     ...overrides,
   };
@@ -285,9 +284,8 @@ describe('Meow Track B Updates (Optional group photo, own listings + الكل, s
         onboardingDone: true,
         adviceDismissed: false,
         isDeleted: false,
-        // Intentionally malformed row: the cache must never persist raw profile fields.
-        rawProfile: { secret_field: 'do-not-store' } as unknown as DbProfileRow,
-        rawPrivateDetails: { phone_secret: '01099998888' } as unknown as DbUserPrivateDetailsRow,
+        rawProfile: { secret_field: 'do-not-store' } as never,
+        rawPrivateDetails: { phone_secret: '01099998888' } as never,
       },
       user: {
         id: userId,
@@ -346,7 +344,7 @@ describe('Meow Track B Updates (Optional group photo, own listings + الكل, s
     expect(localStorage.getItem(`${cacheSvc.OFFLINE_CACHE_KEY_PREFIX}u-c`)).not.toBeNull();
 
     // Background image preload respects Save-Data and skips data: URLs
-    const fetchSpy = vi.fn(async (_input: string) => new Response('', { status: 200 }));
+    const fetchSpy = vi.fn(async () => new Response('', { status: 200 }));
     vi.stubGlobal('fetch', fetchSpy);
     Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => true });
     Object.defineProperty(window.navigator, 'connection', {
@@ -370,7 +368,7 @@ describe('Meow Track B Updates (Optional group photo, own listings + الكل, s
     ]);
     await vi.advanceTimersByTimeAsync(2000);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(fetchSpy.mock.calls[0][0]).toBe('https://cdn.example.com/2.jpg');
+    expect((fetchSpy.mock.calls[0] as unknown[])[0]).toBe('https://cdn.example.com/2.jpg');
   });
 
   it('4. Gender field appears directly below Species in FilterModal, AddPetModal, and OnboardingView pet details', async () => {

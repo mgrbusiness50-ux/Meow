@@ -1,0 +1,30 @@
+title = "Meow Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+# Verified benign baseline findings (no real credentials):
+# - Firebase web client config contains a public browser API key by design.
+# - Old generated web assets in git history were removed from HEAD and embed public browser keys.
+# - Local storage key-name constants in src/state.ts and permissionPolicyService.ts are not secrets.
+# - Test files listed below contain dummy fixture tokens/passwords/keys only.
+[[allowlists]]
+description = "Public Firebase web client configuration (browser API key is not a secret)"
+paths = ['''^firebase-applet-config\.json$''']
+
+[[allowlists]]
+description = "Generated build assets present only in old history (removed from HEAD)"
+paths = ['''^android/app/src/main/assets/public/''']
+
+[[allowlists]]
+description = "LocalStorage key-name constants are not credentials"
+regexTarget = "line"
+regexes = ['''_STORAGE_KEY\s*=\s*['"]''']
+
+[[allowlists]]
+description = "Unit-test fixture tokens/passwords/keys (dummy values only)"
+paths = [
+  '''^tests/otpRecovery\.test\.ts$''',
+  '''^tests/meowComprehensiveFixes\.test\.ts$''',
+  '''^tests/rebuildHardening\.test\.ts$''',
+]

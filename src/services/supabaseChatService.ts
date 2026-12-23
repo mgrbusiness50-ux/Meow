@@ -1,10 +1,19 @@
 import { ChatMessage } from '../types.ts';
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient.ts';
 import {
+  DbMessageAttachmentInsert,
+  DbMessageAttachmentRow,
   DbMessageRow,
   formatArabicClock,
   mapDbMessageToModel,
+  parseAttachmentByteSizeLabel,
+  sanitizeStoragePath,
 } from './supabaseMappers.ts';
+import {
+  CHAT_MEDIA_ALLOWED_MIMES,
+  resolveTrustedUploadMime,
+  STORAGE_BUCKET_CONFIG,
+} from '../utils/sanitize.ts';
 import {
   classifyStorageUploadError,
   StorageErrorCategory,
@@ -37,12 +46,27 @@ function getDbErrorMessage(err: unknown, fallback: string): string {
   if (
     code === '42703' ||
     code === 'PGRST204' ||
-    message.includes('deleted_at') && (message.includes('column') || message.includes('schema cache'))
+    (message.includes('deleted_at') && (message.includes('column') || message.includes('schema cache')))
   ) {
-    return 'ميزة مسح الرسائل تحتاج تحديث قاعدة البيانات (migration 003) لتفعيل حقل المسح.';
+    return 'تعذر تنفيذ العملية بسبب عدم تطابق مخطط الرسائل على السيرفر.';
+  }
+  if (message.includes('conversation_frozen') || message.includes('participant_deleted')) {
+    return 'تم إيقاف هذه المحادثة للقراءة فقط ولا يمكن إرسال رسائل جديدة.';
+  }
+  if (
+    message.includes('stickers_feature_disabled') ||
+    message.includes('stickers_disabled')
+  ) {
+    return 'ميزة الملصقات غير مفعّلة حاليًا.';
+  }
+  if (
+    message.includes('conversation_participant_blocked') ||
+    message.includes('users_blocked')
+  ) {
+    return 'تعذر تنفيذ العملية لأن أحد الطرفين محظور.';
   }
   if (message.includes('messages are immutable')) {
-    return 'قاعدة البيانات تمنع تعديل الرسائل؛ يلزم تطبيق تحديث migration 003 لتفعيل مسح الرسائل.';
+    return 'قاعدة البيانات تمنع تعديل أو مسح الرسالة حاليًا.';
   }
   if (
     code === '42501' ||
@@ -81,6 +105,104 @@ function pruneSignedUrlCache(now = Date.now()): void {
     if (oldest.done) break;
     signedUrlCache.delete(oldest.value);
   }
+}
+
+export interface ChatAttachmentMeta {
+  mimeType: string;
+  byteSize: number;
+  originalFilename?: string | null;
+  durationSeconds?: number | null;
+}
+
+const uploadedAttachmentMetaCache = new Map<string, ChatAttachmentMeta>();
+
+export function clearChatSignedUrlCache(): void {
+  signedUrlCache.clear();
+  uploadedAttachmentMetaCache.clear();
+}
+
+const CHAT_EXT_TO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+  webm: 'video/webm',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  aac: 'audio/aac',
+  '3gp': 'audio/3gpp',
+  amr: 'audio/amr',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  txt: 'text/plain',
+};
+
+function inferAttachmentMimeFromPath(
+  storagePath: string,
+  msgType: NonNullable<ChatMessage['type']>
+): string {
+  const cleanTail = storagePath.split('?')[0].split('/').pop() || '';
+  const ext = cleanTail.includes('.') ? cleanTail.split('.').pop()?.toLowerCase() || '' : '';
+  if (ext === 'webm' && msgType === 'audio') return 'audio/webm';
+  if (ext === '3gp' && msgType === 'video') return 'video/3gpp';
+  if (ext && CHAT_EXT_TO_MIME[ext]) return CHAT_EXT_TO_MIME[ext];
+  switch (msgType) {
+    case 'image':
+      return 'image/jpeg';
+    case 'video':
+      return 'video/mp4';
+    case 'audio':
+      return 'audio/mp4';
+    case 'sticker':
+      return 'image/webp';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+export async function fetchMessageAttachmentsMap(
+  messageIds: string[]
+): Promise<Map<string, DbMessageAttachmentRow[]>> {
+  const map = new Map<string, DbMessageAttachmentRow[]>();
+  const client = getSupabaseClient();
+  const validIds = Array.from(new Set(messageIds.filter((id) => isValidUuid(id))));
+  if (!client || validIds.length === 0 || typeof client.from !== 'function') {
+    return map;
+  }
+
+  const BATCH_SIZE = 100;
+  for (let i = 0; i < validIds.length; i += BATCH_SIZE) {
+    const batch = validIds.slice(i, i + BATCH_SIZE);
+    try {
+      const { data, error } = await client
+        .from('message_attachments')
+        .select('*')
+        .in('message_id', batch)
+        .order('sort_order', { ascending: true });
+      if (!error && Array.isArray(data)) {
+        for (const row of data as unknown as DbMessageAttachmentRow[]) {
+          if (!row?.message_id) continue;
+          const list = map.get(row.message_id) || [];
+          list.push(row);
+          map.set(row.message_id, list);
+        }
+      }
+    } catch {
+      // Non-fatal fallback: message still renders without breaking chat load
+    }
+  }
+
+  return map;
 }
 
 export function buildChatStorageRef(path: string): string {
@@ -139,15 +261,87 @@ export async function resolveConversationMediaUrls(
   );
   if (targets.length === 0) return;
 
-  await Promise.all(
-    targets.map(async (m) => {
-      if (!m.storagePath) return;
-      const signed = await resolveChatMediaSignedUrl(m.storagePath);
-      if (signed) {
-        m.fileUrl = signed;
+  const now = Date.now();
+  const resolvedByPath = new Map<string, string>();
+  const uncachedPaths: string[] = [];
+  const seenUncached = new Set<string>();
+
+  for (const m of targets) {
+    const path = extractChatStoragePath(m.storagePath) || m.storagePath || '';
+    if (!path) continue;
+    const cached = signedUrlCache.get(path);
+    if (cached && cached.expiresAt > now + SIGNED_URL_EXPIRY_MARGIN_MS) {
+      resolvedByPath.set(path, cached.url);
+    } else {
+      if (cached) signedUrlCache.delete(path);
+      if (!seenUncached.has(path)) {
+        seenUncached.add(path);
+        uncachedPaths.push(path);
       }
-    })
-  );
+    }
+  }
+
+  if (uncachedPaths.length > 0 && isSupabaseConfigured()) {
+    const client = getSupabaseClient();
+    const bucketApi =
+      client && typeof client.storage?.from === 'function'
+        ? (client.storage.from(CHAT_MEDIA_BUCKET) as {
+            createSignedUrls?: (
+              paths: string[],
+              expiresIn: number
+            ) => Promise<{
+              data?: Array<{ path?: string | null; signedUrl?: string | null; error?: unknown }> | null;
+              error?: unknown;
+            }>;
+          })
+        : null;
+
+    if (bucketApi && typeof bucketApi.createSignedUrls === 'function') {
+      const BATCH_SIZE = 50;
+      for (let i = 0; i < uncachedPaths.length; i += BATCH_SIZE) {
+        const batch = uncachedPaths.slice(i, i + BATCH_SIZE);
+        try {
+          const { data, error } = await bucketApi.createSignedUrls(batch, 3600);
+          if (!error && Array.isArray(data)) {
+            data.forEach((item, idx) => {
+              const itemPath = (item?.path || batch[idx] || '').trim();
+              const signedUrl = (item?.signedUrl || '').trim();
+              if (itemPath && signedUrl) {
+                signedUrlCache.delete(itemPath);
+                signedUrlCache.set(itemPath, {
+                  url: signedUrl,
+                  expiresAt: Date.now() + 3500 * 1000,
+                });
+                resolvedByPath.set(itemPath, signedUrl);
+              }
+            });
+          }
+        } catch {
+          // Fall back per-item below for any missing paths
+        }
+      }
+    }
+
+    const remainingPaths = uncachedPaths.filter((p) => !resolvedByPath.has(p));
+    if (remainingPaths.length > 0) {
+      await Promise.all(
+        remainingPaths.map(async (path) => {
+          const signed = await resolveChatMediaSignedUrl(path);
+          if (signed) {
+            resolvedByPath.set(path, signed);
+          }
+        })
+      );
+    }
+  }
+
+  for (const m of targets) {
+    const path = extractChatStoragePath(m.storagePath) || m.storagePath || '';
+    const signed = path ? resolvedByPath.get(path) : undefined;
+    if (signed) {
+      m.fileUrl = signed;
+    }
+  }
 }
 
 export interface UploadChatMediaResult {
@@ -168,7 +362,6 @@ export const CHAT_MIME_TO_EXT: Record<string, string> = {
   'image/heic': 'heic',
   'image/heif': 'heif',
   'image/avif': 'avif',
-  'image/bmp': 'bmp',
   'video/mp4': 'mp4',
   'video/webm': 'webm',
   'video/quicktime': 'mov',
@@ -191,24 +384,6 @@ export const CHAT_MIME_TO_EXT: Record<string, string> = {
   'text/plain': 'txt',
 };
 
-function inferChatMediaExtension(mimeType: string, fileName?: string, explicitExt?: string): string {
-  if (explicitExt && /^[a-z0-9]{2,5}$/i.test(explicitExt.trim())) {
-    return explicitExt.trim().toLowerCase();
-  }
-  const cleanMime = (mimeType || '').split(';')[0].trim().toLowerCase();
-  if (CHAT_MIME_TO_EXT[cleanMime]) {
-    return CHAT_MIME_TO_EXT[cleanMime];
-  }
-  const nameExt = (fileName || '').trim().split('.').pop()?.toLowerCase() || '';
-  if (/^[a-z0-9]{2,5}$/.test(nameExt)) {
-    return nameExt === 'jpeg' ? 'jpg' : nameExt;
-  }
-  if (cleanMime.startsWith('video/')) return 'mp4';
-  if (cleanMime.startsWith('audio/')) return 'webm';
-  if (cleanMime.startsWith('image/')) return 'jpg';
-  return 'bin';
-}
-
 export async function uploadChatMediaInSupabase(params: {
   conversationId: string;
   senderId: string;
@@ -230,26 +405,46 @@ export async function uploadChatMediaInSupabase(params: {
     };
   }
 
-  const rawMime = (params.mimeType || params.blob.type || 'application/octet-stream')
-    .split(';')[0]
-    .trim()
-    .toLowerCase();
-  const cleanMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
-  if (typeof params.blob?.size === 'number' && params.blob.size > 26_214_400) {
+  const rule = STORAGE_BUCKET_CONFIG['chat-media'];
+  if (
+    !params.blob ||
+    (typeof params.blob.size === 'number' && (!Number.isFinite(params.blob.size) || params.blob.size <= 0))
+  ) {
+    return {
+      success: false,
+      errorMessage: 'الملف ده فاضي أو مش صالح للرفع.',
+    };
+  }
+  if (typeof params.blob?.size === 'number' && params.blob.size > rule.maxBytes) {
     return {
       success: false,
       errorCategory: 'file_too_large',
-      errorMessage: 'حجم الملف أكبر من الحد المسموح في السيرفر (25 MB).',
+      errorMessage: `حجم الملف أكبر من الحد المسموح في السيرفر (${rule.maxSizeLabel}).`,
     };
   }
-  const ext = inferChatMediaExtension(cleanMime, params.fileName, params.extension);
+
+  const resolvedMime = resolveTrustedUploadMime({
+    rawMime: params.mimeType || params.blob.type,
+    fileName: params.fileName,
+    extension: params.extension,
+    allowedMimes: CHAT_MEDIA_ALLOWED_MIMES,
+  });
+  if (!resolvedMime || !CHAT_MIME_TO_EXT[resolvedMime]) {
+    return {
+      success: false,
+      errorCategory: 'invalid_mime',
+      errorMessage: 'صيغة أو نوع الملف ده مش مدعوم للرفع في هذا المخزن.',
+    };
+  }
+
+  const ext = CHAT_MIME_TO_EXT[resolvedMime];
   const filePath = `${params.conversationId}/${params.senderId}/${Date.now()}-${generateUuid().slice(0, 8)}.${ext}`;
 
   try {
     const { error } = await client.storage
       .from(CHAT_MEDIA_BUCKET)
       .upload(filePath, params.blob, {
-        contentType: cleanMime,
+        contentType: resolvedMime,
         upsert: false,
         cacheControl: '3600',
       });
@@ -259,7 +454,7 @@ export async function uploadChatMediaInSupabase(params: {
         error,
         CHAT_MEDIA_BUCKET,
         'وسائط الشات',
-        '25 MB'
+        rule.maxSizeLabel
       );
       return {
         success: false,
@@ -268,6 +463,13 @@ export async function uploadChatMediaInSupabase(params: {
           classified.errorMessage || getDbErrorMessage(error, 'فشل رفع الملف، جرب تاني.'),
       };
     }
+
+    uploadedAttachmentMetaCache.set(filePath, {
+      mimeType: resolvedMime,
+      byteSize: Math.min(rule.maxBytes, Math.max(1, Math.round(params.blob.size))),
+      originalFilename: params.fileName ? params.fileName.trim().slice(0, 255) || null : null,
+      durationSeconds: null,
+    });
 
     const signedUrl = await resolveChatMediaSignedUrl(filePath);
     return {
@@ -317,6 +519,7 @@ export async function sendExtendedChatMessageInSupabase(params: {
   conversationId: string;
   senderId: string;
   message: ChatMessage;
+  attachmentMeta?: Partial<ChatAttachmentMeta>;
 }): Promise<{ success: boolean; data?: ChatMessage; errorMessage?: string }> {
   const client = getSupabaseClient();
   if (
@@ -325,6 +528,14 @@ export async function sendExtendedChatMessageInSupabase(params: {
     !isValidUuid(params.senderId)
   ) {
     return { success: false, errorMessage: 'بيانات المحادثة مش سليمة.' };
+  }
+
+  const msgType: NonNullable<ChatMessage['type']> = params.message.type || 'text';
+  if (msgType === 'sticker') {
+    return {
+      success: false,
+      errorMessage: 'ميزة الملصقات غير مفعّلة حاليًا.',
+    };
   }
 
   const rawFileUrl = (params.message.fileUrl || '').trim();
@@ -342,28 +553,45 @@ export async function sendExtendedChatMessageInSupabase(params: {
     };
   }
 
+  const trimmedText = typeof params.message.text === 'string'
+    ? params.message.text.trim()
+    : '';
+  if (msgType === 'text' && !trimmedText) {
+    return {
+      success: false,
+      errorMessage: 'لا يمكن إرسال رسالة نصية فارغة.',
+    };
+  }
+
+  const isMediaMessage = msgType !== 'text';
+  const cleanStoragePath = isMediaMessage
+    ? sanitizeStoragePath(
+        extractChatStoragePath(params.message.storagePath) || params.message.storagePath
+      )
+    : null;
+  if (isMediaMessage && !cleanStoragePath) {
+    return {
+      success: false,
+      errorMessage: 'تعذر إرسال الوسائط بدون مسار ملف صالح في مخزن المحادثات.',
+    };
+  }
+
   const msgId = params.id && isValidUuid(params.id) ? params.id : generateUuid();
+  const clientMessageId = (params.message.legacyId || '').trim()
+    ? (params.message.legacyId || '').trim().slice(0, 80)
+    : msgId;
+
+  // Canonical P2 public.messages insert payload (NO legacy media/sticker columns)
   const basePayload: Record<string, unknown> = {
     id: msgId,
     conversation_id: params.conversationId,
     sender_id: params.senderId,
     is_system: false,
-    type: params.message.type || 'text',
-    text: params.message.text ?? null,
-    file_url: params.message.storagePath
-      ? buildChatStorageRef(params.message.storagePath)
-      : params.message.fileUrl ?? null,
-    file_name: params.message.fileName ?? null,
-    file_size: params.message.fileSize ?? null,
-    audio_duration:
-      typeof params.message.audioDuration === 'number'
-        ? Math.max(0, Math.round(params.message.audioDuration))
-        : null,
-    sticker_url: params.message.stickerUrl ?? null,
-    sticker_emoji: params.message.stickerEmoji ?? null,
-    sticker_title: params.message.stickerTitle ?? null,
+    sender_is_deleted: false,
+    client_message_id: clientMessageId,
+    type: msgType,
+    text: msgType === 'text' ? trimmedText.slice(0, 4000) : trimmedText ? trimmedText.slice(0, 4000) : null,
     status: 'sent',
-    ...(params.message.legacyId ? { legacy_id: params.message.legacyId } : {}),
   };
 
   const extendedPayload =
@@ -378,43 +606,29 @@ export async function sendExtendedChatMessageInSupabase(params: {
       : basePayload;
 
   try {
+    let wasDuplicateRetry = false;
     let { data, error } = await client
       .from('messages')
       .insert(extendedPayload)
       .select('*')
       .single();
 
-    // Graceful fallback if migration 003 reply_to columns haven't been executed yet
-    if (error && extendedPayload !== basePayload) {
-      const errMsg = String(error.message || '').toLowerCase();
-      if (
-        error.code === '42703' ||
-        error.code === 'PGRST204' ||
-        errMsg.includes('reply_to_') ||
-        errMsg.includes('column')
-      ) {
-        const retry = await client
-          .from('messages')
-          .insert(basePayload)
-          .select('*')
-          .single();
-        data = retry.data;
-        error = retry.error;
-      }
-    }
-
-    // Idempotent handling when a deterministic legacy_id already exists (e.g. concurrent auto greeting)
-    if (error && params.message.legacyId) {
+    // Idempotent handling on duplicate client_message_id (retries or concurrent auto greetings)
+    if (error && clientMessageId) {
       const errMsg = String(error.message || '').toLowerCase();
       if (error.code === '23505' || errMsg.includes('duplicate key')) {
-        const existingRes = await client
+        const existingQuery = client
           .from('messages')
           .select('*')
-          .eq('legacy_id', params.message.legacyId)
-          .maybeSingle();
+          .eq('conversation_id', params.conversationId);
+        const existingRes =
+          typeof (existingQuery as { eq?: unknown }).eq === 'function'
+            ? await existingQuery.eq('client_message_id', clientMessageId).maybeSingle()
+            : { data: null, error: null };
         if (!existingRes.error && existingRes.data) {
           data = existingRes.data;
           error = null;
+          wasDuplicateRetry = true;
         }
       }
     }
@@ -427,13 +641,91 @@ export async function sendExtendedChatMessageInSupabase(params: {
     }
 
     const row = data as unknown as DbMessageRow;
-    const mapped = mapDbMessageToModel(row, params.senderId);
+    let attachments: DbMessageAttachmentRow[] = [];
+
+    if (isMediaMessage && cleanStoragePath) {
+      if (wasDuplicateRetry) {
+        const existingAttMap = await fetchMessageAttachmentsMap([row.id]);
+        attachments = existingAttMap.get(row.id) || [];
+      }
+
+      if (attachments.length === 0) {
+        const cachedMeta = uploadedAttachmentMetaCache.get(cleanStoragePath);
+        const rawByteSize =
+          params.attachmentMeta?.byteSize ??
+          cachedMeta?.byteSize ??
+          parseAttachmentByteSizeLabel(params.message.fileSize);
+        const clampedByteSize = Math.min(26_214_400, Math.max(1, Math.round(rawByteSize || 1024)));
+        const rawFilename =
+          params.attachmentMeta?.originalFilename ??
+          cachedMeta?.originalFilename ??
+          params.message.fileName ??
+          null;
+        const safeFilename = rawFilename ? rawFilename.trim().slice(0, 255) || null : null;
+        const rawDuration =
+          params.attachmentMeta?.durationSeconds ??
+          params.message.audioDuration ??
+          cachedMeta?.durationSeconds ??
+          null;
+        const safeDuration =
+          typeof rawDuration === 'number' && Number.isFinite(rawDuration)
+            ? Math.min(3600, Math.max(0, Math.round(rawDuration)))
+            : null;
+        const resolvedMime =
+          (params.attachmentMeta?.mimeType || cachedMeta?.mimeType || '').trim() ||
+          inferAttachmentMimeFromPath(cleanStoragePath, msgType);
+
+        const attInsert: DbMessageAttachmentInsert = {
+          message_id: row.id,
+          storage_bucket: 'chat-media',
+          storage_path: cleanStoragePath,
+          mime_type: resolvedMime,
+          byte_size: clampedByteSize,
+          original_filename: safeFilename,
+          duration_seconds: msgType === 'audio' || msgType === 'video' ? safeDuration : null,
+          sort_order: 0,
+        };
+
+        const attRes = await client
+          .from('message_attachments')
+          .insert(attInsert)
+          .select('*')
+          .single();
+
+        if (attRes.error || !attRes.data) {
+          // Best-effort soft-delete orphan message so chat never displays broken media
+          if (!wasDuplicateRetry) {
+            try {
+              await client
+                .from('messages')
+                .update({ deleted_at: new Date().toISOString() })
+                .eq('id', row.id)
+                .eq('sender_id', params.senderId);
+            } catch {
+              // Non-fatal rollback attempt
+            }
+          }
+          return {
+            success: false,
+            errorMessage: getDbErrorMessage(
+              attRes.error,
+              'تعذر حفظ بيانات المرفق مع الرسالة، جرب تاني.'
+            ),
+          };
+        }
+
+        attachments = [attRes.data as unknown as DbMessageAttachmentRow];
+        uploadedAttachmentMetaCache.delete(cleanStoragePath);
+      }
+    }
+
+    const mapped = mapDbMessageToModel(row, params.senderId, attachments);
     const resolvedFileUrl =
       params.message.fileUrl && !params.message.fileUrl.startsWith(CHAT_STORAGE_PREFIX)
         ? params.message.fileUrl
         : mapped.storagePath
-        ? (await resolveChatMediaSignedUrl(mapped.storagePath)) || undefined
-        : mapped.fileUrl;
+          ? (await resolveChatMediaSignedUrl(mapped.storagePath)) || undefined
+          : mapped.fileUrl;
 
     return {
       success: true,
@@ -495,7 +787,7 @@ export async function editMessageInSupabase(
       ) {
         return {
           success: false,
-          errorMessage: 'تعديل الرسائل يحتاج تطبيق تحديث قاعدة البيانات (migration 004).',
+          errorMessage: 'تعذر تعديل الرسالة بسبب عدم تطابق مخطط الرسائل على السيرفر.',
         };
       }
       return {
@@ -583,7 +875,7 @@ export async function setConversationMutedInSupabase(
 
   try {
     const { error } = await client
-      .from('conversation_user_state')
+      .from('conversation_participants')
       .update({ is_muted: muted })
       .eq('conversation_id', conversationId)
       .eq('user_id', userId);
