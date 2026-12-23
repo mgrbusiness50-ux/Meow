@@ -21,22 +21,29 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: '22'
+          bun-version: latest
 
-      - name: Install dependencies
-        run: npm install
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
 
       - name: TypeScript typecheck
-        run: npm run typecheck
+        run: bun run typecheck
 
       - name: ESLint check
-        run: npm run lint:eslint
+        run: bun run lint:eslint
 
       - name: Run unit tests
-        run: npm test
+        run: bun run test
+
+      - name: Production dependency security audit (strict)
+        run: bun audit --prod --audit-level=high
+
+      - name: Full dev dependency security audit (advisory)
+        run: bun audit --audit-level=high
+        continue-on-error: true
 
       - name: Build production web bundle (verification)
         env:
@@ -44,7 +51,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || 'ci-placeholder-anon-key' }}
           VITE_APP_CHANNEL: production
           VITE_UPDATES_BASE_URL: ${{ vars.VITE_UPDATES_BASE_URL || '' }}
-        run: npm run build
+        run: bun run build
 
       - name: Verify production bundle excludes dev/XR simulator and secrets
         run: |
@@ -66,3 +73,4 @@ jobs:
           else
             echo "No HEAD~1 baseline commit found; skipping diff classification."
           fi
+

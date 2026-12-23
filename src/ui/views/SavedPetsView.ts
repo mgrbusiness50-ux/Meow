@@ -242,7 +242,7 @@ function renderSavedPetsList(pets: Pet[], type: 'mating' | 'adoption'): string {
                         .slice(0, 4)
                         .map(
                           (src) =>
-                            `<img src="${escapeAttr(src)}" alt="${escapeAttr(pet.name)}" class="w-6 h-6 rounded-full object-cover border border-white shadow-sm" />`
+                            `<img src="${escapeAttr(src)}" alt="${escapeAttr(pet.name)}" loading="lazy" decoding="async" class="w-6 h-6 rounded-full object-cover border border-white shadow-sm" />`
                         )
                         .join('')}
                     </div>

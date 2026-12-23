@@ -980,7 +980,7 @@ export function renderPetDetailModal(pet: Pet | null): string {
                 src="${escapeAttr(safeOwnerAvatarUrl)}"
                 alt="${escapeAttr(pet.ownerName)}"
                 referrerpolicy="no-referrer"
-                onerror="this.onerror=null;this.src='${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}';"
+                data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
                 class="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover border-2 border-brand-orange/75 shrink-0 shadow-sm bg-brand-cream mt-0.5"
               />
               <div class="min-w-0 flex-1 space-y-2">

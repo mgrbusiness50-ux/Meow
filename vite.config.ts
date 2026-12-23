@@ -64,7 +64,9 @@ export default defineConfig(({ command, mode }) => {
                 }
               : {}),
           }
-        : {},
+        : {
+            'npm:@supabase/supabase-js@2.49.1': '@supabase/supabase-js',
+          },
     },
     build: {
       outDir: 'dist',

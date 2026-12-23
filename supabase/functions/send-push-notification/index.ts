@@ -2,25 +2,19 @@
 // Meow Edge Function: send-push-notification
 // Dispatches real external Android Push Notifications via Firebase Cloud
 // Messaging (FCM HTTP v1 API) when triggered by Supabase Database Webhooks
-// on public.push_notification_outbox / public.notifications / public.messages /
-// public.contact_requests or service_role backend invocation.
+// on public.push_notification_outbox (INSERT) or service_role fallback dispatch.
 //
 // Security Guarantees:
 // - Accepts ONLY service_role bearer tokens OR valid x-webhook-secret header
 //   (client user JWTs are rejected so callers cannot spoof pushes).
 // - Excludes the message/request sender so a user never receives their own push.
-// - Checks profiles.deleted_at, user_private_details.notifications_enabled, and conversation_participants.is_muted.
-// - Automatically deactivates UNREGISTERED / invalid FCM device tokens.
-// - Uses collapse_key + dedupe_key to avoid duplicate notifications.
-//
-// Required Supabase Edge Function Secrets (DO NOT commit real values):
-//   SUPABASE_URL
-//   SUPABASE_SERVICE_ROLE_KEY
-//   FIREBASE_SERVICE_ACCOUNT_JSON  (or FIREBASE_PROJECT_ID + FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY)
-//   PUSH_WEBHOOK_SECRET            (recommended when called via Supabase Database Webhook)
+// - Fails closed on outbox read errors, profiles/settings errors, block check
+//   errors, mute check errors, and conversation freeze check errors.
+// - Automatically deactivates UNREGISTERED / SENDER_ID_MISMATCH / 404 tokens.
+// - Uses collapse_key + dedupe_key/idempotency_key to avoid duplicate alerts.
 // ============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { createClient } from 'npm:@supabase/supabase-js@2.49.1';
 import {
   constantTimeEqual,
   getDenoGlobal,
@@ -256,7 +250,9 @@ export function normalizeIncomingPushPayload(
 
   if (table === 'push_notification_outbox' || record.recipient_user_id) {
     const payload =
-      record.data_payload && typeof record.data_payload === 'object' && !Array.isArray(record.data_payload)
+      record.data_payload &&
+      typeof record.data_payload === 'object' &&
+      !Array.isArray(record.data_payload)
         ? (record.data_payload as Record<string, unknown>)
         : {};
     const recipientUserId =
@@ -267,8 +263,8 @@ export function normalizeIncomingPushPayload(
       asTrimmedStr(payload.event_type) ||
       asTrimmedStr(payload.notification_type);
     const title = asTrimmedStr(record.title);
-    const body = typeof record.body === 'string' ? record.body.trim() : '';
-    if (!recipientUserId || !eventType || !title) return null;
+    const body = typeof record.body === 'string' ? record.body.trim() : undefined;
+    if (!recipientUserId || !eventType || !title || body === undefined) return null;
     const rawAttempt = Number(record.attempt_count ?? 0);
     return {
       outboxId: asTrimmedStr(record.id),
@@ -324,8 +320,8 @@ export function normalizeIncomingPushPayload(
     asTrimmedStr(record.user_id) || asTrimmedStr(record.recipientUserId);
   const eventType = asTrimmedStr(record.type) || asTrimmedStr(record.eventType);
   const title = asTrimmedStr(record.title);
-  const body = asTrimmedStr(record.body);
-  if (!recipientUserId || !eventType || !title || !body) return null;
+  const body = typeof record.body === 'string' ? record.body.trim() : undefined;
+  if (!recipientUserId || !eventType || !title || body === undefined) return null;
 
   return {
     notificationId: asTrimmedStr(record.id) || asTrimmedStr(record.notificationId),
@@ -424,6 +420,47 @@ interface PushClaimResult {
   attemptCount: number;
   currentStatus?: string;
   processingStale?: boolean;
+}
+
+async function markOutboxSkipped(
+  adminClient: ReturnType<typeof createClient>,
+  outboxId: string | undefined,
+  attemptCount: number,
+  reason: string
+): Promise<void> {
+  if (!outboxId) return;
+  const skippedAt = new Date().toISOString();
+  await adminClient
+    .from('push_notification_outbox')
+    .update({
+      status: 'skipped',
+      attempt_count: attemptCount,
+      locked_at: null,
+      processed_at: skippedAt,
+      updated_at: skippedAt,
+      last_error: reason,
+    })
+    .eq('id', outboxId);
+}
+
+async function markOutboxFailed(
+  adminClient: ReturnType<typeof createClient>,
+  outboxId: string | undefined,
+  attemptCount: number,
+  reason: string
+): Promise<void> {
+  if (!outboxId) return;
+  const failedAt = new Date().toISOString();
+  await adminClient
+    .from('push_notification_outbox')
+    .update({
+      status: 'failed',
+      attempt_count: attemptCount,
+      locked_at: null,
+      updated_at: failedAt,
+      last_error: sanitizeShortError(reason),
+    })
+    .eq('id', outboxId);
 }
 
 async function tryAtomicPushOutboxClaim(
@@ -613,7 +650,10 @@ export async function handlePushNotificationRequest(
   }
 
   // Sender exclusion guarantee: never notify the sender of their own action
-  if (job.senderUserId && job.senderUserId === job.recipientUserId) {
+  if (
+    job.senderUserId &&
+    job.senderUserId.toLowerCase() === job.recipientUserId.toLowerCase()
+  ) {
     return jsonResponse({ ok: true, skipped: 'sender_excluded' });
   }
 
@@ -685,56 +725,33 @@ export async function handlePushNotificationRequest(
   }
 
   // 1. Check user's deleted state (profiles) and global notification setting (user_private_details)
-  const [{ data: profileRow, error: profileErr }, { data: privateRow, error: privateErr }] =
-    await Promise.all([
-      adminClient
-        .from('profiles')
-        .select('deleted_at')
-        .eq('id', job.recipientUserId)
-        .maybeSingle(),
-      adminClient
-        .from('user_private_details')
-        .select('notifications_enabled')
-        .eq('user_id', job.recipientUserId)
-        .maybeSingle(),
-    ]);
+  const [profileRes, privateRes] = await Promise.all([
+    adminClient
+      .from('profiles')
+      .select('deleted_at')
+      .eq('id', job.recipientUserId)
+      .maybeSingle(),
+    adminClient
+      .from('user_private_details')
+      .select('notifications_enabled')
+      .eq('user_id', job.recipientUserId)
+      .maybeSingle(),
+  ]);
 
-  if (profileErr || privateErr) {
-    // Fail closed: never send a push when preference checks fail.
-    const rawErr = (profileErr || privateErr) as { message?: string } | null;
-    const safeErr = sanitizeShortError(rawErr?.message || 'preferences_check_failed');
-    if (job.outboxId) {
-      await adminClient
-        .from('push_notification_outbox')
-        .update({
-          status: 'failed',
-          attempt_count: nextAttemptCount,
-          locked_at: null,
-          updated_at: new Date().toISOString(),
-          last_error: safeErr,
-        })
-        .eq('id', job.outboxId);
-    }
-    return jsonResponse({ error: 'Failed to verify notification preferences before push dispatch' }, 500);
+  if (profileRes?.error || privateRes?.error) {
+    const errMsg =
+      (profileRes?.error as { message?: string } | null)?.message ||
+      (privateRes?.error as { message?: string } | null)?.message ||
+      'recipient_settings_check_failed';
+    await markOutboxFailed(adminClient, job.outboxId, nextAttemptCount, errMsg);
+    return jsonResponse({ error: 'Failed to verify recipient settings before push dispatch' }, 500);
   }
 
-  const profileData = profileRow as { deleted_at?: string | null } | null;
-  const privateData = privateRow as { notifications_enabled?: boolean } | null;
+  const profileData = profileRes?.data as { deleted_at?: string | null } | null;
+  const privateData = privateRes?.data as { notifications_enabled?: boolean } | null;
 
   if (!profileData || profileData.deleted_at || privateData?.notifications_enabled === false) {
-    if (job.outboxId) {
-      await adminClient
-        .from('push_notification_outbox')
-        .update({
-          status: 'skipped',
-          attempt_count: nextAttemptCount,
-          locked_at: null,
-          processed_at: nowIso,
-          updated_at: new Date().toISOString(),
-          last_error: 'notifications_disabled',
-        })
-        .eq('id', job.outboxId);
-    }
+    await markOutboxSkipped(adminClient, job.outboxId, nextAttemptCount, 'notifications_disabled');
     return jsonResponse({ ok: true, skipped: 'notifications_disabled' });
   }
 
@@ -760,44 +777,22 @@ export async function handlePushNotificationRequest(
     if (typeof blockOr?.limit === 'function') {
       const { data: blockRows, error: blockErr } = await blockOr.limit(1);
       if (blockErr) {
-        // Fail closed: never send a push when the block check itself fails.
-        const safeErr = sanitizeShortError(
+        await markOutboxFailed(
+          adminClient,
+          job.outboxId,
+          nextAttemptCount,
           (blockErr as { message?: string })?.message || 'blocked_users_check_failed'
         );
-        if (job.outboxId) {
-          await adminClient
-            .from('push_notification_outbox')
-            .update({
-              status: 'failed',
-              attempt_count: nextAttemptCount,
-              locked_at: null,
-              updated_at: new Date().toISOString(),
-              last_error: safeErr,
-            })
-            .eq('id', job.outboxId);
-        }
         return jsonResponse({ error: 'Failed to verify block status before push dispatch' }, 500);
       }
       if (Array.isArray(blockRows) && blockRows.length > 0) {
-        if (job.outboxId) {
-          await adminClient
-            .from('push_notification_outbox')
-            .update({
-              status: 'skipped',
-              attempt_count: nextAttemptCount,
-              locked_at: null,
-              processed_at: nowIso,
-              updated_at: new Date().toISOString(),
-              last_error: 'blocked_users',
-            })
-            .eq('id', job.outboxId);
-        }
+        await markOutboxSkipped(adminClient, job.outboxId, nextAttemptCount, 'blocked_users');
         return jsonResponse({ ok: true, skipped: 'blocked_users' });
       }
     }
   }
 
-  // 3. Respect per-conversation mute state for chat messages
+  // 3. Respect per-conversation mute state for chat messages (fail closed on error)
   if (job.eventType === 'new_message' && job.targetConversationId && UUID_REGEX.test(job.targetConversationId)) {
     const { data: stateRow, error: stateErr } = await adminClient
       .from('conversation_participants')
@@ -807,39 +802,17 @@ export async function handlePushNotificationRequest(
       .maybeSingle();
 
     if (stateErr) {
-      // Fail closed: never send a push when mute-state lookup fails.
-      const safeErr = sanitizeShortError(
+      await markOutboxFailed(
+        adminClient,
+        job.outboxId,
+        nextAttemptCount,
         (stateErr as { message?: string })?.message || 'conversation_mute_check_failed'
       );
-      if (job.outboxId) {
-        await adminClient
-          .from('push_notification_outbox')
-          .update({
-            status: 'failed',
-            attempt_count: nextAttemptCount,
-            locked_at: null,
-            updated_at: new Date().toISOString(),
-            last_error: safeErr,
-          })
-          .eq('id', job.outboxId);
-      }
       return jsonResponse({ error: 'Failed to verify conversation mute state before push dispatch' }, 500);
     }
 
     if ((stateRow as { is_muted?: boolean } | null)?.is_muted === true) {
-      if (job.outboxId) {
-        await adminClient
-          .from('push_notification_outbox')
-          .update({
-            status: 'skipped',
-            attempt_count: nextAttemptCount,
-            locked_at: null,
-            processed_at: nowIso,
-            updated_at: new Date().toISOString(),
-            last_error: 'conversation_muted',
-          })
-          .eq('id', job.outboxId);
-      }
+      await markOutboxSkipped(adminClient, job.outboxId, nextAttemptCount, 'conversation_muted');
       return jsonResponse({ ok: true, skipped: 'conversation_muted' });
     }
   }
@@ -862,41 +835,22 @@ export async function handlePushNotificationRequest(
       .maybeSingle();
 
     if (convErr) {
-      const safeErr = sanitizeShortError(convErr.message || 'conversation_state_check_failed');
-      if (job.outboxId) {
-        await adminClient
-          .from('push_notification_outbox')
-          .update({
-            status: 'failed',
-            attempt_count: nextAttemptCount,
-            locked_at: null,
-            updated_at: new Date().toISOString(),
-            last_error: safeErr,
-          })
-          .eq('id', job.outboxId);
-      }
+      await markOutboxFailed(
+        adminClient,
+        job.outboxId,
+        nextAttemptCount,
+        convErr.message || 'conversation_state_check_failed'
+      );
       return jsonResponse({ error: 'Failed to verify conversation state before push dispatch' }, 500);
     }
 
     if ((convRow as { is_frozen?: boolean } | null)?.is_frozen === true) {
-      if (job.outboxId) {
-        await adminClient
-          .from('push_notification_outbox')
-                      .update({
-              status: 'skipped',
-              attempt_count: nextAttemptCount,
-              locked_at: null,
-              processed_at: nowIso,
-              updated_at: new Date().toISOString(),
-              last_error: 'conversation_frozen',
-            })
-          .eq('id', job.outboxId);
-      }
+      await markOutboxSkipped(adminClient, job.outboxId, nextAttemptCount, 'conversation_frozen');
       return jsonResponse({ ok: true, skipped: 'conversation_frozen' });
     }
   }
 
-  // 3. Load recipient's active Android FCM tokens
+  // 4. Load recipient's active Android FCM tokens
   const { data: tokenRows, error: tokenErr } = await adminClient
     .from('user_push_tokens')
     .select('id, token')
@@ -905,58 +859,29 @@ export async function handlePushNotificationRequest(
     .eq('is_active', true);
 
   if (tokenErr) {
-    if (job.outboxId) {
-      await adminClient
-        .from('push_notification_outbox')
-        .update({
-          status: 'failed',
-          attempt_count: nextAttemptCount,
-          locked_at: null,
-          updated_at: new Date().toISOString(),
-          last_error: sanitizeShortError(tokenErr.message || 'token_query_failed'),
-        })
-        .eq('id', job.outboxId);
-    }
+    await markOutboxFailed(
+      adminClient,
+      job.outboxId,
+      nextAttemptCount,
+      tokenErr.message || 'token_query_failed'
+    );
     return jsonResponse({ error: 'Failed to load recipient push tokens' }, 500);
   }
 
   const tokens = (tokenRows as Array<{ id: string; token: string }> | null) || [];
   if (tokens.length === 0) {
-    if (job.outboxId) {
-      await adminClient
-        .from('push_notification_outbox')
-        .update({
-          status: 'skipped',
-          attempt_count: nextAttemptCount,
-          locked_at: null,
-          processed_at: nowIso,
-          updated_at: new Date().toISOString(),
-          last_error: 'no_active_tokens',
-        })
-        .eq('id', job.outboxId);
-    }
+    await markOutboxSkipped(adminClient, job.outboxId, nextAttemptCount, 'no_active_tokens');
     return jsonResponse({ ok: true, skipped: 'no_active_tokens', sentCount: 0 });
   }
 
-  // 4. Mint FCM HTTP v1 OAuth access token and dispatch per device token
+  // 5. Mint FCM HTTP v1 OAuth access token and dispatch per device token
   const mintFn = deps.mintAccessToken ?? mintFcmOAuthToken;
   let accessToken = '';
   try {
     accessToken = await mintFn(serviceAccount);
   } catch (err) {
     const safeErr = sanitizeShortError(err instanceof Error ? err.message : 'OAuth error');
-    if (job.outboxId) {
-      await adminClient
-        .from('push_notification_outbox')
-        .update({
-          status: 'failed',
-          attempt_count: nextAttemptCount,
-          locked_at: null,
-          updated_at: new Date().toISOString(),
-          last_error: safeErr,
-        })
-        .eq('id', job.outboxId);
-    }
+    await markOutboxFailed(adminClient, job.outboxId, nextAttemptCount, safeErr);
     return jsonResponse({ error: 'Failed to authenticate with FCM' }, 502);
   }
 

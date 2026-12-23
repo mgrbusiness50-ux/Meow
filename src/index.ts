@@ -92,12 +92,11 @@ async function bootMeowApp(): Promise<void> {
 
   if (isDevAppPreview) {
     await state.waitForPreviewFixtures();
-  } else if (!isReviewOrPreview) {
-    // 0. Mark bundled version ready immediately for OTA rollback protection
-    void initUpdateService();
   }
 
   // 1. Mount Meow Responsive 2D Application into #root
+  //    Keep OTA notifyAppReady() AFTER app.init() + setupGlobalInteractions()
+  //    so a crashing startup bundle is NOT marked ready and Capgo rolls it back.
   const rootElement = document.getElementById('root');
   if (rootElement) {
     const app = new MeowApp(rootElement);
@@ -105,21 +104,26 @@ async function bootMeowApp(): Promise<void> {
   }
   setupGlobalInteractions();
 
-  // 2. Register Android Hardware Back Button, Deep Link, Resume & Web Service Worker Handlers
+  // 2. Mark running bundle ready only after successful mount (OTA rollback protection)
+  if (!isDevAppPreview && !isReviewOrPreview) {
+    void initUpdateService();
+  }
+
+  // 3. Register Android Hardware Back Button, Deep Link, Resume & Web Service Worker Handlers
   setupAndroidBackHandler();
   if (!isReviewOrPreview) {
     setupAndroidDeepLinkHandler();
     setupLifecycleAndConnectivityHandlers();
   }
 
-  // 3. Background check for OTA / APK updates without blocking startup
+  // 4. Background check for OTA / APK updates without blocking startup
   if (!isReviewOrPreview && typeof window !== 'undefined') {
     setTimeout(() => {
       void state.checkForAppUpdates(false);
     }, 1800);
   }
 
-  // 4. Optional Dev-Only XR Simulator (?xr) — excluded from production & Android APK builds
+  // 5. Optional Dev-Only XR Simulator (?xr) — excluded from production & Android APK builds
   maybeInitDevXrOverlay();
 }
 

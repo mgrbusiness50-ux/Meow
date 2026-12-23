@@ -3,7 +3,7 @@
   Meow P7 -- Single-file Windows 10 / PowerShell 5.1 Staging Deployer & Verifier.
 
 .DESCRIPTION
-  Deploys supabase/foundation/001..007 and the 5 Edge Functions EXCLUSIVELY to:
+  Deploys supabase/foundation/001..005 and the 5 Edge Functions EXCLUSIVELY to:
     Project Name : meow-staging
     Project Ref  : xpqddjbccaqqygrmhkme
     Project URL  : https://xpqddjbccaqqygrmhkme.supabase.co
@@ -23,7 +23,7 @@
   Connects read-only to meow-staging to verify schema, RLS, seeds, storage & realtime.
 
 .PARAMETER SkipSql
-  Skips applying SQL files 001..007.
+  Skips applying SQL files 001..005.
 
 .PARAMETER SkipFunctions
   Skips deploying the 5 Edge Functions.
@@ -70,7 +70,8 @@ $SqlFiles = @(
   '004_p3_rbac_security_audit.sql',
   '005_p4_ops_storage_outbox.sql',
   '006_notifications_push_completion.sql',
-  '007_push_outbox_recovery.sql'
+  '007_push_outbox_recovery.sql',
+  '008_attachment_ownership_hardening.sql'
 )
 
 $UserJwtFunctions = @(
@@ -133,16 +134,15 @@ function Get-ControlCharName([int]$Code) {
   }
 }
 
-function Get-ControlCharSummary([string]$Value) {
-  if ([string]::IsNullOrEmpty($Value)) { return }
+function Get-ControlCharSummaryFromChars([char[]]$Chars) {
+  if ($null -eq $Chars -or $Chars.Length -eq 0) { return }
   $result = New-Object 'System.Collections.Generic.List[string]'
 
-  $chars = $Value.ToCharArray()
-  $len = $chars.Length
+  $len = $Chars.Length
   $firstNonCtrl = -1
   $lastNonCtrl = -1
   for ($i = 0; $i -lt $len; $i++) {
-    $c = [int]$chars[$i]
+    $c = [int]$Chars[$i]
     if (-not (($c -ge 0 -and $c -le 31) -or $c -eq 127)) {
       if ($firstNonCtrl -eq -1) { $firstNonCtrl = $i }
       $lastNonCtrl = $i
@@ -152,7 +152,7 @@ function Get-ControlCharSummary([string]$Value) {
   $counts = @{}
   $zones = @{}
   for ($i = 0; $i -lt $len; $i++) {
-    $c = [int]$chars[$i]
+    $c = [int]$Chars[$i]
     if (($c -ge 0 -and $c -le 31) -or $c -eq 127) {
       if (-not $counts.ContainsKey($c)) {
         $counts[$c] = 0
@@ -177,6 +177,93 @@ function Get-ControlCharSummary([string]$Value) {
     $result.Add(($hex + ' (' + $name + ') [zones=' + $zoneList + ', count=' + $counts[$k] + ']'))
   }
   return $result.ToArray()
+}
+
+function Get-ControlCharSummary([string]$Value) {
+  if ([string]::IsNullOrEmpty($Value)) { return }
+  return Get-ControlCharSummaryFromChars ($Value.ToCharArray())
+}
+
+function ConvertTo-Base64Bytes([byte[]]$Bytes) {
+  if ($null -eq $Bytes -or $Bytes.Length -eq 0) { return [byte[]]@() }
+  $b64Len = [int]([Math]::Ceiling($Bytes.Length / 3.0) * 4)
+  $b64Chars = New-Object char[] $b64Len
+  try {
+    $written = [Convert]::ToBase64CharArray($Bytes, 0, $Bytes.Length, $b64Chars, 0)
+    $outBytes = New-Object byte[] $written
+    [void][Text.Encoding]::ASCII.GetBytes($b64Chars, 0, $written, $outBytes, 0)
+    return ,$outBytes
+  } finally {
+    [Array]::Clear($b64Chars, 0, $b64Chars.Length)
+  }
+}
+
+function ConvertFrom-SecureStringToB64Bytes([Security.SecureString]$Secure) {
+  if ($null -eq $Secure -or $Secure.Length -eq 0) {
+    return @{ B64Bytes = [byte[]]@(); ControlReport = @() }
+  }
+  $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
+  if ($bstr -eq [IntPtr]::Zero) {
+    return @{ B64Bytes = [byte[]]@(); ControlReport = @() }
+  }
+  $chars = $null
+  $utf8Bytes = $null
+  try {
+    $byteLen = [Runtime.InteropServices.Marshal]::ReadInt32($bstr, -4)
+    if ($byteLen -le 0 -or ($byteLen % 2) -ne 0) {
+      return @{ B64Bytes = [byte[]]@(); ControlReport = @() }
+    }
+    $charCount = [int]($byteLen / 2)
+    $chars = New-Object char[] $charCount
+    [Runtime.InteropServices.Marshal]::Copy($bstr, $chars, 0, $charCount)
+
+    # Check control chars without trimming spaces or altering ANY password character
+    $ctrl = @(Get-ControlCharSummaryFromChars $chars)
+    if ($ctrl.Count -gt 0) {
+      return @{ B64Bytes = [byte[]]@(); ControlReport = $ctrl }
+    }
+
+    $utf8Strict = New-Object System.Text.UTF8Encoding($false, $true)
+    $utf8Bytes = $utf8Strict.GetBytes($chars)
+    $b64Bytes = ConvertTo-Base64Bytes $utf8Bytes
+    return @{ B64Bytes = $b64Bytes; ControlReport = @() }
+  } finally {
+    if ($null -ne $utf8Bytes) {
+      [Array]::Clear($utf8Bytes, 0, $utf8Bytes.Length)
+    }
+    if ($null -ne $chars) {
+      [Array]::Clear($chars, 0, $chars.Length)
+    }
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+  }
+}
+
+function ConvertTo-NativeArg([string]$Arg) {
+  if ($null -eq $Arg -or $Arg.Length -eq 0) { return '""' }
+  if ($Arg -notmatch '[\s"]') { return $Arg }
+  $sb = New-Object System.Text.StringBuilder
+  [void]$sb.Append('"')
+  $backslashes = 0
+  foreach ($ch in $Arg.ToCharArray()) {
+    if ($ch -eq '\') {
+      $backslashes++
+    } elseif ($ch -eq '"') {
+      [void]$sb.Append('\', ($backslashes * 2 + 1))
+      [void]$sb.Append('"')
+      $backslashes = 0
+    } else {
+      if ($backslashes -gt 0) {
+        [void]$sb.Append('\', $backslashes)
+        $backslashes = 0
+      }
+      [void]$sb.Append($ch)
+    }
+  }
+  if ($backslashes -gt 0) {
+    [void]$sb.Append('\', ($backslashes * 2))
+  }
+  [void]$sb.Append('"')
+  return $sb.ToString()
 }
 
 function Remove-OuterInvisibleChars([string]$Value) {
@@ -390,14 +477,19 @@ function Invoke-HttpSmokeChecks([switch]$ExpectFunctionsDeployed) {
   return $failed
 }
 
-function Invoke-NodePgRunner($FoundationDir, [string]$Mode, [bool]$AllowReapplyFlag, [string]$ResolvedCaPath, [string]$DbUrlB64) {
+function Invoke-NodePgRunner($FoundationDir, [string]$Mode, [bool]$AllowReapplyFlag, [string]$ResolvedCaPath, [byte[]]$UriB64Bytes, [byte[]]$PasswordB64Bytes) {
   $tempDir = Join-Path $env:TEMP ('meow-p7-pg-' + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+  $prevNodeTlsEnv = [Environment]::GetEnvironmentVariable('NODE_TLS_REJECT_UNAUTHORIZED', 'Process')
+  $prevNodeOptsEnv = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'Process')
   try {
-    # Defensively clear any pre-existing DB credential env vars before running npm.cmd / verifyScript
+    # Never expose DB URI or password in environment variables
     $env:MEOW_STAGING_DB_URL_B64 = $null
     $env:MEOW_STAGING_DB_URL = $null
     $env:MEOW_STAGING_SSL_CA_PATH = $null
+    # Strip external Node TLS/options overrides for child npm/node processes
+    $env:NODE_TLS_REJECT_UNAUTHORIZED = $null
+    $env:NODE_OPTIONS = $null
 
     $pkgJson = '{"name":"meow-p7-temp-pg","private":true}'
     Set-Content -Path (Join-Path $tempDir 'package.json') -Value $pkgJson -Encoding ASCII
@@ -408,7 +500,7 @@ function Invoke-NodePgRunner($FoundationDir, [string]$Mode, [bool]$AllowReapplyF
     }
     $nodeExe = $nodeCmdInfo.Source
 
-    $npmCmdInfo = Get-Command 'npm.cmd' -CommandType Application -ErrorAction SilentlyContinue
+    $npmCmdInfo = Get-Command 'npm.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -eq $npmCmdInfo) {
       throw 'npm.cmd was not found on PATH. Ensure Node.js LTS is installed and reopen PowerShell.'
     }
@@ -493,6 +585,7 @@ const path = require('path');
 const { Client } = require('pg');
 
 const EXPECTED_REF = 'xpqddjbccaqqygrmhkme';
+const POOLER_USER_RE = new RegExp('^[a-z0-9_]+\\.' + EXPECTED_REF + '$');
 const SQL_FILES = [
   '001_p1_foundation_schema.sql',
   '002_p1_reference_seed.sql',
@@ -501,37 +594,73 @@ const SQL_FILES = [
   '005_p4_ops_storage_outbox.sql',
   '006_notifications_push_completion.sql',
   '007_push_outbox_recovery.sql',
+  '008_attachment_ownership_hardening.sql',
+];
+
+const EXPECTED_RT_TABLES = [
+  'contact_requests',
+  'conversation_participants',
+  'conversations',
+  'messages',
+  'notifications',
+];
+
+const EXPECTED_006_TRIGGERS = [
+  ['contact_requests', 'trg_contact_requests_notify_created'],
+  ['contact_requests', 'trg_contact_requests_notify_accepted'],
+  ['messages', 'trg_messages_after_insert_notify'],
+  ['notifications', 'trg_notifications_protect_update'],
+  ['notifications', 'trg_notifications_enqueue_push'],
+  ['push_notification_outbox', 'trg_push_outbox_retry_schedule'],
 ];
 
 const mode = process.argv[2]; // 'apply' | 'verify'
 const foundationDir = process.argv[3];
 const allowReapply = process.argv[4] === 'true';
-const rawDbUrlB64 = process.env.MEOW_STAGING_DB_URL_B64 || '';
 const sslCaPath = process.env.MEOW_STAGING_SSL_CA_PATH || '';
+// Credentials are never accepted from env vars, files, or CLI args; stdin pipe only.
 delete process.env.MEOW_STAGING_DB_URL_B64;
 delete process.env.MEOW_STAGING_DB_URL;
 delete process.env.MEOW_STAGING_SSL_CA_PATH;
+// Defense-in-depth: never allow external env vars to weaken TLS or inject Node flags.
+delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+delete process.env.NODE_OPTIONS;
 
-const inputSource = 'MEOW_STAGING_DB_URL_B64';
-if (!rawDbUrlB64) {
-  console.error('Invalid DATABASE_URL transfer payload (missing required Base64 env MEOW_STAGING_DB_URL_B64).');
-  process.exit(10);
+function readStdinPayload() {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    process.stdin.on('data', (chunk) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    process.stdin.on('error', (err) => {
+      for (const c of chunks) c.fill(0);
+      reject(err);
+    });
+    process.stdin.on('end', () => {
+      const all = Buffer.concat(chunks);
+      for (const c of chunks) c.fill(0);
+      resolve(all);
+    });
+  });
 }
-const compactB64 = rawDbUrlB64.trim();
-if (compactB64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compactB64)) {
-  console.error('Invalid DATABASE_URL transfer payload (invalid Base64 format from ' + inputSource + ').');
-  process.exit(10);
-}
-const rawBuf = Buffer.from(compactB64, 'base64');
-let rawDbUrl = '';
-try {
-  if (rawBuf.toString('base64') !== compactB64) {
-    console.error('Invalid DATABASE_URL transfer payload (non-canonical Base64 from ' + inputSource + ').');
-    process.exit(10);
+
+function decodeCanonicalBase64Utf8(buf, label) {
+  const compactB64 = buf.toString('ascii').trim();
+  if (!compactB64) {
+    throw new Error('Invalid ' + label + ' transfer payload (empty Base64 payload on stdin).');
   }
-  rawDbUrl = rawBuf.toString('utf8');
-} finally {
-  rawBuf.fill(0);
+  if (compactB64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compactB64)) {
+    throw new Error('Invalid ' + label + ' transfer payload (invalid Base64 format on stdin).');
+  }
+  const decodedBuf = Buffer.from(compactB64, 'base64');
+  try {
+    if (decodedBuf.toString('base64') !== compactB64) {
+      throw new Error('Invalid ' + label + ' transfer payload (non-canonical Base64 on stdin).');
+    }
+    return decodedBuf.toString('utf8');
+  } finally {
+    decodedBuf.fill(0);
+  }
 }
 
 function getControlCharName(code) {
@@ -585,8 +714,12 @@ function safeDecodeUriComponent(val) {
   }
 }
 
-function validateAndNormalizeDbUrl(urlStr) {
-  // Strip outer whitespace and invisible clipboard BOM/zero-width/bidi marks only
+function isPasswordPlaceholder(val) {
+  return /^\[YOUR[-_ ]?PASSWORD\]$/i.test(String(val || '').trim());
+}
+
+function validateConnectionUri(urlStr) {
+  // Strip outer whitespace and invisible clipboard BOM/zero-width/bidi marks on the URI only
   const cleaned = String(urlStr || '')
     .replace(/^[\s\uFEFF\u200B-\u200F\u202A-\u202E\u2066-\u2069\u00A0]+|[\s\uFEFF\u200B-\u200F\u202A-\u202E\u2066-\u2069\u00A0]+$/g, '');
   if (!cleaned) {
@@ -596,7 +729,7 @@ function validateAndNormalizeDbUrl(urlStr) {
     const details = describeControlChars(cleaned);
     throw new Error(
       'Invalid DATABASE_URL: contains unsupported control characters. ' +
-      'Stage=Node.js runner (source=' + inputSource + '); detected: ' + details + '.'
+      'Stage=Node.js runner (stdin URI); detected: ' + details + '.'
     );
   }
   if ((cleaned.startsWith('"') && cleaned.endsWith('"')) || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
@@ -606,21 +739,20 @@ function validateAndNormalizeDbUrl(urlStr) {
     throw new Error('Invalid DATABASE_URL: must start with postgres:// or postgresql://.');
   }
   if (!cleaned.includes('@')) {
-    throw new Error('Invalid DATABASE_URL: missing "@" separator between credentials and host.');
+    throw new Error('Invalid DATABASE_URL: missing "@" separator between username and host.');
   }
 
   const parseWithFallback = () => {
-    // Fallback parser for Postgres URIs whose password contains unescaped #, ?, /, [, ], %, or @
+    // Fallback parser detects passwordless URIs or rejects URIs containing unescaped embedded passwords
     const m = cleaned.match(
-      /^postgres(?:ql)?:\/\/([^:@/?#\s]+):([\s\S]*)@([A-Za-z0-9.-]+)(?::(\d{1,5}))?(?:\/([^?#\s]*))?(?:\?([^#\s]*))?(?:#.*)?$/i
+      /^postgres(?:ql)?:\/\/([^:@/?#\s]+)(?::([\s\S]*))?@([A-Za-z0-9.-]+)(?::(\d{1,5}))?(?:\/([^?#\s]*))?(?:\?([^#\s]*))?(?:#.*)?$/i
     );
     if (!m) {
-      throw new Error('Invalid DATABASE_URL format: could not parse user, password, host, and port.');
+      throw new Error('Invalid DATABASE_URL format: could not parse user, host, and port.');
     }
     return {
       user: safeDecodeUriComponent(m[1] || ''),
-      // Preserve raw password verbatim so unescaped special characters (including '%') are not corrupted
-      password: m[2] || '',
+      embeddedPassword: m[2] || '',
       host: (m[3] || '').toLowerCase(),
       portStr: m[4] || '5432',
       database: m[5] ? safeDecodeUriComponent(m[5]) : 'postgres',
@@ -631,7 +763,7 @@ function validateAndNormalizeDbUrl(urlStr) {
   let host = '';
   let portStr = '';
   let user = '';
-  let password = '';
+  let embeddedPassword = '';
   let database = 'postgres';
   let queryStr = '';
 
@@ -646,7 +778,7 @@ function validateAndNormalizeDbUrl(urlStr) {
     host = (parsed.hostname || '').toLowerCase();
     portStr = parsed.port || '5432';
     user = safeDecodeUriComponent(parsed.username || '');
-    password = safeDecodeUriComponent(parsed.password || '');
+    embeddedPassword = safeDecodeUriComponent(parsed.password || '');
     const rawPath = (parsed.pathname || '').replace(/^\/+/, '');
     database = rawPath ? safeDecodeUriComponent(rawPath) : 'postgres';
     queryStr = parsed.search ? parsed.search.slice(1) : '';
@@ -656,7 +788,7 @@ function validateAndNormalizeDbUrl(urlStr) {
         host = fb.host;
         portStr = fb.portStr;
         user = fb.user;
-        password = fb.password;
+        embeddedPassword = fb.embeddedPassword;
         database = fb.database;
         queryStr = fb.queryStr;
       }
@@ -669,9 +801,17 @@ function validateAndNormalizeDbUrl(urlStr) {
     host = fb.host;
     portStr = fb.portStr;
     user = fb.user;
-    password = fb.password;
+    embeddedPassword = fb.embeddedPassword;
     database = fb.database;
     queryStr = fb.queryStr;
+  }
+
+  // Enforce separate password prompt: never accept an actual password embedded inside DATABASE_URL
+  if (embeddedPassword && !isPasswordPlaceholder(embeddedPassword)) {
+    throw new Error(
+      'ABORT: Do not include the password inside DATABASE_URL. ' +
+      'Remove the password (or keep [YOUR-PASSWORD]) and enter it at the separate password prompt.'
+    );
   }
 
   if (!/^\d+$/.test(portStr)) {
@@ -681,18 +821,11 @@ function validateAndNormalizeDbUrl(urlStr) {
   if (port < 1 || port > 65535) {
     throw new Error('Invalid DATABASE_URL: port must be between 1 and 65535.');
   }
-  if (/^\[YOUR[-_ ]?PASSWORD\]$/i.test(password.trim())) {
-    throw new Error('Invalid DATABASE_URL: replace the [YOUR-PASSWORD] placeholder with your actual database password.');
-  }
-  if (!password) {
-    throw new Error('Invalid DATABASE_URL: password cannot be empty.');
-  }
 
   const userLower = user.toLowerCase();
   const isDirectTarget = host === ('db.' + EXPECTED_REF + '.supabase.co');
   const isPoolerHost = poolerHostRe.test(host);
-  const poolerUserRe = new RegExp('^[a-z0-9_]+\\.' + EXPECTED_REF + '$');
-  const isPoolerTarget = isPoolerHost && poolerUserRe.test(userLower);
+  const isPoolerTarget = isPoolerHost && POOLER_USER_RE.test(userLower);
   if (!isDirectTarget && !isPoolerTarget) {
     throw new Error(
       'ABORT: DATABASE_URL host/user does not strictly match meow-staging (' + EXPECTED_REF + ').'
@@ -719,27 +852,64 @@ function validateAndNormalizeDbUrl(urlStr) {
     host,
     port,
     user,
-    password,
     database: database || 'postgres',
     servername: host,
+    isPoolerHost,
     modeLabel: isPoolerHost ? ('Session Pooler (' + host + ':' + port + ')') : ('Direct (' + host + ':' + port + ')'),
   };
 }
 
-let dbTarget;
-try {
-  dbTarget = validateAndNormalizeDbUrl(rawDbUrl);
-} catch (err) {
-  console.error(err.message);
-  process.exit(10);
-} finally {
-  rawDbUrl = '';
+function validateVerbatimPassword(pw) {
+  // NEVER trim, URL-decode, or alter ANY character of the password
+  if (typeof pw !== 'string' || pw.length === 0) {
+    throw new Error('PostgreSQL password cannot be empty.');
+  }
+  if (/[\x00-\x1F\x7F]/.test(pw)) {
+    const details = describeControlChars(pw);
+    throw new Error(
+      'Invalid PostgreSQL password: contains unsupported control characters. ' +
+      'Stage=Node.js runner (stdin password); detected: ' + details + '.'
+    );
+  }
+  return pw;
+}
+
+function describeInvisibleChars(value) {
+  const s = String(value || '');
+  const codes = new Set();
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (
+      c === 0x00A0 ||
+      (c >= 0x200B && c <= 0x200F) ||
+      c === 0x2028 || c === 0x2029 ||
+      (c >= 0x202A && c <= 0x202E) ||
+      (c >= 0x2066 && c <= 0x2069) ||
+      c === 0xFEFF
+    ) {
+      codes.add('U+' + c.toString(16).toUpperCase().padStart(4, '0'));
+    }
+  }
+  return Array.from(codes).sort();
+}
+
+function describePasswordShape(pw) {
+  const s = String(pw || '');
+  const invisibleCodes = describeInvisibleChars(s);
+  return {
+    hasLeadingOrTrailingSpace: s.startsWith(' ') || s.endsWith(' '),
+    hasOuterBrackets: s.startsWith('[') && s.endsWith(']'),
+    hasInvisibleFormatChar: invisibleCodes.length > 0,
+    invisibleCodepoints: invisibleCodes,
+    hasNonAscii: /[^\x00-\x7F]/.test(s),
+    hasPercent: s.includes('%'),
+  };
 }
 
 const sslOptions = {
   rejectUnauthorized: true,
   minVersion: 'TLSv1.2',
-  servername: dbTarget.servername,
+  servername: '',
 };
 
 if (sslCaPath) {
@@ -761,17 +931,6 @@ async function runAssertions(client) {
     }
   };
 
-  const tablesRes = await client.query("SELECT count(*)::int AS c FROM pg_tables WHERE schemaname = 'public'");
-  const tableCount = tablesRes.rows[0].c;
-
-  // EMPTY database: no tables at all -> pass only if storage is also clean
-  if (tableCount === 0) {
-    const bucketsRes = await client.query('SELECT count(*)::int AS c FROM storage.buckets');
-    checkEq('EMPTY db: public tables = 0', tableCount, 0);
-    checkEq('EMPTY db: storage buckets = 0', bucketsRes.rows[0].c, 0);
-    return failures.length;
-  }
-
   const rlsOff = await client.query(
     "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND rowsecurity = false ORDER BY tablename"
   );
@@ -780,23 +939,16 @@ async function runAssertions(client) {
     console.error('         Missing RLS on: ' + rlsOff.rows.map(r => r.tablename).join(', '));
   }
 
-  // Guard schema_metadata existence (EMPTY/PARTIAL safe)
-  const metaExistsRes = await client.query("SELECT to_regclass('public.schema_metadata') AS t");
-  const metaExists = !!metaExistsRes.rows[0].t;
+  const meta = await client.query('SELECT key, value FROM public.schema_metadata ORDER BY key');
   const metaMap = {};
-  if (metaExists) {
-    const meta = await client.query('SELECT key, value FROM public.schema_metadata ORDER BY key');
-    for (const row of meta.rows) metaMap[row.key] = row.value;
-  }
-  checkEq('schema_metadata exists', metaExists, true);
-  if (metaExists) {
-    checkEq('schema_metadata.target_project_ref', metaMap.target_project_ref, EXPECTED_REF);
-    checkEq('schema_metadata.foundation_phase', metaMap.foundation_phase, 'p1_foundation');
-    checkEq('schema_metadata.p3_rbac_version', metaMap.p3_rbac_version, '1.0.0');
-    checkEq('schema_metadata.p4_ops_version', metaMap.p4_ops_version, '1.0.0');
-    checkEq('schema_metadata.notifications_version', metaMap.notifications_version, '1.0.0');
-    checkEq('schema_metadata.push_recovery_version', metaMap.push_recovery_version, '1.0.0');
-  }
+  for (const row of meta.rows) metaMap[row.key] = row.value;
+  checkEq('schema_metadata.target_project_ref', metaMap.target_project_ref, EXPECTED_REF);
+  checkEq('schema_metadata.foundation_phase', metaMap.foundation_phase, 'p1_foundation');
+  checkEq('schema_metadata.p3_rbac_version', metaMap.p3_rbac_version, '1.0.0');
+  checkEq('schema_metadata.p4_ops_version', metaMap.p4_ops_version, '1.0.0');
+  checkEq('schema_metadata.notifications_version', metaMap.notifications_version, '1.0.0');
+  checkEq('schema_metadata.push_recovery_version', metaMap.push_recovery_version, '1.0.0');
+  checkEq('schema_metadata.attachment_ownership_version', metaMap.attachment_ownership_version, '1.0.0');
 
   const countChecks = [
     ['pet_species', 2],
@@ -853,44 +1005,107 @@ async function runAssertions(client) {
     'contact_requests,conversation_participants,conversations,messages,notifications'
   );
 
-  // Trigger existence checks (6 triggers in 006)
-  const triggerNames = [
-    'trg_contact_requests_notify_created',
-    'trg_contact_requests_notify_accepted',
-    'trg_messages_after_insert_notify',
-    'trg_notifications_protect_update',
-    'trg_notifications_enqueue_push',
-    'trg_push_outbox_retry_schedule',
-  ];
-  const trigRes = await client.query(
-    "SELECT tgname FROM pg_trigger WHERE tgrelid::regclass::text IN ('public.contact_requests','public.messages','public.notifications','public.push_notification_outbox') AND NOT tgisinternal"
-  );
-  const existingTriggers = new Set(trigRes.rows.map((r) => r.tgname));
-  for (const tn of triggerNames) {
-    checkEq('trigger ' + tn + ' exists', existingTriggers.has(tn), true);
-  }
-
-  // SETOF check: requeue_retryable_push_outbox must return SETOF push_notification_outbox
-  const funcRes = await client.query(
-    "SELECT proretset, pg_get_function_result(oid) AS result_type FROM pg_proc WHERE proname = 'requeue_retryable_push_outbox'"
-  );
-  const funcRow = funcRes.rows[0];
-  const isSetof = !!funcRow && funcRow.proretset === true;
-  const returnsTable = !!funcRow && String(funcRow.result_type || '').includes('push_notification_outbox');
-  checkEq('requeue_retryable_push_outbox is SETOF', isSetof, true);
-  checkEq('requeue_retryable_push_outbox returns push_notification_outbox', returnsTable, true);
-
-  // REPLICA IDENTITY FULL check for 5 tables
-  const replTables = ['contact_requests', 'conversations', 'conversation_participants', 'messages', 'notifications'];
   const replRes = await client.query(
-    "SELECT relname, relreplident FROM pg_class WHERE relname = ANY($1) AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'public')",
-    [replTables]
+    "SELECT c.relname AS tablename, c.relreplident::text AS replident FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = ANY($1::text[]) ORDER BY c.relname",
+    [EXPECTED_RT_TABLES]
   );
-  const replMap = {};
-  for (const r of replRes.rows) replMap[r.relname] = r.relreplident;
-  for (const t of replTables) {
-    checkEq('REPLICA IDENTITY FULL: ' + t, replMap[t] === 'f', true);
+  const replBad = EXPECTED_RT_TABLES.filter(t => {
+    const row = replRes.rows.find(r => r.tablename === t);
+    return !row || row.replident !== 'f';
+  });
+  checkEq('REPLICA IDENTITY FULL missing tables', replBad.length, 0);
+  if (replBad.length > 0) {
+    console.error('         Missing REPLICA IDENTITY FULL on: ' + replBad.join(', '));
   }
+
+  const trigRes = await client.query(
+    "SELECT c.relname AS tablename, t.tgname AS triggername FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND NOT t.tgisinternal"
+  );
+  const trigSet = new Set(trigRes.rows.map(r => r.tablename + ':' + r.triggername));
+  const missingTrigs = EXPECTED_006_TRIGGERS
+    .filter(([tbl, trg]) => !trigSet.has(tbl + ':' + trg))
+    .map(([tbl, trg]) => tbl + '.' + trg);
+  checkEq('006 notification triggers missing', missingTrigs.length, 0);
+  if (missingTrigs.length > 0) {
+    console.error('         Missing 006 triggers: ' + missingTrigs.join(', '));
+  }
+
+  const requeueRes = await client.query(
+    "SELECT p.proretset, pg_get_function_result(p.oid) AS ret_type FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname = 'requeue_retryable_push_outbox' AND pg_get_function_identity_arguments(p.oid) = 'p_batch_limit integer, p_stale_processing_seconds integer'"
+  );
+  const requeueOk = requeueRes.rows.length === 1 &&
+    requeueRes.rows[0].proretset === true &&
+    String(requeueRes.rows[0].ret_type || '').includes('push_notification_outbox');
+  checkEq('requeue_retryable_push_outbox returns SETOF push_notification_outbox', requeueOk, true);
+
+  // 008 attachment ownership hardening checks
+  const helper008Res = await client.query(
+    "SELECT p.provolatile::text AS provolatile FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname = 'is_valid_owned_attachment_path' AND pg_get_function_identity_arguments(p.oid) = 'p_owner_id uuid, p_path text'"
+  );
+  const helper008Ok = helper008Res.rows.length === 1 && helper008Res.rows[0].provolatile === 'i';
+  checkEq('008 helper is_valid_owned_attachment_path(uuid, text) immutable', helper008Ok, true);
+
+  const chk008Res = await client.query(
+    "SELECT c.conname, pg_get_constraintdef(c.oid) AS def FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = 'public' AND c.conname IN ('reports_attachment_chk', 'support_attachment_chk')"
+  );
+  const chk008Map = {};
+  for (const r of chk008Res.rows) chk008Map[r.conname] = String(r.def || '');
+  const reportsChkOk = chk008Map.reports_attachment_chk &&
+    chk008Map.reports_attachment_chk.includes('split_part') &&
+    chk008Map.reports_attachment_chk.includes('reporter_id::text');
+  const supportChkOk = chk008Map.support_attachment_chk &&
+    chk008Map.support_attachment_chk.includes('split_part') &&
+    chk008Map.support_attachment_chk.includes('user_id::text');
+  checkEq('008 reports_attachment_chk enforces reporter_id prefix', Boolean(reportsChkOk), true);
+  checkEq('008 support_attachment_chk enforces user_id prefix', Boolean(supportChkOk), true);
+
+  const trig008Missing = [
+    ['reports', 'trg_reports_attachment_ownership_guard'],
+    ['support_messages', 'trg_support_attachment_ownership_guard'],
+  ]
+    .filter(([tbl, trg]) => !trigSet.has(tbl + ':' + trg))
+    .map(([tbl, trg]) => tbl + '.' + trg);
+  checkEq('008 attachment update guard triggers missing', trig008Missing.length, 0);
+
+  const guardFn008Res = await client.query(
+    "SELECT p.proname, pg_get_functiondef(p.oid) AS def FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('guard_report_insert', 'guard_support_message_insert')"
+  );
+  const guardFn008Map = {};
+  for (const r of guardFn008Res.rows) guardFn008Map[r.proname] = String(r.def || '');
+  checkEq(
+    '008 guard_report_insert validates attachment ownership',
+    Boolean(guardFn008Map.guard_report_insert && guardFn008Map.guard_report_insert.includes('is_valid_owned_attachment_path')),
+    true
+  );
+  checkEq(
+    '008 guard_support_message_insert validates attachment ownership',
+    Boolean(guardFn008Map.guard_support_message_insert && guardFn008Map.guard_support_message_insert.includes('is_valid_owned_attachment_path')),
+    true
+  );
+
+  const storagePol008Res = await client.query(
+    "SELECT policyname, COALESCE(qual, '') AS qual, COALESCE(with_check, '') AS with_check FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname IN ('meow_owner_upload', 'meow_support_att_read', 'meow_report_att_read')"
+  );
+  const storagePol008Map = {};
+  for (const r of storagePol008Res.rows) {
+    storagePol008Map[r.policyname] = String(r.qual || '') + ' ' + String(r.with_check || '');
+  }
+  const hasDotDotGuard = (expr) => expr.includes('\\\\.\\\\.') || expr.includes('\\.\\.') || expr.includes('..');
+  checkEq(
+    '008 storage policy meow_owner_upload hardened',
+    Boolean(storagePol008Map.meow_owner_upload && hasDotDotGuard(storagePol008Map.meow_owner_upload) && storagePol008Map.meow_owner_upload.includes('foldername')),
+    true
+  );
+  checkEq(
+    '008 storage policy meow_support_att_read hardened',
+    Boolean(storagePol008Map.meow_support_att_read && hasDotDotGuard(storagePol008Map.meow_support_att_read) && storagePol008Map.meow_support_att_read.includes('foldername')),
+    true
+  );
+  checkEq(
+    '008 storage policy meow_report_att_read hardened',
+    Boolean(storagePol008Map.meow_report_att_read && hasDotDotGuard(storagePol008Map.meow_report_att_read) && storagePol008Map.meow_report_att_read.includes('foldername')),
+    true
+  );
 
   const tablesTotal = await client.query("SELECT count(*)::int AS c FROM pg_tables WHERE schemaname = 'public'");
   checkEq('public tables total', tablesTotal.rows[0].c, 42);
@@ -925,6 +1140,7 @@ const PHASE_TABLES = {
   ],
   '006_notifications_push_completion.sql': [],
   '007_push_outbox_recovery.sql': [],
+  '008_attachment_ownership_hardening.sql': [],
 };
 
 const ALL_EXPECTED_TABLES = new Set(Object.values(PHASE_TABLES).flat());
@@ -953,7 +1169,7 @@ const EXPECTED_SEED_COUNTS = [
   ['support_categories', 5],
 ];
 
-async function inspectDatabaseState(client) {
+async function inspectDatabaseState(client, inReadOnlyTx = false) {
   const tblRes = await client.query(
     "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename"
   );
@@ -984,6 +1200,10 @@ async function inspectDatabaseState(client) {
   };
 
   const phaseStatuses = {};
+  const missingTablesByPhase = {};
+  for (const fname of SQL_FILES) {
+    missingTablesByPhase[fname] = PHASE_TABLES[fname].filter(t => !existingSet.has(t));
+  }
   const checkTablePhase = (fname) => {
     const required = PHASE_TABLES[fname];
     const present = required.filter(t => existingSet.has(t)).length;
@@ -1030,14 +1250,27 @@ async function inspectDatabaseState(client) {
   let bucketsOk = false;
   let bucketsAny = false;
   let bucketsError = false;
+  let missingBuckets = [];
   try {
+    if (inReadOnlyTx) {
+      await client.query('SAVEPOINT sp_storage_buckets');
+    }
     const bRes = await client.query('SELECT id FROM storage.buckets ORDER BY id');
+    if (inReadOnlyTx) {
+      await client.query('RELEASE SAVEPOINT sp_storage_buckets');
+    }
     const bIds = new Set(bRes.rows.map(r => r.id));
     const found = EXPECTED_BUCKETS.filter(id => bIds.has(id)).length;
     bucketsOk = found === EXPECTED_BUCKETS.length;
     bucketsAny = found > 0;
+    missingBuckets = EXPECTED_BUCKETS.filter(id => !bIds.has(id));
   } catch (_) {
+    if (inReadOnlyTx) {
+      try { await client.query('ROLLBACK TO SAVEPOINT sp_storage_buckets'); } catch (_) {}
+      try { await client.query('RELEASE SAVEPOINT sp_storage_buckets'); } catch (_) {}
+    }
     bucketsError = true;
+    missingBuckets = EXPECTED_BUCKETS.slice();
   }
   if (!bucketsError && p4TblStatus === 'COMPLETE' && metaMap.p4_ops_version === '1.0.0' && bucketsOk) {
     phaseStatuses['005_p4_ops_storage_outbox.sql'] = 'COMPLETE';
@@ -1047,43 +1280,112 @@ async function inspectDatabaseState(client) {
     phaseStatuses['005_p4_ops_storage_outbox.sql'] = 'PARTIAL';
   }
 
-  // Phase detection for 006 (triggers + notifications_version)
-  let trigCount = 0;
-  let hasNotifVersion = metaMap.notifications_version === '1.0.0';
-  try {
-    const trigRes = await client.query(
-      "SELECT count(*)::int AS c FROM pg_trigger WHERE tgname IN ('trg_contact_requests_notify_created','trg_contact_requests_notify_accepted','trg_messages_after_insert_notify','trg_notifications_protect_update','trg_notifications_enqueue_push','trg_push_outbox_retry_schedule') AND NOT tgisinternal"
-    );
-    trigCount = trigRes.rows[0].c;
-  } catch (_) {
-    trigCount = 0;
+  // 006 notifications completion status (metadata + 6 triggers + 5 REPLICA IDENTITY FULL)
+  let missingTriggers006 = [];
+  let missingReplIdent = [];
+  let trigFound006 = 0;
+  let replFullFound = 0;
+  const trigRes006 = await client.query(
+    "SELECT c.relname AS tablename, t.tgname AS triggername FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND NOT t.tgisinternal"
+  );
+  const trigSet006 = new Set(trigRes006.rows.map(r => r.tablename + ':' + r.triggername));
+  for (const [tbl, trg] of EXPECTED_006_TRIGGERS) {
+    if (trigSet006.has(tbl + ':' + trg)) trigFound006 += 1;
+    else missingTriggers006.push(tbl + '.' + trg);
   }
-  const allTriggersPresent = trigCount === 6;
-  if (phaseStatuses['005_p4_ops_storage_outbox.sql'] === 'COMPLETE' && allTriggersPresent && hasNotifVersion) {
+  const replRes006 = await client.query(
+    "SELECT c.relname AS tablename, c.relreplident::text AS replident FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = ANY($1::text[]) ORDER BY c.relname",
+    [EXPECTED_RT_TABLES]
+  );
+  const replMap006 = {};
+  for (const row of replRes006.rows) replMap006[row.tablename] = row.replident;
+  for (const tbl of EXPECTED_RT_TABLES) {
+    if (replMap006[tbl] === 'f') replFullFound += 1;
+    else missingReplIdent.push(tbl);
+  }
+  if (metaMap.notifications_version === '1.0.0' && missingTriggers006.length === 0 && missingReplIdent.length === 0) {
     phaseStatuses['006_notifications_push_completion.sql'] = 'COMPLETE';
-  } else if (!allTriggersPresent && !hasNotifVersion && phaseStatuses['005_p4_ops_storage_outbox.sql'] !== 'COMPLETE') {
+  } else if (!metaMap.notifications_version && trigFound006 === 0 && replFullFound === 0) {
     phaseStatuses['006_notifications_push_completion.sql'] = 'MISSING';
   } else {
     phaseStatuses['006_notifications_push_completion.sql'] = 'PARTIAL';
   }
 
-  // Phase detection for 007 (SETOF function + push_recovery_version)
-  let hasSetofFunc = false;
-  let hasPushRecoveryVersion = metaMap.push_recovery_version === '1.0.0';
-  try {
-    const funcRes = await client.query(
-      "SELECT proretset FROM pg_proc WHERE proname = 'requeue_retryable_push_outbox'"
-    );
-    hasSetofFunc = funcRes.rows.length > 0 && funcRes.rows[0].proretset === true;
-  } catch (_) {
-    hasSetofFunc = false;
-  }
-  if (phaseStatuses['006_notifications_push_completion.sql'] === 'COMPLETE' && hasSetofFunc && hasPushRecoveryVersion) {
+  // 007 push outbox recovery status (metadata + SETOF push_notification_outbox)
+  const requeueRes007 = await client.query(
+    "SELECT p.proretset, pg_get_function_result(p.oid) AS ret_type FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname = 'requeue_retryable_push_outbox' AND pg_get_function_identity_arguments(p.oid) = 'p_batch_limit integer, p_stale_processing_seconds integer'"
+  );
+  const requeueIsSetOf = requeueRes007.rows.length === 1 &&
+    requeueRes007.rows[0].proretset === true &&
+    String(requeueRes007.rows[0].ret_type || '').includes('push_notification_outbox');
+  if (metaMap.push_recovery_version === '1.0.0' && requeueIsSetOf) {
     phaseStatuses['007_push_outbox_recovery.sql'] = 'COMPLETE';
-  } else if (!hasSetofFunc && !hasPushRecoveryVersion && phaseStatuses['006_notifications_push_completion.sql'] !== 'COMPLETE') {
+  } else if (!metaMap.push_recovery_version && !requeueIsSetOf) {
     phaseStatuses['007_push_outbox_recovery.sql'] = 'MISSING';
   } else {
     phaseStatuses['007_push_outbox_recovery.sql'] = 'PARTIAL';
+  }
+
+  // 008 attachment ownership hardening status (metadata + helper + CHECK constraints + insert/update guards)
+  const helper008Res = await client.query(
+    "SELECT p.provolatile::text AS provolatile FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname = 'is_valid_owned_attachment_path' AND pg_get_function_identity_arguments(p.oid) = 'p_owner_id uuid, p_path text'"
+  );
+  const helper008Ok = helper008Res.rows.length === 1 && helper008Res.rows[0].provolatile === 'i';
+  const helper008Any = helper008Res.rows.length > 0;
+  const chk008Res = await client.query(
+    "SELECT c.conname, pg_get_constraintdef(c.oid) AS def FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = 'public' AND c.conname IN ('reports_attachment_chk', 'support_attachment_chk')"
+  );
+  const chk008Map = {};
+  for (const r of chk008Res.rows) chk008Map[r.conname] = String(r.def || '');
+  const reportsChk008Ok = Boolean(
+    chk008Map.reports_attachment_chk &&
+    chk008Map.reports_attachment_chk.includes('split_part') &&
+    chk008Map.reports_attachment_chk.includes('reporter_id::text')
+  );
+  const supportChk008Ok = Boolean(
+    chk008Map.support_attachment_chk &&
+    chk008Map.support_attachment_chk.includes('split_part') &&
+    chk008Map.support_attachment_chk.includes('user_id::text')
+  );
+  const missingTriggers008 = [
+    ['reports', 'trg_reports_attachment_ownership_guard'],
+    ['support_messages', 'trg_support_attachment_ownership_guard'],
+  ]
+    .filter(([tbl, trg]) => !trigSet006.has(tbl + ':' + trg))
+    .map(([tbl, trg]) => tbl + '.' + trg);
+  const guard008Res = await client.query(
+    "SELECT p.proname, pg_get_functiondef(p.oid) AS def FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('guard_report_insert', 'guard_support_message_insert')"
+  );
+  const guard008Map = {};
+  for (const r of guard008Res.rows) guard008Map[r.proname] = String(r.def || '');
+  const guardReport008Ok = Boolean(
+    guard008Map.guard_report_insert && guard008Map.guard_report_insert.includes('is_valid_owned_attachment_path')
+  );
+  const guardSupport008Ok = Boolean(
+    guard008Map.guard_support_message_insert && guard008Map.guard_support_message_insert.includes('is_valid_owned_attachment_path')
+  );
+  const attachment008ChecksOk =
+    metaMap.attachment_ownership_version === '1.0.0' &&
+    helper008Ok &&
+    reportsChk008Ok &&
+    supportChk008Ok &&
+    missingTriggers008.length === 0 &&
+    guardReport008Ok &&
+    guardSupport008Ok;
+  const attachment008AnyPresent =
+    Boolean(metaMap.attachment_ownership_version) ||
+    helper008Any ||
+    reportsChk008Ok ||
+    supportChk008Ok ||
+    missingTriggers008.length < 2 ||
+    guardReport008Ok ||
+    guardSupport008Ok;
+  if (attachment008ChecksOk) {
+    phaseStatuses['008_attachment_ownership_hardening.sql'] = 'COMPLETE';
+  } else if (!attachment008AnyPresent) {
+    phaseStatuses['008_attachment_ownership_hardening.sql'] = 'MISSING';
+  } else {
+    phaseStatuses['008_attachment_ownership_hardening.sql'] = 'PARTIAL';
   }
 
   const allMissing = SQL_FILES.every(f => phaseStatuses[f] === 'MISSING') && existing.length === 0;
@@ -1103,18 +1405,58 @@ async function inspectDatabaseState(client) {
     metaTargetRef: metaMap.target_project_ref || '',
     nonEmptyDataTables,
     phaseStatuses,
+    missingTablesByPhase,
+    missingTriggers006,
+    missingTriggers008,
+    attachment008Ok: attachment008ChecksOk,
+    missingReplIdent,
+    requeueIsSetOf,
+    missingBuckets,
+    bucketsError,
     hasPartialPhase,
     hasOrderGap,
     state,
   };
 }
 
+let activePasswordForRedaction = '';
+
 (async () => {
+  let dbTarget;
+  let exactPassword = '';
+  let stdinBuf = null;
+  let uriLineBuf = null;
+  let pwLineBuf = null;
+  let rawConnUri = '';
+  try {
+    stdinBuf = await readStdinPayload();
+    const nlIdx = stdinBuf.indexOf(0x0a);
+    if (nlIdx === -1) {
+      throw new Error('Invalid stdin transfer payload (expected 2 Base64 lines: URI and password).');
+    }
+    uriLineBuf = Buffer.from(stdinBuf.subarray(0, nlIdx));
+    pwLineBuf = Buffer.from(stdinBuf.subarray(nlIdx + 1));
+    rawConnUri = decodeCanonicalBase64Utf8(uriLineBuf, 'DATABASE_URL');
+    exactPassword = validateVerbatimPassword(decodeCanonicalBase64Utf8(pwLineBuf, 'PostgreSQL password'));
+    dbTarget = validateConnectionUri(rawConnUri);
+    activePasswordForRedaction = exactPassword;
+    sslOptions.servername = dbTarget.servername;
+  } catch (err) {
+    console.error(sanitizeMessage(err && err.message ? err.message : String(err)));
+    process.exitCode = 10;
+    return;
+  } finally {
+    rawConnUri = '';
+    if (uriLineBuf) uriLineBuf.fill(0);
+    if (pwLineBuf) pwLineBuf.fill(0);
+    if (stdinBuf) stdinBuf.fill(0);
+  }
+
   const client = new Client({
     host: dbTarget.host,
     port: dbTarget.port,
     user: dbTarget.user,
-    password: dbTarget.password,
+    password: exactPassword,
     database: dbTarget.database,
     ssl: sslOptions,
     connectionTimeoutMillis: 20000,
@@ -1122,7 +1464,7 @@ async function inspectDatabaseState(client) {
   });
 
   try {
-    console.log('  -> Connecting via ' + dbTarget.modeLabel + ' (strict TLSv1.2+ verified) ...');
+    console.log('  -> Connecting via ' + dbTarget.modeLabel + ' (strict TLSv1.2+ mode) ...');
     await client.connect();
     const who = await client.query("SELECT current_database() AS db, version() AS ver");
     console.log('  [OK]   Connected to DB: ' + who.rows[0].db);
@@ -1130,8 +1472,63 @@ async function inspectDatabaseState(client) {
     if (mode === 'verify') {
       await client.query('BEGIN READ ONLY');
       try {
+        const info = await inspectDatabaseState(client, true);
+        console.log('  [INFO] Database state: ' + info.state + ' (' + info.tableCount + ' of ' + ALL_EXPECTED_TABLES.size + ' expected tables in public)');
+        if (info.metaTargetRef && info.metaTargetRef !== EXPECTED_REF) {
+          console.error('  [FAIL] schema_metadata.target_project_ref = "' + info.metaTargetRef + '" (expected "' + EXPECTED_REF + '")');
+        }
+        if (info.foreignTables.length > 0) {
+          console.warn('  [WARN] Unexpected non-Meow tables in schema public: ' + info.foreignTables.join(', '));
+        }
+        if (info.nonEmptyDataTables.length > 0) {
+          console.log('  [INFO] Non-empty user/operational tables: ' + info.nonEmptyDataTables.join(', '));
+        }
+        for (const fname of SQL_FILES) {
+          console.log('         ' + info.phaseStatuses[fname].padEnd(8) + ' ' + fname);
+          const missingTbls = info.missingTablesByPhase[fname] || [];
+          if (missingTbls.length > 0) {
+            console.log('           Missing tables (' + missingTbls.length + '): ' + missingTbls.join(', '));
+          }
+        }
+        if (info.bucketsError) {
+          console.warn('  [WARN] Could not inspect storage.buckets (missing relation or insufficient privilege).');
+        } else if (info.missingBuckets.length > 0) {
+          console.log('           Missing storage buckets (' + info.missingBuckets.length + '): ' + info.missingBuckets.join(', '));
+        }
+
+        if (info.missingTriggers006 && info.missingTriggers006.length > 0 && info.state !== 'clean') {
+          console.log('           Missing 006 triggers (' + info.missingTriggers006.length + '): ' + info.missingTriggers006.join(', '));
+        }
+        if (info.missingReplIdent && info.missingReplIdent.length > 0 && info.state !== 'clean') {
+          console.log('           Missing REPLICA IDENTITY FULL (' + info.missingReplIdent.length + '): ' + info.missingReplIdent.join(', '));
+        }
+        if (!info.requeueIsSetOf && info.state !== 'clean') {
+          console.log('           requeue_retryable_push_outbox does not yet return SETOF push_notification_outbox');
+        }
+        if (info.missingTriggers008 && info.missingTriggers008.length > 0 && info.state !== 'clean') {
+          console.log('           Missing 008 attachment triggers (' + info.missingTriggers008.length + '): ' + info.missingTriggers008.join(', '));
+        }
+
+        if (info.state === 'clean') {
+          console.log('  [INFO] Database is EMPTY (0 expected Meow tables present). No assertions executed; safe to apply 001..008.');
+          process.exitCode = 0;
+          return;
+        }
+        if (info.state === 'partial' || info.hasPartialPhase || info.hasOrderGap) {
+          if (info.hasOrderGap) {
+            console.error('  [FAIL] Out-of-order SQL phase gap detected.');
+          }
+          if (info.hasPartialPhase) {
+            console.error('  [FAIL] One or more SQL phases are PARTIAL. Reconcile manually before applying SQL.');
+          } else {
+            console.log('  [INFO] Schema is incomplete with zero PARTIAL phases. Review missing tables above before resuming.');
+          }
+          process.exitCode = 20;
+          return;
+        }
+
         const assertionFailures = await runAssertions(client);
-        if (assertionFailures > 0) {
+        if (assertionFailures > 0 || (info.metaTargetRef && info.metaTargetRef !== EXPECTED_REF)) {
           process.exitCode = 20;
         }
       } finally {
@@ -1179,7 +1576,7 @@ async function inspectDatabaseState(client) {
 
       if (info.state !== 'clean' && !allowReapply) {
         if (info.state === 'complete_empty') {
-          console.error('ABORT: All 7 phases (001..007) are already complete on meow-staging.');
+          console.error('ABORT: All 8 phases (001..008) are already complete on meow-staging.');
           console.error('       Re-run with -VerifyOnly to inspect, or -SkipSql to deploy only Edge Functions.');
         } else {
           console.error('ABORT: Detected prior completed phase(s) with remaining MISSING phase(s) on meow-staging.');
@@ -1190,7 +1587,7 @@ async function inspectDatabaseState(client) {
       }
 
       if (info.state === 'complete_empty' && allowReapply) {
-        console.log('  [INFO] All 7 phases already COMPLETE; skipping SQL and running assertions only.');
+        console.log('  [INFO] All 8 phases already COMPLETE; skipping SQL and running assertions only.');
       }
 
       for (const fname of SQL_FILES) {
@@ -1226,29 +1623,48 @@ async function inspectDatabaseState(client) {
     }
   } catch (err) {
     const code = err && err.code ? String(err.code) : '';
-    const msg = sanitizeMessage(err && err.message ? err.message : String(err));
-    if (/CERT|TLS|SSL|SELF_SIGNED|UNABLE_TO_VERIFY/i.test(code + ' ' + msg)) {
+    const rawMsg = err && err.message ? String(err.message) : String(err);
+    const msg = sanitizeMessage(rawMsg);
+    if (/CERT|TLS|SSL|SELF_SIGNED|UNABLE_TO_VERIFY/i.test(code + ' ' + rawMsg)) {
       console.error('  [FAIL] TLS certificate verification failed (' + (code || 'TLS_ERROR') + '): ' + msg);
       console.error('         Download prod-ca-2021.crt from Supabase Dashboard -> Project Settings -> Database -> SSL Configuration,');
       console.error('         then re-run with: -SslCaPath .\\prod-ca-2021.crt');
       console.error('         Certificate verification is never disabled.');
       process.exitCode = 16;
+    } else if (code === '28P01' || /password authentication failed/i.test(rawMsg)) {
+      const shape = describePasswordShape(activePasswordForRedaction);
+      const userMatchesPooler = dbTarget.isPoolerHost
+        ? String(POOLER_USER_RE.test(dbTarget.user.toLowerCase()))
+        : 'n/a (direct host)';
+      console.error('  [FAIL] PostgreSQL authentication failed (' + (code || 'AUTH_ERROR') + '): ' + msg);
+      console.error('         Safe diagnostic (no password, length, or URI printed):');
+      console.error('           endpoint                 : ' + dbTarget.modeLabel + ' db=' + dbTarget.database);
+      console.error('           user_matches_staging_ref : ' + userMatchesPooler);
+      console.error('           pw_outer_space           : ' + String(shape.hasLeadingOrTrailingSpace));
+      console.error('           pw_outer_brackets        : ' + String(shape.hasOuterBrackets));
+      console.error('           pw_invisible_chars       : ' + (shape.hasInvisibleFormatChar ? shape.invisibleCodepoints.join(',') : 'false'));
+      console.error('           pw_non_ascii             : ' + String(shape.hasNonAscii));
+      console.error('           pw_contains_percent      : ' + String(shape.hasPercent));
+      console.error('         Note: On Supabase Session Pooler, errors always report role "postgres" even when <role>.<ref> is sent.');
+      process.exitCode = 18;
     } else {
       console.error('  [FAIL] Database error: ' + msg);
       process.exitCode = 14;
     }
   } finally {
+    exactPassword = '';
+    activePasswordForRedaction = '';
     try { await client.end(); } catch (_) {}
   }
 })();
 
 function sanitizeMessage(text) {
   let out = String(text || '');
-  if (dbTarget && dbTarget.password && dbTarget.password.length >= 3) {
-    out = out.split(dbTarget.password).join('[REDACTED]');
+  if (activePasswordForRedaction && activePasswordForRedaction.length > 0) {
+    out = out.split(activePasswordForRedaction).join('[REDACTED]');
     try {
-      const enc = encodeURIComponent(dbTarget.password);
-      if (enc && enc !== dbTarget.password) out = out.split(enc).join('[REDACTED]');
+      const enc = encodeURIComponent(activePasswordForRedaction);
+      if (enc && enc !== activePasswordForRedaction) out = out.split(enc).join('[REDACTED]');
     } catch (_) {}
   }
   return out;
@@ -1257,36 +1673,76 @@ function sanitizeMessage(text) {
     Set-Content -Path $runnerPath -Value $runnerJs -Encoding ASCII
 
     $runnerExitCode = -1
+    $proc = $null
     $prevErrorAction = $ErrorActionPreference
     try {
       $ErrorActionPreference = 'Continue'
-      $global:LASTEXITCODE = 0
-      # Expose Base64 secret strictly for node runner.js only (never during npm.cmd or verifyScript)
+      $env:MEOW_STAGING_DB_URL_B64 = $null
       $env:MEOW_STAGING_DB_URL = $null
-      $env:MEOW_STAGING_DB_URL_B64 = $DbUrlB64
-      $DbUrlB64 = ''
       if (-not [string]::IsNullOrWhiteSpace($ResolvedCaPath)) {
         $env:MEOW_STAGING_SSL_CA_PATH = $ResolvedCaPath
       } else {
         $env:MEOW_STAGING_SSL_CA_PATH = $null
       }
-      & $nodeExe $runnerPath $Mode $FoundationDir ($AllowReapplyFlag.ToString().ToLowerInvariant())
-      $runnerExitCode = $LASTEXITCODE
+
+      $runnerArgs = @($runnerPath, $Mode, $FoundationDir, ($AllowReapplyFlag.ToString().ToLowerInvariant()))
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = $nodeExe
+      $psi.Arguments = (($runnerArgs | ForEach-Object { ConvertTo-NativeArg $_ }) -join ' ')
+      $psi.UseShellExecute = $false
+      $psi.RedirectStandardInput = $true
+      $psi.RedirectStandardOutput = $false
+      $psi.RedirectStandardError = $false
+      $psi.CreateNoWindow = $false
+      foreach ($blockedEnvVar in @('NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_OPTIONS')) {
+        if ($psi.EnvironmentVariables.ContainsKey($blockedEnvVar)) {
+          [void]$psi.EnvironmentVariables.Remove($blockedEnvVar)
+        }
+      }
+
+      $proc = [System.Diagnostics.Process]::Start($psi)
+      if ($null -eq $proc) {
+        throw 'Failed to start node runner process.'
+      }
+
+      $stdinStream = $proc.StandardInput.BaseStream
+      try {
+        $stdinStream.Write($UriB64Bytes, 0, $UriB64Bytes.Length)
+        $stdinStream.WriteByte(0x0A)
+        $stdinStream.Write($PasswordB64Bytes, 0, $PasswordB64Bytes.Length)
+        $stdinStream.WriteByte(0x0A)
+        $stdinStream.Flush()
+      } finally {
+        $proc.StandardInput.Close()
+        if ($null -ne $UriB64Bytes) { [Array]::Clear($UriB64Bytes, 0, $UriB64Bytes.Length) }
+        if ($null -ne $PasswordB64Bytes) { [Array]::Clear($PasswordB64Bytes, 0, $PasswordB64Bytes.Length) }
+      }
+
+      $proc.WaitForExit()
+      $runnerExitCode = $proc.ExitCode
     } finally {
       $ErrorActionPreference = $prevErrorAction
+      if ($null -ne $proc) {
+        $proc.Dispose()
+        $proc = $null
+      }
       $env:MEOW_STAGING_DB_URL_B64 = $null
       $env:MEOW_STAGING_DB_URL = $null
       $env:MEOW_STAGING_SSL_CA_PATH = $null
-      $DbUrlB64 = ''
+      if ($null -ne $UriB64Bytes) { [Array]::Clear($UriB64Bytes, 0, $UriB64Bytes.Length) }
+      if ($null -ne $PasswordB64Bytes) { [Array]::Clear($PasswordB64Bytes, 0, $PasswordB64Bytes.Length) }
     }
     if ($runnerExitCode -ne 0) {
       throw ("Database runner exited with code " + $runnerExitCode)
     }
   } finally {
+    [Environment]::SetEnvironmentVariable('NODE_TLS_REJECT_UNAUTHORIZED', $prevNodeTlsEnv, 'Process')
+    [Environment]::SetEnvironmentVariable('NODE_OPTIONS', $prevNodeOptsEnv, 'Process')
     $env:MEOW_STAGING_DB_URL_B64 = $null
     $env:MEOW_STAGING_DB_URL = $null
     $env:MEOW_STAGING_SSL_CA_PATH = $null
-    $DbUrlB64 = ''
+    if ($null -ne $UriB64Bytes) { [Array]::Clear($UriB64Bytes, 0, $UriB64Bytes.Length) }
+    if ($null -ne $PasswordB64Bytes) { [Array]::Clear($PasswordB64Bytes, 0, $PasswordB64Bytes.Length) }
     if (Test-Path $tempDir) {
       Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -1346,7 +1802,7 @@ if ($DryRun) {
 if (-not $VerifyOnly) {
   Write-Section 'Confirmation Required'
   Write-Host ("  Target project : meow-staging (" + $ExpectedRef + ")") -ForegroundColor Yellow
-  Write-Host ("  SQL 001..007   : " + ($(if ($SkipSql) { 'SKIP' } else { 'APPLY' }))) -ForegroundColor Yellow
+  Write-Host ("  SQL 001..005   : " + ($(if ($SkipSql) { 'SKIP' } else { 'APPLY' }))) -ForegroundColor Yellow
   Write-Host ("  Edge Functions : " + ($(if ($SkipFunctions) { 'SKIP' } else { 'DEPLOY (5 functions via API, no Docker)' }))) -ForegroundColor Yellow
   $confirm = Read-Host 'Type exactly xpqddjbccaqqygrmhkme to confirm'
   if ($confirm -cne $ExpectedRef) {
@@ -1364,7 +1820,7 @@ if (-not $nodeReady) {
 # SQL Apply / Verify phase
 if ((-not $SkipSql) -or $VerifyOnly) {
   $mode = if ($VerifyOnly) { 'verify' } else { 'apply' }
-  Write-Section ("3. Database " + $mode.ToUpperInvariant() + " (001..007 + Strict Assertions)")
+  Write-Section ("3. Database " + $mode.ToUpperInvariant() + " (001..005 + Strict Assertions)")
   Write-Host '  Find URI in Supabase Dashboard -> meow-staging -> Connect -> Session pooler (port 5432, IPv4 compatible).' -ForegroundColor Gray
   Write-Host '  Do NOT use Transaction pooler (port 6543).' -ForegroundColor Gray
   $resolvedCa = ''
@@ -1378,18 +1834,23 @@ if ((-not $SkipSql) -or $VerifyOnly) {
     Write-Ok 'TLS verification enabled (strict system trust store, TLSv1.2+)'
   }
 
+  Write-Host '  Paste the Session Pooler URI WITHOUT your password (or keep [YOUR-PASSWORD]).' -ForegroundColor Gray
+  Write-Host '  You will enter the PostgreSQL password separately at the next hidden prompt.' -ForegroundColor Gray
+
   $secUrl = $null
+  $secPw = $null
   $plainUrl = ''
   $cleanedUrl = ''
-  $plainBytes = $null
-  $dbUrlB64 = ''
+  $uriUtf8Bytes = $null
+  $uriB64Bytes = $null
+  $pwB64Bytes = $null
   try {
-    # Clear any pre-existing DB credential env vars defensively (Base64-only transfer)
+    # Clear any pre-existing DB credential env vars defensively (stdin pipe only)
     $env:MEOW_STAGING_DB_URL = $null
     $env:MEOW_STAGING_DB_URL_B64 = $null
     $env:MEOW_STAGING_SSL_CA_PATH = $null
 
-    $secUrl = Read-Host 'Paste meow-staging DATABASE_URL (hidden, never saved)' -AsSecureString
+    $secUrl = Read-Host 'Paste meow-staging Session Pooler URI (no password, or [YOUR-PASSWORD])' -AsSecureString
     if ($null -eq $secUrl -or $secUrl.Length -eq 0) {
       throw 'DATABASE_URL cannot be empty.'
     }
@@ -1400,7 +1861,7 @@ if ((-not $SkipSql) -or $VerifyOnly) {
 
     $cleanedUrl = Remove-OuterInvisibleChars $plainUrl
     if ($cleanedUrl -cne $plainUrl) {
-      Write-Host '  [INFO] Trimmed outer whitespace/line-break or invisible paste marks (interior credentials untouched).' -ForegroundColor Gray
+      Write-Host '  [INFO] Trimmed outer whitespace/line-break or invisible paste marks from URI.' -ForegroundColor Gray
     }
     if ([string]::IsNullOrWhiteSpace($cleanedUrl)) {
       throw 'DATABASE_URL cannot be empty.'
@@ -1410,7 +1871,7 @@ if ((-not $SkipSql) -or $VerifyOnly) {
     if ($ctrlReport.Count -gt 0) {
       $summaryText = ($ctrlReport -join '; ')
       Write-Fail 'Invalid DATABASE_URL: contains unsupported control characters.'
-      Write-Host ('         Stage    : Read-Host -AsSecureString (before Node.js transfer)') -ForegroundColor Yellow
+      Write-Host ('         Stage    : URI Read-Host -AsSecureString (before Node.js transfer)') -ForegroundColor Yellow
       Write-Host ('         Detected : ' + $summaryText) -ForegroundColor Yellow
       if ($summaryText -like '*0x16*') {
         Write-Host '         Tip      : In Windows 10 PowerShell 5.1, Ctrl+V can insert 0x16 (SYN). Paste using right-click or Shift+Insert instead.' -ForegroundColor Yellow
@@ -1424,29 +1885,68 @@ if ((-not $SkipSql) -or $VerifyOnly) {
       throw 'DATABASE_URL rejected due to control characters detected during hidden input.'
     }
 
-    # Transfer via strict UTF-8 Base64 only (eliminates Windows env codepage / NUL / escaping corruption)
     $utf8Strict = New-Object System.Text.UTF8Encoding($false, $true)
-    $plainBytes = $utf8Strict.GetBytes($cleanedUrl)
-    $dbUrlB64 = [Convert]::ToBase64String($plainBytes)
-    [Array]::Clear($plainBytes, 0, $plainBytes.Length)
-    $plainBytes = $null
+    $uriUtf8Bytes = $utf8Strict.GetBytes($cleanedUrl)
+    $uriB64Bytes = ConvertTo-Base64Bytes $uriUtf8Bytes
+    [Array]::Clear($uriUtf8Bytes, 0, $uriUtf8Bytes.Length)
+    $uriUtf8Bytes = $null
     $plainUrl = ''
     $cleanedUrl = ''
     $secUrl.Dispose()
     $secUrl = $null
 
-    Invoke-NodePgRunner $paths.FoundationDir $mode ([bool]$AllowReapply) $resolvedCa $dbUrlB64
+    $secPw = Read-Host 'Enter PostgreSQL password (hidden, never saved, sent verbatim)' -AsSecureString
+    if ($null -eq $secPw -or $secPw.Length -eq 0) {
+      throw 'PostgreSQL password cannot be empty.'
+    }
+
+    $pwRes = ConvertFrom-SecureStringToB64Bytes $secPw
+    $secPw.Dispose()
+    $secPw = $null
+
+    $pwCtrl = @($pwRes.ControlReport)
+    if ($pwCtrl.Count -gt 0) {
+      $pwSummaryText = ($pwCtrl -join '; ')
+      Write-Fail 'Invalid PostgreSQL password: contains unsupported control characters.'
+      Write-Host ('         Stage    : Password Read-Host -AsSecureString (before Node.js transfer)') -ForegroundColor Yellow
+      Write-Host ('         Detected : ' + $pwSummaryText) -ForegroundColor Yellow
+      if ($pwSummaryText -like '*0x16*') {
+        Write-Host '         Tip      : In Windows 10 PowerShell 5.1, Ctrl+V can insert 0x16 (SYN). Paste using right-click or Shift+Insert instead.' -ForegroundColor Yellow
+      }
+      if ($pwSummaryText -like '*0x1B*' -or $pwSummaryText -like '*0x08*') {
+        Write-Host '         Tip      : Avoid arrow/editing keys inside hidden input; paste cleanly on a fresh prompt.' -ForegroundColor Yellow
+      }
+      throw 'PostgreSQL password rejected due to control characters detected during hidden input.'
+    }
+
+    $pwB64Bytes = [byte[]]$pwRes.B64Bytes
+    if ($null -eq $pwB64Bytes -or $pwB64Bytes.Length -eq 0) {
+      throw 'PostgreSQL password cannot be empty.'
+    }
+
+    Invoke-NodePgRunner $paths.FoundationDir $mode ([bool]$AllowReapply) $resolvedCa $uriB64Bytes $pwB64Bytes
   } finally {
-    if ($null -ne $plainBytes) {
-      [Array]::Clear($plainBytes, 0, $plainBytes.Length)
-      $plainBytes = $null
+    if ($null -ne $uriUtf8Bytes) {
+      [Array]::Clear($uriUtf8Bytes, 0, $uriUtf8Bytes.Length)
+      $uriUtf8Bytes = $null
+    }
+    if ($null -ne $uriB64Bytes) {
+      [Array]::Clear($uriB64Bytes, 0, $uriB64Bytes.Length)
+      $uriB64Bytes = $null
+    }
+    if ($null -ne $pwB64Bytes) {
+      [Array]::Clear($pwB64Bytes, 0, $pwB64Bytes.Length)
+      $pwB64Bytes = $null
     }
     $plainUrl = ''
     $cleanedUrl = ''
-    $dbUrlB64 = ''
     if ($null -ne $secUrl) {
       $secUrl.Dispose()
       $secUrl = $null
+    }
+    if ($null -ne $secPw) {
+      $secPw.Dispose()
+      $secPw = $null
     }
     $env:MEOW_STAGING_DB_URL_B64 = $null
     $env:MEOW_STAGING_DB_URL = $null
@@ -1490,12 +1990,13 @@ $smokeWarnings = Invoke-HttpSmokeChecks -ExpectFunctionsDeployed:$expectDeployed
 
 Write-Section 'Manual Dashboard Steps (Zero Secrets Stored on Disk)'
 Write-Host '  1. Edge Functions -> Secrets (enter directly in Supabase Dashboard):' -ForegroundColor White
+Write-Host '     ENVIRONMENT=staging | ALLOWED_ORIGINS=https://localhost,capacitor://localhost' -ForegroundColor Gray
 Write-Host '     EMAIL_PROVIDER=brevo | EMAIL_FROM | BREVO_API_KEY | ACCOUNT_DELETION_OTP_SECRET' -ForegroundColor Gray
 Write-Host '     FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_PROJECT_ID / CLIENT_EMAIL / PRIVATE_KEY)' -ForegroundColor Gray
 Write-Host '     PUSH_WEBHOOK_SECRET | BACKGROUND_JOBS_SECRET' -ForegroundColor Gray
 Write-Host '  2. Authentication -> Providers -> Google + Redirect URL: com.meow.app://auth-callback' -ForegroundColor White
 Write-Host '  3. Database -> Webhooks: public.push_notification_outbox (INSERT) -> send-push-notification (x-webhook-secret)' -ForegroundColor White
-Write-Host '  4. Cron (every 5 min): POST process-background-jobs (x-worker-secret)' -ForegroundColor White
+Write-Host '  4. Cron (every 1-2 min): POST process-background-jobs (x-worker-secret)' -ForegroundColor White
 Write-Host '  5. Seed your first super_admin in public.user_role_assignments.' -ForegroundColor White
 
 Write-Section 'Finished'

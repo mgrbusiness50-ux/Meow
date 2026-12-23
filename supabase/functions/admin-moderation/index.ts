@@ -10,7 +10,7 @@
 //   - { action: 'delete_user', targetUserId: string, reason?: string }
 // ============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { createClient } from 'npm:@supabase/supabase-js@2.49.1';
 import {
   cleanupPetPhotoObjects,
   cleanupUserStorageObjects,
@@ -326,7 +326,7 @@ export async function handleAdminModerationRequest(
           }),
         ]);
 
-        if (matchedProfilesRes.error || matchedPetsRes.error) {
+        if (matchedProfilesRes.error || matchedPrivRes.error || matchedPetsRes.error) {
           return jsonResponse({ error: 'تعذر تحميل بيانات الإدارة.' }, 500, req);
         }
 

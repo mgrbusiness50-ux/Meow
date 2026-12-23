@@ -128,7 +128,7 @@ export function renderProfileView(): string {
                 src="${escapeAttr(sanitizeImageSrc(user.avatar, SAFE_FALLBACK_AVATAR_SVG))}"
                 alt="${escapeAttr(user.name)}"
                 referrerpolicy="no-referrer"
-                onerror="this.onerror=null;this.src='${SAFE_FALLBACK_AVATAR_SVG}'"
+                data-fallback-src="${SAFE_FALLBACK_AVATAR_SVG}"
                 class="w-full h-full rounded-full object-cover"
               />
               <span class="absolute -bottom-0.5 -left-0.5 w-8 h-8 rounded-full bg-brand-orange text-white border-2 border-white dark:border-[#27201B] flex items-center justify-center shadow-md group-hover:bg-brand-orangeHover transition-colors">
@@ -942,7 +942,7 @@ function renderActiveDrawerModal(user: ReturnType<typeof state.getUser>): string
                           <div class="flex items-center gap-2.5 min-w-0">
                             ${
                                 b.userAvatar
-                                  ? `<img src="${escapeAttr(sanitizeImageSrc(b.userAvatar, SAFE_FALLBACK_AVATAR_SVG))}" alt="${escapeAttr(b.userName)}" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${SAFE_FALLBACK_AVATAR_SVG}'" class="w-11 h-11 rounded-full object-cover border-2 border-brand-peachBorder shrink-0" />`
+                                  ? `<img src="${escapeAttr(sanitizeImageSrc(b.userAvatar, SAFE_FALLBACK_AVATAR_SVG))}" alt="${escapeAttr(b.userName)}" referrerpolicy="no-referrer" loading="lazy" decoding="async" data-fallback-src="${SAFE_FALLBACK_AVATAR_SVG}" class="w-11 h-11 rounded-full object-cover border-2 border-brand-peachBorder shrink-0" />`
                                   : `<div class="w-11 h-11 rounded-full bg-red-500/15 text-red-600 flex items-center justify-center shrink-0"><i class="fa-solid fa-user-slash text-sm"></i></div>`
                             }
                             <div class="min-w-0 text-right">
@@ -1964,7 +1964,7 @@ function renderAvatarEditorModal(user: ReturnType<typeof state.getUser>): string
               src="${escapeAttr(sanitizeImageSrc(previewSrc, SAFE_FALLBACK_AVATAR_SVG))}"
               alt="${escapeAttr(user.name)}"
               referrerpolicy="no-referrer"
-              onerror="this.onerror=null;this.src='${SAFE_FALLBACK_AVATAR_SVG}'"
+              data-fallback-src="${SAFE_FALLBACK_AVATAR_SVG}"
               class="w-full h-full rounded-full object-cover"
             />
           </div>
@@ -2428,7 +2428,7 @@ function renderDeletePetConfirmModal(): string {
         <div class="flex items-center gap-3 pb-3 border-b border-[#d6c7b2]/60">
           ${
             pet.photos?.[0]
-              ? `<img src="${escapeAttr(sanitizeImageSrc(pet.photos[0], SAFE_FALLBACK_PET_SVG))}" alt="${escapeAttr(pet.name)}" class="w-14 h-14 rounded-2xl object-cover border-2 border-[#d6c7b2] shrink-0" />`
+              ? `<img src="${escapeAttr(sanitizeImageSrc(pet.photos[0], SAFE_FALLBACK_PET_SVG))}" alt="${escapeAttr(pet.name)}" loading="lazy" decoding="async" class="w-14 h-14 rounded-2xl object-cover border-2 border-[#d6c7b2] shrink-0" />`
               : `<div class="w-14 h-14 rounded-2xl bg-[#fff5ea] border-2 border-[#d6c7b2] text-[#e67e22] flex items-center justify-center text-2xl shrink-0"><i class="fa-solid fa-paw"></i></div>`
           }
           <div class="min-w-0">

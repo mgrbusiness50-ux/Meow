@@ -126,14 +126,16 @@ export function resolveNextOtaVersion({
       ? configuredBuild
       : Math.max(configuredBuild, highestBuild) + 1;
 
-  const resolvedChannel =
-    channel === 'testing'
+  const normalizeChannel = (raw) =>
+    raw === 'testing'
       ? 'testing'
-      : channel === 'production'
-        ? 'production'
-        : versionJson.channel === 'testing'
-          ? 'testing'
-          : 'production';
+      : raw === 'staging'
+        ? 'staging'
+        : raw === 'production'
+          ? 'production'
+          : null;
+  const resolvedChannel =
+    normalizeChannel(channel) || normalizeChannel(versionJson.channel) || 'production';
 
   return {
     appVersion: nextVersion,
@@ -178,7 +180,11 @@ function readGitVersionJson(ref) {
 async function fetchLiveManifest(updatesUrl, channel) {
   if (!updatesUrl) return null;
   const manifestName =
-    channel === 'testing' ? 'ota-manifest-testing.json' : 'ota-manifest.json';
+    channel === 'testing'
+      ? 'ota-manifest-testing.json'
+      : channel === 'staging'
+        ? 'ota-manifest-staging.json'
+        : 'ota-manifest.json';
   const url = `${updatesUrl.replace(/\/+$/, '')}/${manifestName}?t=${Date.now()}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);

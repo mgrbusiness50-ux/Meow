@@ -791,7 +791,7 @@ describe('Meow Comprehensive Fixes Verification', () => {
       })
     );
 
-    vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+    vi.doMock('npm:@supabase/supabase-js@2.49.1', () => ({
       createClient: vi.fn(),
     }));
 

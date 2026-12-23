@@ -34,7 +34,7 @@
 //   SUPPORT_TO_EMAIL       (must remain mgrbusiness50@gmail.com; server enforces this)
 // ============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { createClient } from 'npm:@supabase/supabase-js@2.49.1';
 import {
   resolveEmailProviderConfig,
   sendTransactionalEmail,
@@ -289,17 +289,74 @@ async function finalizeEmailOutbox(
   }
 }
 
+const CANONICAL_UUID_LOWER_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SAFE_RELATIVE_ATTACHMENT_PATH_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/[A-Za-z0-9._-]+)+$/;
+const MAX_PRIVATE_ATTACHMENT_PATH_LEN = 512;
+
+export function validateOwnedPrivateAttachmentPath(
+  attachmentPath: unknown,
+  ownerId: unknown,
+  expectedBucket: 'support-attachments' | 'report-attachments',
+  actualBucket?: unknown
+): string | null {
+  if (typeof ownerId !== 'string' || !CANONICAL_UUID_LOWER_RE.test(ownerId)) {
+    return null;
+  }
+  if (actualBucket !== undefined && actualBucket !== null) {
+    if (typeof actualBucket !== 'string') return null;
+    const trimmedBucket = actualBucket.trim();
+    if (trimmedBucket !== '' && trimmedBucket !== expectedBucket) {
+      return null;
+    }
+  }
+  if (typeof attachmentPath !== 'string') {
+    return null;
+  }
+  // Reject leading/trailing whitespace, control characters, traversal, absolute/UNC paths,
+  // encoded characters (%), query/fragment delimiters (?, #), backslashes, and empty segments.
+  if (
+    attachmentPath.length < 38 ||
+    attachmentPath.length > MAX_PRIVATE_ATTACHMENT_PATH_LEN ||
+    attachmentPath !== attachmentPath.trim() ||
+    attachmentPath.includes('..') ||
+    attachmentPath.includes('\\') ||
+    !SAFE_RELATIVE_ATTACHMENT_PATH_RE.test(attachmentPath)
+  ) {
+    return null;
+  }
+  const segments = attachmentPath.split('/');
+  if (segments.length < 2) return null;
+  if (segments[0] !== ownerId) return null;
+  for (let i = 1; i < segments.length; i += 1) {
+    if (!segments[i] || segments[i] === '.' || segments[i] === '..') {
+      return null;
+    }
+  }
+  return attachmentPath;
+}
+
 async function createPrivateAttachmentSignedUrl(
   adminClient: AdminClientLike,
   bucket: 'support-attachments' | 'report-attachments',
-  attachmentPath: unknown
+  attachmentPath: unknown,
+  ownerId: string,
+  rowBucket?: unknown
 ): Promise<string | null> {
-  const cleanPath = String(attachmentPath ?? '').trim();
-  if (!cleanPath || cleanPath.includes('..') || cleanPath.startsWith('/')) return null;
+  const safePath = validateOwnedPrivateAttachmentPath(attachmentPath, ownerId, bucket, rowBucket);
+  if (!safePath) {
+    if (attachmentPath !== null && attachmentPath !== undefined && String(attachmentPath).trim() !== '') {
+      console.warn(
+        `[send-support-email] Blocked invalid or cross-user attachment path (${bucket})`
+      );
+    }
+    return null;
+  }
   try {
     const { data, error } = await adminClient.storage
       .from(bucket)
-      .createSignedUrl(cleanPath, 7 * 24 * 3600);
+      .createSignedUrl(safePath, 24 * 3600);
     if (error) {
       console.warn(`[send-support-email] Signed URL error (${bucket}):`, error.message);
       return null;
@@ -429,8 +486,10 @@ export async function handleAdminNotificationRequest(req: Request): Promise<Resp
     );
   }
 
-  const ownerId = String(table === 'support_messages' ? row.user_id ?? '' : row.reporter_id ?? '');
-  if (ownerId !== user.id) {
+  const ownerId = String(
+    table === 'support_messages' ? row.user_id ?? '' : row.reporter_id ?? ''
+  ).toLowerCase();
+  if (!ownerId || !UUID_REGEX.test(ownerId) || ownerId !== String(user.id ?? '').toLowerCase()) {
     return jsonResponse({ error: 'Forbidden' }, 403, req);
   }
 
@@ -453,25 +512,49 @@ export async function handleAdminNotificationRequest(req: Request): Promise<Resp
   const nowIso = new Date(nowMs).toISOString();
   const prevAttempts = Number(row.email_attempt_count ?? 0) || 0;
 
-  // Server-side per-user email rate limit (max 15 sent admin emails / 10 minutes) — FAIL CLOSED
+  // Server-side per-user email rate limit (max 15 sent OR 20 total created incl. pending/failed per 10 minutes) — FAIL CLOSED
   const tenMinutesAgo = new Date(nowMs - 10 * 60 * 1000).toISOString();
   let recentSentCount = 0;
+  let recentTotalCount = 0;
   try {
-    const [supportCountRes, reportCountRes] = await Promise.all([
-      adminClient
-        .from('support_messages')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', user.id)
-        .eq('email_status', 'sent')
-        .gte('email_notified_at', tenMinutesAgo),
-      adminClient
-        .from('reports')
-        .select('id', { count: 'exact', head: true })
-        .eq('reporter_id', user.id)
-        .eq('email_status', 'sent')
-        .gte('email_notified_at', tenMinutesAgo),
+    const [supportCountRes, reportCountRes, supportTotalRes, reportTotalRes] = await Promise.all([
+      Promise.resolve().then(() =>
+        adminClient
+          .from('support_messages')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', user.id)
+          .eq('email_status', 'sent')
+          .gte('email_notified_at', tenMinutesAgo)
+      ),
+      Promise.resolve().then(() =>
+        adminClient
+          .from('reports')
+          .select('id', { count: 'exact', head: true })
+          .eq('reporter_id', user.id)
+          .eq('email_status', 'sent')
+          .gte('email_notified_at', tenMinutesAgo)
+      ),
+      Promise.resolve().then(() =>
+        adminClient
+          .from('support_messages')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', user.id)
+          .gte('created_at', tenMinutesAgo)
+      ),
+      Promise.resolve().then(() =>
+        adminClient
+          .from('reports')
+          .select('id', { count: 'exact', head: true })
+          .eq('reporter_id', user.id)
+          .gte('created_at', tenMinutesAgo)
+      ),
     ]);
-    if (supportCountRes?.error || reportCountRes?.error) {
+    if (
+      supportCountRes?.error ||
+      reportCountRes?.error ||
+      supportTotalRes?.error ||
+      reportTotalRes?.error
+    ) {
       return jsonResponse(
         {
           error: 'Rate limit verification temporarily unavailable. Please retry shortly.',
@@ -482,6 +565,7 @@ export async function handleAdminNotificationRequest(req: Request): Promise<Resp
       );
     }
     recentSentCount = (supportCountRes?.count ?? 0) + (reportCountRes?.count ?? 0);
+    recentTotalCount = (supportTotalRes?.count ?? 0) + (reportTotalRes?.count ?? 0);
   } catch {
     return jsonResponse(
       {
@@ -493,7 +577,7 @@ export async function handleAdminNotificationRequest(req: Request): Promise<Resp
     );
   }
 
-  if (recentSentCount >= 15) {
+  if (recentSentCount >= 15 || recentTotalCount >= 20) {
     return jsonResponse({ error: 'Rate limit exceeded for admin notification emails' }, 429, req);
   }
 
@@ -531,7 +615,9 @@ export async function handleAdminNotificationRequest(req: Request): Promise<Resp
     const attachmentSignedUrl = await createPrivateAttachmentSignedUrl(
       adminClient,
       'support-attachments',
-      row.attachment_path
+      row.attachment_path,
+      ownerId,
+      row.attachment_bucket
     );
     const submittedAtFormatted = formatArabicDateTime(row.created_at);
 
@@ -616,7 +702,9 @@ export async function handleAdminNotificationRequest(req: Request): Promise<Resp
     const attachmentSignedUrl = await createPrivateAttachmentSignedUrl(
       adminClient,
       'report-attachments',
-      row.attachment_path
+      row.attachment_path,
+      ownerId,
+      row.attachment_bucket
     );
 
     subjectLine = `[Meow][${sanitizeHeaderValue(targetTypeLabel)}] ${reasonLabel.slice(0, 70)} — ${targetUserName.slice(0, 50)}`;

@@ -1,6 +1,6 @@
 import versionMeta from '../../version.json';
 
-export type UpdateChannel = 'production' | 'testing';
+export type UpdateChannel = 'production' | 'staging' | 'testing';
 
 export interface AppVersionMetadata {
   appVersion: string;
@@ -36,7 +36,12 @@ export const APP_VERSION_INFO: AppVersionMetadata = {
       ? rawBundleBuildNumber
       : Number(versionMeta.buildNumber) || 1,
   minNativeVersion: versionMeta.minNativeVersion || versionMeta.appVersion,
-  channel: rawChannel === 'testing' ? 'testing' : 'production',
+  channel:
+    rawChannel === 'testing'
+      ? 'testing'
+      : rawChannel === 'staging'
+        ? 'staging'
+        : 'production',
   releaseNotes: versionMeta.releaseNotes || '',
 };
 

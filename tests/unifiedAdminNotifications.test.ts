@@ -23,7 +23,7 @@ describe('Meow Unified Admin Email Notifications System', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.doUnmock('https://esm.sh/@supabase/supabase-js@2.49.1');
+    vi.doUnmock('npm:@supabase/supabase-js@2.49.1');
     vi.doUnmock('../src/services/supabaseClient.ts');
     vi.doUnmock('../src/services/supabaseStorageService.ts');
     vi.doUnmock('../src/utils/imageUpload.ts');
@@ -104,7 +104,7 @@ describe('Meow Unified Admin Email Notifications System', () => {
       return new Response(JSON.stringify({ id: 'email_123' }), { status: 200 });
     });
 
-    vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+    vi.doMock('npm:@supabase/supabase-js@2.49.1', () => ({
       createClient: (_url: string, key: string) => {
         if (key === 'anon-key') {
           return {
@@ -214,7 +214,7 @@ describe('Meow Unified Admin Email Notifications System', () => {
     expect(signedUrlRequests[0]).toEqual({
       bucket: 'support-attachments',
       path: `${REPORTER_UID}/support-screen.png`,
-      expiresIn: 604800,
+      expiresIn: 86400,
     });
 
     // B) Duplicate call on already sent support ticket is idempotent (no 2nd Resend call)
@@ -297,7 +297,7 @@ describe('Meow Unified Admin Email Notifications System', () => {
       new Response('Resend upstream error Bearer re_secret_token_999', { status: 500 })
     );
 
-    vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+    vi.doMock('npm:@supabase/supabase-js@2.49.1', () => ({
       createClient: (_url: string, key: string) => {
         if (key === 'anon-key') {
           return {
@@ -670,7 +670,7 @@ describe('Meow Unified Admin Email Notifications System', () => {
     );
 
     let outboxRow: Record<string, unknown> | null = null;
-    vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+    vi.doMock('npm:@supabase/supabase-js@2.49.1', () => ({
       createClient: (_url: string, key: string) => {
         if (key === 'anon-key') {
           return {

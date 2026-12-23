@@ -52,7 +52,7 @@ describe('Meow Consolidated Rebuild & Clean Code Hardening', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.doUnmock('https://esm.sh/@supabase/supabase-js@2.49.1');
+    vi.doUnmock('npm:@supabase/supabase-js@2.49.1');
     delete (globalThis as { Deno?: unknown }).Deno;
     document.body.innerHTML = '';
   });
@@ -315,7 +315,7 @@ describe('Meow Consolidated Rebuild & Clean Code Hardening', () => {
 
     for (const mode of ['error', 'throw'] as const) {
       vi.resetModules();
-      vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+      vi.doMock('npm:@supabase/supabase-js@2.49.1', () => ({
         createClient: () => makeMockClient(mode),
       }));
       const { handleAdminNotificationRequest } = await import(
@@ -341,7 +341,7 @@ describe('Meow Consolidated Rebuild & Clean Code Hardening', () => {
 
   it('7. admin-moderation list_overview skips user_private_details completely when 0 profiles match', async () => {
     vi.resetModules();
-    vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+    vi.doMock('npm:@supabase/supabase-js@2.49.1', () => ({
       createClient: () => {
         throw new Error('should use injected client');
       },
@@ -497,7 +497,7 @@ describe('Meow Consolidated Rebuild & Clean Code Hardening', () => {
 
   it('9. process-background-jobs rejects user JWTs and runs all maintenance tasks with worker secret or service_role', async () => {
     vi.resetModules();
-    vi.doMock('https://esm.sh/@supabase/supabase-js@2.49.1', () => ({
+    vi.doMock('npm:@supabase/supabase-js@2.49.1', () => ({
       createClient: () => {
         throw new Error('should use injected client');
       },

@@ -197,6 +197,7 @@ import {
   sanitizeOAuthDisplayName,
 } from './utils/authHelpers.ts';
 import {
+  clearMediaCacheOnSignOut,
   clearUserOfflineCache,
   OFFLINE_LAST_USER_ID_KEY,
   readUserOfflineSnapshot,
@@ -2438,6 +2439,7 @@ class AppStateManager {
   }
 
   private clearStoredOfflineCache(userId?: string | null): void {
+    clearMediaCacheOnSignOut();
     if (!this.canPersistLocalStorage() || typeof localStorage === 'undefined') return;
     clearUserOfflineCache(userId, localStorage);
   }
