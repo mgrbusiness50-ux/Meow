@@ -1,0 +1,503 @@
+{
+  "schemaVersion": "1.1.0",
+  "blueprintName": "meow-tooljet-cloud-datasource-and-queries",
+  "targetPlatform": "ToolJet Cloud Free",
+  "supabaseProjectRef": "xpqddjbccaqqygrmhkme",
+  "supabaseBaseUrl": "https://xpqddjbccaqqygrmhkme.supabase.co",
+  "dataSourceConfiguration": {
+    "name": "meow_supabase_staging_rest",
+    "type": "REST API",
+    "forbiddenConnectors": ["Native Supabase Connector (requires privileged server key)", "Direct PostgreSQL (requires DB password)"],
+    "baseUrl": "https://xpqddjbccaqqygrmhkme.supabase.co",
+    "authentication": "None (handled via headers below so each admin uses their own JWT session)",
+    "defaultHeaders": [
+      { "key": "apikey", "value": "{{constants.MEOW_SUPABASE_PUBLISHABLE_KEY}}" },
+      { "key": "Content-Type", "value": "application/json" }
+    ],
+    "noteOnPublishableKey": "Use ONLY the public Publishable Key (sb_publishable_... or legacy anon JWT) from Supabase Dashboard -> Project Settings -> API. Never paste any privileged server key or DB password into ToolJet."
+  },
+  "workspaceConstantsAndVariables": {
+    "constants": [
+      {
+        "name": "MEOW_SUPABASE_PROJECT_REF",
+        "value": "xpqddjbccaqqygrmhkme",
+        "secret": false
+      },
+      {
+        "name": "MEOW_SUPABASE_URL",
+        "value": "https://xpqddjbccaqqygrmhkme.supabase.co",
+        "secret": false
+      },
+      {
+        "name": "MEOW_SUPABASE_PUBLISHABLE_KEY",
+        "value": "<MANUAL_INPUT: Publishable/Anon key from Supabase Settings -> API>",
+        "secret": false
+      }
+    ],
+    "appVariables": [
+      { "name": "accessToken", "initialValue": "" },
+      { "name": "refreshToken", "initialValue": "" },
+      { "name": "currentUserId", "initialValue": "" },
+      { "name": "currentUserEmail", "initialValue": "" },
+      { "name": "callerRole", "initialValue": "" },
+      { "name": "permissions", "initialValue": "{}" },
+      { "name": "selectedLookupTable", "initialValue": "pet_species" },
+      { "name": "reportsOffset", "initialValue": 0 },
+      { "name": "supportOffset", "initialValue": 0 },
+      { "name": "auditOffset", "initialValue": 0 }
+    ]
+  },
+  "authenticatedHeadersTemplate": [
+    { "key": "apikey", "value": "{{constants.MEOW_SUPABASE_PUBLISHABLE_KEY}}" },
+    { "key": "Authorization", "value": "Bearer {{variables.accessToken}}" },
+    { "key": "Content-Type", "value": "application/json" }
+  ],
+  "rbacRolesFrom004": {
+    "super_admin": [
+      "config.read", "config.write", "sections.write", "flags.write",
+      "options.write", "reports.read", "reports.manage", "support.read",
+      "support.manage", "users.moderate", "audit.read", "rbac.manage"
+    ],
+    "admin": [
+      "config.read", "config.write", "sections.write", "flags.write",
+      "options.write", "reports.read", "reports.manage", "support.read",
+      "support.manage", "users.moderate", "audit.read"
+    ],
+    "moderator": ["reports.read", "reports.manage", "users.moderate"],
+    "support_agent": ["support.read", "support.manage"],
+    "analyst": ["config.read", "audit.read", "reports.read", "support.read"]
+  },
+  "queries": [
+    {
+      "id": "auth_sign_in",
+      "route": "login",
+      "method": "POST",
+      "path": "/auth/v1/token?grant_type=password",
+      "headers": [
+        { "key": "apikey", "value": "{{constants.MEOW_SUPABASE_PUBLISHABLE_KEY}}" },
+        { "key": "Content-Type", "value": "application/json" }
+      ],
+      "body": {
+        "email": "{{components.loginEmailInput.value}}",
+        "password": "{{components.loginPasswordInput.value}}"
+      },
+      "onSuccessSetVariables": {
+        "accessToken": "{{data.access_token}}",
+        "refreshToken": "{{data.refresh_token}}",
+        "currentUserId": "{{data.user.id}}",
+        "currentUserEmail": "{{data.user.email}}"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "auth_refresh_session",
+      "route": "global",
+      "method": "POST",
+      "path": "/auth/v1/token?grant_type=refresh_token",
+      "headers": [
+        { "key": "apikey", "value": "{{constants.MEOW_SUPABASE_PUBLISHABLE_KEY}}" },
+        { "key": "Content-Type", "value": "application/json" }
+      ],
+      "body": { "refresh_token": "{{variables.refreshToken}}" },
+      "onSuccessSetVariables": {
+        "accessToken": "{{data.access_token}}",
+        "refreshToken": "{{data.refresh_token}}"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "auth_logout",
+      "route": "global",
+      "method": "POST",
+      "path": "/auth/v1/logout",
+      "requiresAuth": true,
+      "body": {},
+      "onSuccessReset": ["accessToken", "refreshToken", "currentUserId", "callerRole", "permissions"],
+      "status": "ready"
+    },
+    {
+      "id": "rbac_check_permission",
+      "route": "global",
+      "method": "POST",
+      "path": "/rest/v1/rpc/has_permission",
+      "requiresAuth": true,
+      "body": { "p_permission": "{{parameters.permissionCode}}" },
+      "returns": "boolean",
+      "status": "ready"
+    },
+    {
+      "id": "dashboard_overview",
+      "route": "dashboard",
+      "method": "POST",
+      "path": "/functions/v1/admin-moderation",
+      "requiresAuth": true,
+      "permissionRequired": "users.moderate",
+      "body": { "action": "list_overview", "query": "" },
+      "responseShape": {
+        "ok": "boolean",
+        "callerRole": "string",
+        "users": "Array<{ id, role, name, city, email, phone, petsCount, createdAt }>",
+        "pets": "Array<{ id, ownerId, ownerName, name, species, breed, status, adoptionType, photo, createdAt }>"
+      },
+      "corsNote": "Ensure ToolJet Cloud origin is listed in Supabase Edge Function secret ALLOWED_ORIGINS.",
+      "status": "ready"
+    },
+    {
+      "id": "dashboard_reports_summary",
+      "route": "dashboard",
+      "method": "GET",
+      "path": "/rest/v1/reports?select=id,status,target_type,created_at&order=created_at.desc&limit=100",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "count=exact" }],
+      "permissionRequired": "reports.read",
+      "status": "ready"
+    },
+    {
+      "id": "dashboard_support_summary",
+      "route": "dashboard",
+      "method": "GET",
+      "path": "/rest/v1/support_messages?select=id,status,priority,created_at&order=created_at.desc&limit=100",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "count=exact" }],
+      "permissionRequired": "support.read",
+      "status": "ready"
+    },
+    {
+      "id": "users_list",
+      "route": "users",
+      "method": "POST",
+      "path": "/functions/v1/admin-moderation",
+      "requiresAuth": true,
+      "permissionRequired": "users.moderate",
+      "body": { "action": "list_overview", "query": "{{components.usersSearchInput.value || ''}}" },
+      "bindPath": "data.users",
+      "status": "ready"
+    },
+    {
+      "id": "users_delete",
+      "route": "users",
+      "method": "POST",
+      "path": "/functions/v1/admin-moderation",
+      "requiresAuth": true,
+      "permissionRequired": "users.moderate",
+      "body": {
+        "action": "delete_user",
+        "targetUserId": "{{components.usersTable.selectedRow.id}}",
+        "reason": "{{components.deleteUserReasonInput.value || 'admin_moderation_delete'}}"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "conversations_freeze",
+      "route": "users",
+      "method": "POST",
+      "path": "/rest/v1/rpc/moderate_freeze_conversation",
+      "requiresAuth": true,
+      "permissionRequired": "users.moderate",
+      "body": {
+        "p_conversation_id": "{{components.freezeConversationIdInput.value}}",
+        "p_reason": "{{components.freezeReasonInput.value || 'moderation'}}"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "pets_list",
+      "route": "pets",
+      "method": "POST",
+      "path": "/functions/v1/admin-moderation",
+      "requiresAuth": true,
+      "permissionRequired": "users.moderate",
+      "body": { "action": "list_overview", "query": "{{components.petsSearchInput.value || ''}}" },
+      "bindPath": "data.pets",
+      "status": "ready"
+    },
+    {
+      "id": "pets_delete",
+      "route": "pets",
+      "method": "POST",
+      "path": "/functions/v1/admin-moderation",
+      "requiresAuth": true,
+      "permissionRequired": "users.moderate",
+      "body": {
+        "action": "delete_pet",
+        "petId": "{{components.petsTable.selectedRow.id}}",
+        "reason": "{{components.deletePetReasonInput.value || 'admin_moderation_delete'}}"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "reports_list",
+      "route": "reports",
+      "method": "GET",
+      "path": "/rest/v1/reports?select=id,reporter_id,target_user_id,target_user_name_snapshot,target_type,pet_id,conversation_id,reported_message_id,reason_id,details,status,reviewed_by,admin_notes,email_status,created_at,updated_at&order=created_at.desc&limit=50&offset={{variables.reportsOffset}}",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "count=exact" }],
+      "permissionRequired": "reports.read",
+      "status": "ready"
+    },
+    {
+      "id": "reports_update",
+      "route": "reports",
+      "method": "PATCH",
+      "path": "/rest/v1/reports?id=eq.{{components.reportsTable.selectedRow.id}}",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "return=representation" }],
+      "permissionRequired": "reports.manage",
+      "body": {
+        "status": "{{components.reportStatusSelect.value}}",
+        "admin_notes": "{{components.reportAdminNotesInput.value}}",
+        "reviewed_by": "{{variables.currentUserId}}"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "support_list",
+      "route": "support",
+      "method": "GET",
+      "path": "/rest/v1/support_messages?select=id,user_id,category_id,sender_name,reply_email,sender_phone,subject,message,status,priority,assigned_admin_id,admin_reply,replied_at,email_status,created_at,updated_at&order=created_at.desc&limit=50&offset={{variables.supportOffset}}",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "count=exact" }],
+      "permissionRequired": "support.read",
+      "status": "ready"
+    },
+    {
+      "id": "support_update_ticket",
+      "route": "support",
+      "method": "PATCH",
+      "path": "/rest/v1/support_messages?id=eq.{{components.supportTable.selectedRow.id}}",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "return=representation" }],
+      "permissionRequired": "support.manage",
+      "body": {
+        "status": "{{components.supportStatusSelect.value}}",
+        "priority": "{{components.supportPrioritySelect.value}}",
+        "assigned_admin_id": "{{variables.currentUserId}}",
+        "admin_reply": "{{components.supportReplyEditor.value}}",
+        "replied_at": "{{new Date().toISOString()}}"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "support_send_brevo_reply",
+      "route": "support",
+      "method": "POST",
+      "path": "/functions/v1/admin-reply-support",
+      "requiresAuth": true,
+      "permissionRequired": "support.manage",
+      "body": {
+        "supportMessageId": "{{components.supportTable.selectedRow.id}}",
+        "replyText": "{{components.supportReplyEditor.value}}",
+        "status": "{{components.supportStatusSelect.value || 'resolved'}}",
+        "notifyAdmin": false
+      },
+      "status": "requires_edge_function",
+      "note": "Pending backend Edge Function to send Brevo email strictly to support_messages.reply_email with zero admin alerts."
+    },
+    {
+      "id": "notifications_list",
+      "route": "notifications",
+      "method": "GET",
+      "path": "/rest/v1/notifications?select=id,user_id,type,title,body,read,target_tab,target_sub_tab,target_request_id,target_conversation_id,target_pet_id,created_at&order=created_at.desc&limit=50",
+      "requiresAuth": true,
+      "permissionRequired": "users.moderate",
+      "status": "ready_scoped_to_own_rows",
+      "note": "Global admin push broadcast requires a dedicated server-side Edge Function (send-push-notification accepts x-webhook-secret only)."
+    },
+    {
+      "id": "sections_list",
+      "route": "sections_flags",
+      "method": "GET",
+      "path": "/rest/v1/app_sections?select=id,code,name_ar,name_en,description_ar,status,route_key,sort_order,is_visible_in_nav,metadata,updated_at&order=sort_order.asc",
+      "requiresAuth": true,
+      "status": "ready",
+      "note": "Public SELECT policy currently exposes active/coming_soon rows only; add an admin SELECT policy in a future backend migration to also view disabled/maintenance rows."
+    },
+    {
+      "id": "sections_update",
+      "route": "sections_flags",
+      "method": "PATCH",
+      "path": "/rest/v1/app_sections?id=eq.{{components.sectionsTable.selectedRow.id}}",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "return=representation" }],
+      "permissionRequired": "sections.write",
+      "body": {
+        "status": "{{components.sectionStatusSelect.value}}",
+        "is_visible_in_nav": "{{components.sectionVisibleToggle.value}}",
+        "sort_order": "{{Number(components.sectionSortInput.value)}}"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "feature_flags_list",
+      "route": "sections_flags",
+      "method": "GET",
+      "path": "/rest/v1/feature_flags?select=id,key,description,enabled,rollout_percent,target_platforms,starts_at,ends_at,updated_at&order=key.asc",
+      "requiresAuth": true,
+      "status": "ready"
+    },
+    {
+      "id": "feature_flags_update",
+      "route": "sections_flags",
+      "method": "PATCH",
+      "path": "/rest/v1/feature_flags?id=eq.{{components.flagsTable.selectedRow.id}}",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "return=representation" }],
+      "permissionRequired": "flags.write",
+      "body": {
+        "enabled": "{{components.flagEnabledToggle.value}}",
+        "rollout_percent": "{{Number(components.flagRolloutInput.value)}}"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "config_entries_list",
+      "route": "sections_flags",
+      "method": "GET",
+      "path": "/rest/v1/app_config_entries?select=id,namespace,key,value,value_type,description,is_public,version,change_reason,updated_at&order=namespace.asc,key.asc",
+      "requiresAuth": true,
+      "permissionRequired": "config.read",
+      "status": "ready"
+    },
+    {
+      "id": "config_entries_update",
+      "route": "sections_flags",
+      "method": "PATCH",
+      "path": "/rest/v1/app_config_entries?id=eq.{{components.configTable.selectedRow.id}}",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "return=representation" }],
+      "permissionRequired": "config.write",
+      "body": {
+        "value": "{{components.configValueInput.value}}",
+        "change_reason": "{{components.configReasonInput.value}}"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "config_versions_list",
+      "route": "sections_flags",
+      "method": "GET",
+      "path": "/rest/v1/app_config_versions?select=id,namespace,key,version,change_action,old_value,new_value,changed_by,change_reason,changed_at&order=changed_at.desc&limit=100",
+      "requiresAuth": true,
+      "permissionRequired": "config.read",
+      "status": "ready"
+    },
+    {
+      "id": "reference_lookup_list",
+      "route": "reference_data",
+      "method": "GET",
+      "path": "/rest/v1/{{variables.selectedLookupTable}}?select=*&order=sort_order.asc",
+      "allowedTables": [
+        "pet_species", "pet_breeds", "pet_colors", "pet_personality_traits",
+        "health_statuses", "vaccination_statuses", "geo_locations",
+        "report_reasons", "support_categories"
+      ],
+      "requiresAuth": true,
+      "status": "ready_read_only",
+      "note": "Write operations (POST/PATCH/DELETE) await GRANT + RLS policies checking has_permission('options.write') on the 9 lookup tables."
+    },
+    {
+      "id": "ads_flag_get",
+      "route": "ad_placements",
+      "method": "GET",
+      "path": "/rest/v1/feature_flags?key=eq.ads_enabled&select=id,key,description,enabled,rollout_percent,target_platforms,updated_at",
+      "requiresAuth": true,
+      "status": "ready"
+    },
+    {
+      "id": "ads_flag_update",
+      "route": "ad_placements",
+      "method": "PATCH",
+      "path": "/rest/v1/feature_flags?key=eq.ads_enabled",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "return=representation" }],
+      "permissionRequired": "flags.write",
+      "body": {
+        "enabled": "{{components.adsEnabledToggle.value}}",
+        "rollout_percent": "{{Number(components.adsRolloutInput.value || 0)}}"
+      },
+      "status": "ready",
+      "note": "Per-slot ad placement control awaits optional public.ad_placements table."
+    },
+    {
+      "id": "rbac_roles_list",
+      "route": "roles_permissions",
+      "method": "GET",
+      "path": "/rest/v1/admin_roles?select=id,code,name_ar,name_en,description,is_system,is_active&order=code.asc",
+      "requiresAuth": true,
+      "permissionRequired": "audit.read",
+      "status": "ready"
+    },
+    {
+      "id": "rbac_permissions_list",
+      "route": "roles_permissions",
+      "method": "GET",
+      "path": "/rest/v1/role_permissions?select=id,code,description&order=code.asc",
+      "requiresAuth": true,
+      "permissionRequired": "rbac.manage",
+      "status": "ready"
+    },
+    {
+      "id": "rbac_role_permissions_list",
+      "route": "roles_permissions",
+      "method": "GET",
+      "path": "/rest/v1/admin_role_permissions?select=role_id,permission_id,granted_at",
+      "requiresAuth": true,
+      "permissionRequired": "rbac.manage",
+      "status": "ready"
+    },
+    {
+      "id": "rbac_assignments_list",
+      "route": "roles_permissions",
+      "method": "GET",
+      "path": "/rest/v1/user_role_assignments?select=id,user_id,role_id,assigned_by,reason,is_active,expires_at,revoked_at,created_at&order=created_at.desc",
+      "requiresAuth": true,
+      "permissionRequired": "rbac.manage",
+      "status": "ready"
+    },
+    {
+      "id": "rbac_assign_role",
+      "route": "roles_permissions",
+      "method": "POST",
+      "path": "/rest/v1/user_role_assignments",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "return=representation" }],
+      "permissionRequired": "rbac.manage",
+      "body": {
+        "user_id": "{{components.assignUserIdInput.value}}",
+        "role_id": "{{components.assignRoleIdSelect.value}}",
+        "assigned_by": "{{variables.currentUserId}}",
+        "reason": "{{components.assignReasonInput.value}}",
+        "is_active": true
+      },
+      "note": "RLS strictly blocks self-assignment (user_id <> auth.uid()).",
+      "status": "ready"
+    },
+    {
+      "id": "rbac_revoke_role",
+      "route": "roles_permissions",
+      "method": "PATCH",
+      "path": "/rest/v1/user_role_assignments?id=eq.{{components.assignmentsTable.selectedRow.id}}",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "return=representation" }],
+      "permissionRequired": "rbac.manage",
+      "body": {
+        "is_active": false,
+        "revoked_at": "{{new Date().toISOString()}}",
+        "revoked_by": "{{variables.currentUserId}}",
+        "reason": "{{components.revokeReasonInput.value}}"
+      },
+      "note": "RLS strictly blocks self-revocation (user_id <> auth.uid()).",
+      "status": "ready"
+    },
+    {
+      "id": "audit_logs_list",
+      "route": "audit_logs",
+      "method": "GET",
+      "path": "/rest/v1/admin_audit_logs?select=id,actor_user_id,action,target_table,target_id,old_data,new_data,reason,created_at&order=created_at.desc&limit=100&offset={{variables.auditOffset}}",
+      "requiresAuth": true,
+      "extraHeaders": [{ "key": "Prefer", "value": "count=exact" }],
+      "permissionRequired": "audit.read",
+      "status": "ready"
+    }
+  ]
+}

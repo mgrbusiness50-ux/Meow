@@ -297,6 +297,8 @@ export function renderAdoptionView(): string {
                                           <img
                                             src="${escapeAttr(t.photo)}"
                                             alt="${escapeAttr(t.name)}"
+                                            loading="lazy"
+                                            decoding="async"
                                             class="w-7 h-7 rounded-lg object-cover border border-white/90 shadow-sm shrink-0"
                                           />
                                         `
@@ -472,6 +474,8 @@ export function renderAdoptionView(): string {
                                           <img
                                             src="${escapeAttr(memberPhoto)}"
                                             alt="${escapeAttr(m.name)}"
+                                            loading="lazy"
+                                            decoding="async"
                                             class="w-7 h-7 rounded-xl object-cover border border-white/80 shrink-0"
                                           />
                                           <div class="min-w-0 text-right">

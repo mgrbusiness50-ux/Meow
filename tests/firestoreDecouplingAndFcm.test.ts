@@ -388,4 +388,142 @@ describe('Phase 3: Firestore Decoupling & Independent FCM Push Messaging', () =>
     expect(edgeFn).toContain('fcm.googleapis.com/v1/projects/');
     expect(edgeFn).toContain("channel_id: 'meow_notifications'");
   });
+
+  it('5. Preserves SupabaseClient `this` binding on register_my_push_token RPC and blocks cross-user session mismatch', async () => {
+    const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+    let activeSessionUserId = '11111111-1111-4111-8111-111111111111';
+
+    class FakeSupabaseClient {
+      private rest = {
+        rpc: async (fn: string, args: Record<string, unknown>) => {
+          rpcCalls.push({ fn, args });
+          return { data: true, error: null };
+        },
+      };
+      auth = {
+        getSession: async () => ({
+          data: { session: { user: { id: activeSessionUserId } } },
+          error: null,
+        }),
+      };
+      rpc(fn: string, args: Record<string, unknown>) {
+        // Mirrors real @supabase/supabase-js: throws TypeError if called unbound!
+        return this.rest.rpc(fn, args);
+      }
+    }
+
+    const clientInstance = new FakeSupabaseClient();
+    vi.doMock('../src/services/supabaseClient.ts', () => ({
+      isSupabaseConfigured: () => true,
+      getSupabaseClient: () => clientInstance,
+    }));
+
+    const pushSvc = await import('../src/services/pushNotificationService.ts');
+    pushSvc.setCachedAndroidPushTokenForTests(null);
+
+    const ok = await pushSvc.upsertPushTokenInSupabase({
+      userId: '11111111-1111-4111-8111-111111111111',
+      token: 'fcm_bound_this_regression_token_123456',
+      platform: 'android',
+    });
+    expect(ok).toBe(true);
+    expect(rpcCalls).toHaveLength(1);
+    expect(rpcCalls[0].fn).toBe('register_my_push_token');
+
+    // Cross-user mismatch must be refused client-side before invoking RPC
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    activeSessionUserId = '99999999-9999-4999-8999-999999999999';
+    const blocked = await pushSvc.upsertPushTokenInSupabase({
+      userId: '11111111-1111-4111-8111-111111111111',
+      token: 'fcm_cross_user_attempt_token_987654321',
+      platform: 'android',
+    });
+    expect(blocked).toBe(false);
+    expect(rpcCalls).toHaveLength(1);
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('6. Handles FCM token rotation via registration listener and updates cached token', async () => {
+    const listeners: Record<string, (ev: unknown) => void> = {};
+    const receivedTokens: string[] = [];
+
+    const mockPlugin = {
+      isConfigured: vi.fn(async () => ({ configured: true })),
+      checkPermissions: vi.fn(async () => ({ receive: 'granted' as const })),
+      requestPermissions: vi.fn(async () => ({ receive: 'granted' as const })),
+      register: vi.fn(async () => {
+        listeners.registration?.({ value: 'fcm_initial_token_aaaaaaaaaaaaaaaa' });
+      }),
+      addListener: vi.fn(async (eventName: string, cb: (ev: unknown) => void) => {
+        listeners[eventName] = cb;
+        return { remove: vi.fn() };
+      }),
+    };
+
+    const pushSvc = await import('../src/services/pushNotificationService.ts');
+    pushSvc.setCachedAndroidPushTokenForTests(null);
+
+    const cleanup = await pushSvc.initAndroidPushNotifications({
+      pluginOverride: mockPlugin,
+      getContext: () => ({
+        activeConversationId: null,
+        currentTab: 'mating',
+        notificationsEnabled: true,
+      }),
+      onTokenReceived: (token) => {
+        receivedTokens.push(token);
+      },
+      onNotificationTap: () => {},
+    });
+
+    await pushSvc.ensureAndroidPushRegistered({
+      userId: '11111111-1111-4111-8111-111111111111',
+      notificationsEnabled: true,
+      pluginOverride: mockPlugin,
+    });
+    expect(pushSvc.getCachedAndroidPushToken()).toBe('fcm_initial_token_aaaaaaaaaaaaaaaa');
+
+    // Simulate Firebase MessagingService.onNewToken() rotation
+    listeners.registration?.({ value: 'fcm_rotated_token_bbbbbbbbbbbbbbbb' });
+    expect(pushSvc.getCachedAndroidPushToken()).toBe('fcm_rotated_token_bbbbbbbbbbbbbbbb');
+    expect(receivedTokens).toEqual([
+      'fcm_initial_token_aaaaaaaaaaaaaaaa',
+      'fcm_rotated_token_bbbbbbbbbbbbbbbb',
+    ]);
+
+    cleanup();
+  });
+
+  it('7. Enforces meow-50b34 Firebase validation in Android workflows, pre-Android-13 checks, and least-privilege user_push_tokens RLS', () => {
+    const debugWf = fs.readFileSync(
+      path.join(ROOT_DIR, '.github/workflows/android-debug-apk.yml'),
+      'utf8'
+    );
+    const releaseWf = fs.readFileSync(
+      path.join(ROOT_DIR, '.github/workflows/android-release-apk.yml'),
+      'utf8'
+    );
+    expect(debugWf).toContain('c.project_info.project_id !== "meow-50b34"');
+    expect(releaseWf).toContain('c.project_info.project_id !== "meow-50b34"');
+
+    const safePushJava = fs.readFileSync(
+      path.join(ROOT_DIR, 'android/app/src/main/java/com/meow/app/SafePushNotificationsPlugin.java'),
+      'utf8'
+    );
+    expect(safePushJava).toContain('areNotificationsEnabled()');
+    expect(safePushJava).toContain('Build.VERSION_CODES.TIRAMISU');
+    expect(safePushJava).toContain('public void checkPermissions(PluginCall call)');
+    expect(safePushJava).toContain('public void requestPermissions(PluginCall call)');
+
+    const foundation005 = fs.readFileSync(
+      path.join(ROOT_DIR, 'supabase/foundation/005_p4_ops_storage_outbox.sql'),
+      'utf8'
+    );
+    expect(foundation005).toContain('ALTER TABLE public.user_push_tokens ENABLE ROW LEVEL SECURITY;');
+    expect(foundation005).toContain('GRANT SELECT, UPDATE, DELETE ON TABLE public.user_push_tokens TO authenticated;');
+    expect(foundation005).toContain('REVOKE ALL ON FUNCTION public.register_my_push_token(text, text, text) FROM PUBLIC, anon;');
+    expect(foundation005).toContain('v_uid uuid := auth.uid();');
+    expect(foundation005).toContain('USING (auth.uid() = user_id)');
+  });
 });
+

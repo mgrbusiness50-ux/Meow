@@ -1,0 +1,21 @@
+{
+  "name": "Meow - مواء",
+  "short_name": "Meow",
+  "description": "منصة Meow المتكاملة لتزاوج وتبني الحيوانات الأليفة، التواصل المباشر بين أصحاب الحيوانات بعد الموافقة، مع فلاتر ذكية وإدارة السجلات الصحية.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFF9E9",
+  "theme_color": "#E67E22",
+  "icons": [
+    {
+      "src": "/assets/meow-logo.png",
+      "sizes": "240x218",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

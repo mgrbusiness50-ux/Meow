@@ -35,7 +35,7 @@ export function renderContactRequestModal(targetPet: Pet | null): string {
 
         <!-- Target Cat Summary Pill -->
         <div class="p-3 rounded-2xl bg-white border border-brand-peachBorder flex items-center gap-3 shadow-sm">
-          <img src="${escapeAttr(safePetPhoto)}" alt="${escapeAttr(targetPet.name)}" class="w-12 h-12 rounded-xl object-cover border border-brand-peachBorder shrink-0" />
+          <img src="${escapeAttr(safePetPhoto)}" alt="${escapeAttr(targetPet.name)}" loading="lazy" decoding="async" class="w-12 h-12 rounded-xl object-cover border border-brand-peachBorder shrink-0" />
           <div class="flex-1 min-w-0">
             <h4 class="text-sm font-black text-brand-dark truncate">${escapeHtml(targetPet.name)}</h4>
             ${

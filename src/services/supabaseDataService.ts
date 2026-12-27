@@ -2641,7 +2641,9 @@ export function subscribeToSupabaseWorkspaceRealtime(
         if (!isCurrentChannelSet()) return;
         if (status === 'SUBSCRIBED') {
           if (isPrimary) {
-            console.info('[Meow Realtime] SUBSCRIBED');
+            if (import.meta.env.DEV) {
+              console.info('[Meow Realtime] SUBSCRIBED');
+            }
             const isReconnect = hasSubscribedOnce || retryAttempt > 0;
             hasSubscribedOnce = true;
             retryAttempt = 0;

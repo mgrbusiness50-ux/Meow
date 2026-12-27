@@ -277,4 +277,88 @@ describe('OTA release readiness & automatic update guarantees', () => {
     expect(workflow).toContain('FIREBASE_SERVICE_ACCOUNT');
     expect(workflow).not.toMatch(/xkeysib-[A-Za-z0-9]/);
   });
+
+  it('bypasses service worker cache for staging OTA manifest alongside production and testing', () => {
+    const swSource = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
+    expect(swSource).toContain("path.endsWith('ota-manifest.json')");
+    expect(swSource).toContain("path.endsWith('ota-manifest-staging.json')");
+    expect(swSource).toContain("path.endsWith('ota-manifest-testing.json')");
+  });
+
+  it('enforces unified Bun frozen-lockfile, prod audit, and expanded secret scan across CI and Android workflows', () => {
+    const workflows = [
+      '.github/workflows/ci-quality.yml',
+      '.github/workflows/android-debug-apk.yml',
+      '.github/workflows/android-release-apk.yml',
+      '.github/workflows/ota-update.yml',
+    ];
+
+    for (const relPath of workflows) {
+      const content = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+      expect(content, `${relPath} must use bun install --frozen-lockfile`).toContain(
+        'bun install --frozen-lockfile'
+      );
+      expect(content, `${relPath} must run strict bun audit --prod`).toContain(
+        'bun audit --prod --audit-level=high'
+      );
+      for (const pattern of [
+        'BREVO_API_KEY',
+        'ACCOUNT_DELETION_OTP_SECRET',
+        'FIREBASE_SERVICE_ACCOUNT',
+        'xkeysib-',
+      ]) {
+        expect(content, `${relPath} must scan for ${pattern}`).toContain(pattern);
+      }
+      expect(content).not.toMatch(/xkeysib-[A-Za-z0-9]/);
+    }
+
+    const releaseWorkflow = fs.readFileSync(
+      path.join(ROOT, '.github/workflows/android-release-apk.yml'),
+      'utf8'
+    );
+    expect(releaseWorkflow).toContain('- staging');
+  });
+
+  it('keeps ToolJet admin contract secret-free with all 8 sections and guards Realtime console.info', () => {
+    const rawContract = fs.readFileSync(
+      path.join(ROOT, 'docs/tooljet-admin-contract.json'),
+      'utf8'
+    );
+    expect(rawContract).not.toMatch(/xkeysib-[A-Za-z0-9]/);
+    expect(rawContract).not.toContain('SERVICE_ROLE_KEY');
+    expect(rawContract).not.toContain('BREVO_API_KEY');
+
+    const contract = JSON.parse(rawContract) as {
+      appArchitecture: string;
+      securityPolicy: {
+        allowServiceRoleKeyInBrowser: boolean;
+        allowDatabasePasswordInBrowser: boolean;
+        allowNativeSupabaseConnector: boolean;
+        requiredConnectorType: string;
+        emailReplyPolicy: { sendToRequesterEmailOnly: boolean; notifyAdminEmail: boolean };
+      };
+      pages: Array<{ id: string }>;
+      postFreebuffItems: Array<{ id: string }>;
+    };
+
+    expect(contract.appArchitecture).toBe('single_multipage_app');
+    expect(contract.securityPolicy.allowServiceRoleKeyInBrowser).toBe(false);
+    expect(contract.securityPolicy.allowDatabasePasswordInBrowser).toBe(false);
+    expect(contract.securityPolicy.allowNativeSupabaseConnector).toBe(false);
+    expect(contract.securityPolicy.requiredConnectorType).toBe('REST API');
+    expect(contract.securityPolicy.emailReplyPolicy.sendToRequesterEmailOnly).toBe(true);
+    expect(contract.securityPolicy.emailReplyPolicy.notifyAdminEmail).toBe(false);
+    expect(contract.pages).toHaveLength(8);
+    expect(contract.postFreebuffItems).toHaveLength(4);
+
+    const supabaseService = fs.readFileSync(
+      path.join(ROOT, 'src/services/supabaseDataService.ts'),
+      'utf8'
+    );
+    const lines = supabaseService.split('\n');
+    const infoIndex = lines.findIndex((line) => line.includes("console.info('[Meow Realtime] SUBSCRIBED')"));
+    expect(infoIndex).toBeGreaterThan(0);
+    expect(lines[infoIndex - 1]).toContain('import.meta.env.DEV');
+  });
 });
+

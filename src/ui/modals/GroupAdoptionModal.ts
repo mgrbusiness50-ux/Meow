@@ -520,7 +520,7 @@ export function renderGroupAdoptionModal(): string {
                       }"
                     >
                       <div class="flex items-center gap-3 min-w-0">
-                        <img src="${escapeAttr(sanitizeImageSrc(pet.photos[0]))}" alt="${escapeAttr(pet.name)}" class="w-12 h-12 rounded-2xl object-cover border border-[#d6c7b2] shrink-0" />
+                        <img src="${escapeAttr(sanitizeImageSrc(pet.photos[0]))}" alt="${escapeAttr(pet.name)}" loading="lazy" decoding="async" class="w-12 h-12 rounded-2xl object-cover border border-[#d6c7b2] shrink-0" />
                         <div class="text-right min-w-0">
                           <div class="text-sm font-black text-[#1a1612] truncate">${escapeHtml(pet.name)}</div>
                           <div class="text-xs font-bold text-[#786555] truncate">${escapeHtml(pet.breed)} • ${pet.gender === 'male' ? 'ذكر' : 'أنثى'}${ageText ? ` • ${escapeHtml(ageText)}` : ''}</div>
@@ -581,7 +581,7 @@ export function renderGroupAdoptionModal(): string {
                         .map(
                           (src, idx) => `
                             <div class="relative aspect-square rounded-2xl overflow-hidden border-2 border-[#e67e22] bg-[#faf6ed]">
-                              <img src="${escapeAttr(sanitizeImageSrc(src))}" alt="${escapeAttr(`${pet.name} ${idx + 1}`)}" class="w-full h-full object-cover" />
+                              <img src="${escapeAttr(sanitizeImageSrc(src))}" alt="${escapeAttr(`${pet.name} ${idx + 1}`)}" loading="lazy" decoding="async" class="w-full h-full object-cover" />
                               ${
                                 totalPhotos > 1
                                   ? `
@@ -649,7 +649,7 @@ export function renderGroupAdoptionModal(): string {
                 .map(
                   (src, idx) => `
                     <div class="relative aspect-square rounded-2xl overflow-hidden border-2 border-brand-orange/80 bg-[#faf6ed]">
-                      <img src="${escapeAttr(sanitizeImageSrc(src))}" alt="صورة جماعية ${idx + 1}" class="w-full h-full object-cover" />
+                      <img src="${escapeAttr(sanitizeImageSrc(src))}" alt="صورة جماعية ${idx + 1}" loading="lazy" decoding="async" class="w-full h-full object-cover" />
                       <button
                         type="button"
                         data-remove-shared-photo="${idx}"

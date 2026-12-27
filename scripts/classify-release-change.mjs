@@ -24,6 +24,7 @@ const OTA_ELIGIBLE_PATTERNS = [
  * Classifies changed repository paths into:
  * - "apk_required": native Android/Capacitor config or native dependencies changed
  * - "ota_eligible": purely JS/TS/CSS/HTML/asset updates safe for Capacitor OTA bundle
+ * - "backend_release": Supabase SQL migrations, Edge Functions, or backend config only
  * - "no_app_changes": docs/tests/CI-only changes that do not require shipping an app bundle
  */
 export function classifyChangedFiles(
@@ -106,11 +107,6 @@ export function classifyChangedFiles(
   };
 }
 
-/**
- * Accepts only refs Git itself accepts (SHA, tag, branch, HEAD~1, ...).
- * Returns null for anything else. Combined with execFileSync (no shell),
- * a ref can never break out into shell execution.
- */
 /**
  * Accepts only refs Git itself accepts (SHA, tag, branch, HEAD~1, ...).
  * Returns null for anything else. Combined with execFileSync (no shell),

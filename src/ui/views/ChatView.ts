@@ -447,12 +447,16 @@ function renderConversationsList(conversations: ReturnType<typeof state.getConve
                     src="${escapeAttr(sanitizeImageSrc(conv.otherUserAvatar, SAFE_FALLBACK_AVATAR_SVG))}"
                     alt="${escapeAttr(conv.otherUserName)}"
                     referrerpolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
                     class="w-12 h-12 rounded-2xl object-cover border-2 border-brand-peachBorder dark:border-warm-darkBorder group-hover:border-brand-orange transition"
                   />
                   <img
                     src="${escapeAttr(sanitizeImageSrc((isGroupConv && groupThumbs[0]) || conv.petPhoto, SAFE_FALLBACK_PET_SVG))}"
                     alt="${escapeAttr(conv.petName)}"
+                    loading="lazy"
+                    decoding="async"
                     data-fallback-src="${escapeAttr(SAFE_FALLBACK_PET_SVG)}"
                     class="w-5 h-5 rounded-full object-cover border-2 border-white dark:border-[#27201B] absolute -bottom-1 -right-1 shadow-sm"
                   />
@@ -689,6 +693,8 @@ function renderRequestsList(
                     src="${escapeAttr(sanitizeImageSrc(displayUserAvatar, SAFE_FALLBACK_AVATAR_SVG))}"
                     alt="${escapeAttr(displayUserName)}"
                     referrerpolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
                     class="w-11 h-11 rounded-full object-cover border-2 border-brand-peachBorder dark:border-warm-darkBorder shadow-sm shrink-0"
                   />
@@ -750,6 +756,8 @@ function renderRequestsList(
                         <img
                           src="${escapeAttr(sanitizeImageSrc(reqThumb, SAFE_FALLBACK_PET_SVG))}"
                           alt="${escapeAttr(previewPet.name)}"
+                          loading="lazy"
+                          decoding="async"
                           data-fallback-src="${escapeAttr(SAFE_FALLBACK_PET_SVG)}"
                           class="w-10 h-10 rounded-full object-cover border border-brand-peachBorder dark:border-warm-darkBorder shrink-0"
                         />
@@ -1486,7 +1494,7 @@ function renderChatMessagesListHtml(
                       <div class="flex flex-col items-center justify-center py-1.5 px-1.5 select-none">
                         ${
                           msg.stickerUrl
-                            ? `<img src="${escapeAttr(safeStickerUrl)}" alt="استيكر" decoding="async" class="max-w-[145px] max-h-[145px] object-contain drop-shadow-md rounded-2xl hover:scale-105 transition-transform" />`
+                            ? `<img src="${escapeAttr(safeStickerUrl)}" alt="استيكر" loading="lazy" decoding="async" class="max-w-[145px] max-h-[145px] object-contain drop-shadow-md rounded-2xl hover:scale-105 transition-transform" />`
                             : `<span class="text-6xl sm:text-7xl filter drop-shadow-md inline-block">${escapeHtml(msg.stickerEmoji || '🐾')}</span>`
                         }
                         <span class="mt-1.5 px-3 py-0.5 rounded-full ${isUser ? 'bg-white/20 text-white border border-white/25' : 'bg-brand-orange/15 text-brand-orange border border-brand-orange/20'} text-[10px] font-black font-baloo shadow-sm">
@@ -1805,6 +1813,8 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
                 src="${escapeAttr(sanitizeImageSrc(conv.otherUserAvatar, SAFE_FALLBACK_AVATAR_SVG))}"
                 alt="${escapeAttr(conv.otherUserName)}"
                 referrerpolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
                 data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
                 class="w-11 h-11 rounded-full object-cover border-2 border-brand-orange shadow-sm"
               />
@@ -1956,6 +1966,8 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
                               <img
                                 src="${escapeAttr(sanitizeImageSrc(mPhotos[0] || conv.petPhoto, SAFE_FALLBACK_PET_SVG))}"
                                 alt="${escapeAttr(m.name)}"
+                                loading="lazy"
+                                decoding="async"
                                 class="w-14 h-14 rounded-xl object-cover border-2 border-brand-orange shrink-0"
                               />
                               <div class="min-w-0 flex-1 space-y-0.5">

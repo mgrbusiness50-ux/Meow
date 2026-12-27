@@ -59,7 +59,7 @@ jobs:
             echo "::error::AI Studio assets must not exist in production dist/"
             exit 1
           fi
-          if grep -rnE "xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY" dist; then
+          if grep -rnE "xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY|BREVO_API_KEY|RESEND_API_KEY|ACCOUNT_DELETION_OTP_SECRET|PUSH_WEBHOOK_SECRET|BACKGROUND_JOBS_SECRET|FIREBASE_SERVICE_ACCOUNT|xkeysib-" dist; then
             echo "::error::Forbidden dev/XR module or secret pattern detected in dist/"
             exit 1
           fi

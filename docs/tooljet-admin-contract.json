@@ -1,0 +1,342 @@
+{
+  "schemaVersion": "1.0.0",
+  "contractName": "meow-tooljet-admin-contract",
+  "platform": "ToolJet Cloud Free",
+  "appArchitecture": "single_multipage_app",
+  "environment": "staging",
+  "supabaseProjectRef": "xpqddjbccaqqygrmhkme",
+  "securityPolicy": {
+    "allowServiceRoleKeyInBrowser": false,
+    "allowDatabasePasswordInBrowser": false,
+    "allowNativeSupabaseConnector": false,
+    "requiredConnectorType": "REST API",
+    "baseUrlTemplate": "https://{{constants.supabaseProjectRef}}.supabase.co",
+    "requiredHeaders": {
+      "apikey": "{{constants.supabaseAnonKey}}",
+      "Authorization": "Bearer {{variables.accessToken}}",
+      "Content-Type": "application/json"
+    },
+    "authFlow": {
+      "signInEndpoint": "/auth/v1/token?grant_type=password",
+      "refreshEndpoint": "/auth/v1/token?grant_type=refresh_token",
+      "logoutEndpoint": "/auth/v1/logout",
+      "storageRule": "Keep access_token only in ToolJet session state/variables; never commit tokens or keys in JSON/UI."
+    },
+    "emailReplyPolicy": {
+      "provider": "Brevo (server-side Edge Function only)",
+      "sendToRequesterEmailOnly": true,
+      "notifyAdminEmail": false
+    }
+  },
+  "roles": {
+    "super_admin": {
+      "labelAr": "مدير عام",
+      "permissions": [
+        "config.read",
+        "config.write",
+        "sections.write",
+        "flags.write",
+        "options.write",
+        "reports.read",
+        "reports.manage",
+        "support.read",
+        "support.manage",
+        "users.moderate",
+        "audit.read",
+        "rbac.manage"
+      ]
+    },
+    "admin": {
+      "labelAr": "مدير",
+      "permissions": [
+        "config.read",
+        "config.write",
+        "sections.write",
+        "flags.write",
+        "options.write",
+        "reports.read",
+        "reports.manage",
+        "support.read",
+        "support.manage",
+        "users.moderate",
+        "audit.read"
+      ]
+    },
+    "moderator": {
+      "labelAr": "مشرف محتوى",
+      "permissions": [
+        "reports.read",
+        "reports.manage",
+        "users.moderate"
+      ]
+    },
+    "support_agent": {
+      "labelAr": "دعم فني",
+      "permissions": [
+        "support.read",
+        "support.manage"
+      ]
+    },
+    "analyst": {
+      "labelAr": "مراجع بيانات",
+      "permissions": [
+        "config.read",
+        "audit.read",
+        "reports.read",
+        "support.read"
+      ]
+    }
+  },
+  "existingEdgeFunctions": {
+    "adminModeration": "/functions/v1/admin-moderation",
+    "sendPushNotification": "/functions/v1/send-push-notification",
+    "sendSupportEmail": "/functions/v1/send-support-email",
+    "deleteAccount": "/functions/v1/delete-account",
+    "processBackgroundJobs": "/functions/v1/process-background-jobs"
+  },
+  "existingRpcs": {
+    "hasPermission": "/rest/v1/rpc/has_permission",
+    "moderateFreezeConversation": "/rest/v1/rpc/moderate_freeze_conversation",
+    "recordAdminAuditEvent": "/rest/v1/rpc/record_admin_audit_event"
+  },
+  "pages": [
+    {
+      "id": "dashboard",
+      "order": 1,
+      "titleAr": "لوحة التحكم والإحصائيات",
+      "requiredPermissions": ["reports.read", "support.read", "users.moderate"],
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/functions/v1/admin-moderation",
+          "body": { "action": "list_overview" },
+          "status": "ready"
+        },
+        {
+          "method": "GET",
+          "path": "/rest/v1/reports?select=id,status,created_at&order=created_at.desc&limit=50",
+          "status": "ready"
+        },
+        {
+          "method": "GET",
+          "path": "/rest/v1/support_messages?select=id,status,created_at&order=created_at.desc&limit=50",
+          "status": "ready"
+        },
+        {
+          "method": "GET",
+          "path": "/functions/v1/admin-outbox-stats",
+          "status": "post_freebuff_optional",
+          "note": "Non-PII counts only; email_delivery_outbox remains service_role only."
+        }
+      ]
+    },
+    {
+      "id": "users_pets_moderation",
+      "order": 2,
+      "titleAr": "المستخدمون والحيوانات والإشراف",
+      "requiredPermissions": ["users.moderate"],
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/functions/v1/admin-moderation",
+          "body": { "action": "list_overview", "query": "{{components.searchInput.value}}" },
+          "status": "ready"
+        },
+        {
+          "method": "POST",
+          "path": "/functions/v1/admin-moderation",
+          "body": { "action": "delete_pet", "petId": "{{table.selectedRow.id}}", "reason": "{{components.reasonInput.value}}" },
+          "status": "ready"
+        },
+        {
+          "method": "POST",
+          "path": "/functions/v1/admin-moderation",
+          "body": { "action": "delete_user", "targetUserId": "{{table.selectedRow.id}}", "reason": "{{components.reasonInput.value}}" },
+          "status": "ready"
+        },
+        {
+          "method": "POST",
+          "path": "/rest/v1/rpc/moderate_freeze_conversation",
+          "status": "ready"
+        }
+      ]
+    },
+    {
+      "id": "reports",
+      "order": 3,
+      "titleAr": "البلاغات ومراجعتها",
+      "requiredPermissions": ["reports.read", "reports.manage"],
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/rest/v1/reports?select=*&order=created_at.desc&limit=50&offset={{variables.reportsOffset}}",
+          "status": "ready"
+        },
+        {
+          "method": "PATCH",
+          "path": "/rest/v1/reports?id=eq.{{table.selectedRow.id}}",
+          "status": "ready",
+          "note": "GRANT UPDATE and reports_staff_update RLS (has_permission('reports.manage')) are already enabled in 004_p3_rbac_security_audit.sql."
+        }
+      ]
+    },
+    {
+      "id": "support_inbox",
+      "order": 4,
+      "titleAr": "صندوق دعم واتصل بنا والردود",
+      "requiredPermissions": ["support.read", "support.manage"],
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/rest/v1/support_messages?select=*&order=created_at.desc&limit=50&offset={{variables.supportOffset}}",
+          "status": "ready"
+        },
+        {
+          "method": "PATCH",
+          "path": "/rest/v1/support_messages?id=eq.{{table.selectedRow.id}}",
+          "status": "ready",
+          "note": "GRANT UPDATE and support_staff_update RLS (has_permission('support.manage')) are already enabled in 004_p3_rbac_security_audit.sql."
+        },
+        {
+          "method": "POST",
+          "path": "/functions/v1/admin-reply-support",
+          "body": {
+            "supportMessageId": "{{table.selectedRow.id}}",
+            "replyText": "{{components.replyEditor.value}}",
+            "status": "resolved",
+            "notifyAdmin": false
+          },
+          "status": "post_freebuff_required",
+          "note": "Sends Brevo email only to support_messages.reply_email and logs admin_audit_logs; zero admin email alerts."
+        }
+      ]
+    },
+    {
+      "id": "notifications",
+      "order": 5,
+      "titleAr": "الإشعارات الإدارية",
+      "requiredPermissions": ["users.moderate"],
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/rest/v1/notifications?select=*&order=created_at.desc&limit=50",
+          "status": "ready"
+        },
+        {
+          "method": "POST",
+          "path": "/functions/v1/send-push-notification",
+          "status": "ready_after_fcm_secret",
+          "note": "Server-side only using Firebase service account secret; never expose FCM credentials to ToolJet."
+        }
+      ]
+    },
+    {
+      "id": "reference_data_settings",
+      "order": 6,
+      "titleAr": "البيانات المرجعية وإعدادات الأقسام والخصائص",
+      "requiredPermissions": ["options.write"],
+      "tables": [
+        "app_sections",
+        "feature_flags",
+        "app_config_entries",
+        "app_config_versions",
+        "pet_species",
+        "pet_breeds",
+        "pet_colors",
+        "pet_personality_traits",
+        "health_statuses",
+        "vaccination_statuses",
+        "geo_locations",
+        "report_reasons",
+        "support_categories"
+      ],
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/rest/v1/{{variables.selectedLookupTable}}?select=*&order=id.asc",
+          "status": "ready"
+        },
+        {
+          "method": "POST",
+          "path": "/rest/v1/{{variables.selectedLookupTable}}",
+          "status": "post_freebuff_required",
+          "note": "Needs GRANT INSERT/UPDATE/DELETE and RLS policies checking has_permission('options.write') on the 9 lookup tables."
+        }
+      ]
+    },
+    {
+      "id": "ad_placements",
+      "order": 7,
+      "titleAr": "إدارة مواضع الإعلانات والتحكم فيها",
+      "requiredPermissions": ["options.write"],
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/rest/v1/feature_flags?key=eq.ads_enabled&select=*",
+          "status": "ready"
+        },
+        {
+          "method": "GET",
+          "path": "/rest/v1/ad_placements?select=*&order=placement_key.asc",
+          "status": "post_freebuff_optional",
+          "note": "Currently only feature_flags.ads_enabled=false exists; optional ad_placements table enables per-slot control."
+        }
+      ]
+    },
+    {
+      "id": "rbac_audit_logs",
+      "order": 8,
+      "titleAr": "الصلاحيات وسجل العمليات",
+      "requiredPermissions": ["audit.read"],
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/rest/v1/admin_roles?select=*&order=code.asc",
+          "status": "ready"
+        },
+        {
+          "method": "GET",
+          "path": "/rest/v1/role_permissions?select=*&order=code.asc",
+          "status": "ready"
+        },
+        {
+          "method": "GET",
+          "path": "/rest/v1/admin_role_permissions?select=*",
+          "status": "ready"
+        },
+        {
+          "method": "GET",
+          "path": "/rest/v1/user_role_assignments?select=*&order=created_at.desc",
+          "status": "ready"
+        },
+        {
+          "method": "GET",
+          "path": "/rest/v1/admin_audit_logs?select=*&order=created_at.desc&limit=100&offset={{variables.auditOffset}}",
+          "status": "ready"
+        }
+      ]
+    }
+  ],
+  "postFreebuffItems": [
+    {
+      "id": "admin_sections_read_all_policy",
+      "priority": "recommended",
+      "summary": "Add admin SELECT policy on public.app_sections (checking sections.write/config.read) so disabled and maintenance rows remain visible after updates; GRANT UPDATE on reports, support_messages, app_sections, feature_flags, and app_config_entries is already active in 004."
+    },
+    {
+      "id": "options_write_lookup_policies",
+      "priority": "required",
+      "summary": "Add GRANT INSERT, UPDATE, DELETE and RLS policies checking public.has_permission('options.write') for the 9 lookup tables (pet_species, pet_breeds, pet_colors, pet_personality_traits, health_statuses, vaccination_statuses, geo_locations, report_reasons, support_categories)."
+    },
+    {
+      "id": "admin_reply_support_edge_function",
+      "priority": "required",
+      "summary": "Add Edge Function admin-reply-support verifying has_permission('support.manage'), updating admin_reply and status, recording admin_audit_logs, and sending Brevo email strictly to support_messages.reply_email with zero admin alert emails."
+    },
+    {
+      "id": "ad_placements_and_outbox_stats",
+      "priority": "optional",
+      "summary": "Optionally add public.ad_placements table (beyond feature_flags.ads_enabled=false) and a non-PII admin-outbox-stats endpoint for email_delivery_outbox aggregate counts."
+    }
+  ]
+}

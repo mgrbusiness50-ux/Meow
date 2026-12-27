@@ -37,6 +37,7 @@ function shouldBypassCache(url) {
   if (
     path.includes('/updates/') ||
     path.endsWith('ota-manifest.json') ||
+    path.endsWith('ota-manifest-staging.json') ||
     path.endsWith('ota-manifest-testing.json') ||
     path.endsWith('apk-release.json') ||
     path.endsWith('.zip') ||

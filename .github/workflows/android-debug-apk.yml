@@ -127,17 +127,26 @@ jobs:
           if ! node -e '
             const fs = require("fs");
             const c = JSON.parse(fs.readFileSync("android/app/google-services.json", "utf8"));
-            if (!c.project_info || !Array.isArray(c.client) || !c.client.length) process.exit(1);
+            if (!c.project_info || c.project_info.project_id !== "meow-50b34" || !Array.isArray(c.client) || !c.client.length) process.exit(1);
             const hasMeowApp = c.client.some((x) => x?.client_info?.android_client_info?.package_name === "com.meow.app");
             if (!hasMeowApp) process.exit(1);
           '; then
-            echo "::error::GOOGLE_SERVICES_JSON is not a valid google-services.json for com.meow.app (missing project_info, client entries, or package com.meow.app)."
+            echo "::error::GOOGLE_SERVICES_JSON is not a valid google-services.json for project meow-50b34 and package com.meow.app."
+            rm -f android/app/google-services.json
             exit 1
           fi
-          echo "google-services.json written to android/app (content not printed)."
+          echo "google-services.json validated for meow-50b34/com.meow.app (content not printed)."
 
-      - name: Install Node dependencies
-        run: npm install
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Production dependency security audit (strict)
+        run: bun audit --prod --audit-level=high
 
       - name: Build web bundle with Vite
         env:
@@ -149,7 +158,11 @@ jobs:
           VITE_BUNDLE_VERSION: ${{ steps.meta.outputs.app_version }}
           VITE_BUNDLE_BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
         run: |
-          npm run build
+          bun run build
+          if grep -rnE "xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY|BREVO_API_KEY|RESEND_API_KEY|ACCOUNT_DELETION_OTP_SECRET|PUSH_WEBHOOK_SECRET|BACKGROUND_JOBS_SECRET|FIREBASE_SERVICE_ACCOUNT|xkeysib-" dist; then
+            echo "::error::Forbidden dev/XR module or secret pattern detected in debug dist/"
+            exit 1
+          fi
           if ! grep -rqF "${VITE_UPDATES_BASE_URL}" dist/assets; then
             echo "::error::VITE_UPDATES_BASE_URL was not embedded into debug dist/assets."
             exit 1

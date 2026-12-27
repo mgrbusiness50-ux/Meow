@@ -384,6 +384,8 @@ function renderGroupMemberIndividualCard(
                           src="${escapeAttr(sanitizeImageSrc(url))}"
                           alt="${escapeAttr(`${member.name} - صورة ${pIdx + 1}`)}"
                           class="w-full h-full object-cover pointer-events-none select-none"
+                          loading="lazy"
+                          decoding="async"
                           draggable="false"
                         />
                       </div>
@@ -688,6 +690,7 @@ export function renderPetDetailModal(pet: Pet | null): string {
                             src="${escapeAttr(sanitizeImageSrc(item.url))}"
                             alt="${escapeAttr(item.label || `${pet.name} - صورة ${idx + 1}`)}"
                             class="w-full h-full object-cover pointer-events-none select-none"
+                            loading="lazy"
                             decoding="async"
                             draggable="false"
                           />
@@ -819,6 +822,8 @@ export function renderPetDetailModal(pet: Pet | null): string {
                           <img
                             src="${escapeAttr(sanitizeImageSrc(member.individualPhotos?.[0] || pet.photos[0] || ''))}"
                             alt="${escapeAttr(member.name)}"
+                            loading="lazy"
+                            decoding="async"
                             class="w-8 h-8 rounded-full object-cover border border-white/90 shrink-0"
                           />
                           <span>${escapeHtml(member.name)}</span>
@@ -980,6 +985,8 @@ export function renderPetDetailModal(pet: Pet | null): string {
                 src="${escapeAttr(safeOwnerAvatarUrl)}"
                 alt="${escapeAttr(pet.ownerName)}"
                 referrerpolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
                 data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
                 class="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover border-2 border-brand-orange/75 shrink-0 shadow-sm bg-brand-cream mt-0.5"
               />
@@ -1105,6 +1112,8 @@ export function renderPetDetailModal(pet: Pet | null): string {
                         src="/assets/waffaq-two-tails-icon.png"
                         alt=""
                         aria-hidden="true"
+                        loading="lazy"
+                        decoding="async"
                         class="w-9 h-9 object-contain shrink-0 pointer-events-none select-none"
                       />
                       <span>وفّق ديلين في الحلال</span>

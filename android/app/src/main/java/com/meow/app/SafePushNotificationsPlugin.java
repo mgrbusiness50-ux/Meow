@@ -3,6 +3,8 @@ package com.meow.app;
 import android.Manifest;
 import android.content.Context;
 import android.net.Uri;
+import android.os.Build;
+import androidx.core.app.NotificationManagerCompat;
 import com.capacitorjs.plugins.pushnotifications.PushNotificationsPlugin;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Logger;
@@ -88,6 +90,34 @@ public class SafePushNotificationsPlugin extends PushNotificationsPlugin {
         fgNotificationsEnabled = enabled == null || enabled;
         activeForegroundConversationId = (convId != null && !convId.trim().isEmpty()) ? convId.trim() : null;
         call.resolve();
+    }
+
+    @PluginMethod
+    @Override
+    public void checkPermissions(PluginCall call) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Context context = getContext();
+            boolean enabled = context != null && NotificationManagerCompat.from(context).areNotificationsEnabled();
+            JSObject result = new JSObject();
+            result.put("receive", enabled ? "granted" : "denied");
+            call.resolve(result);
+            return;
+        }
+        super.checkPermissions(call);
+    }
+
+    @PluginMethod
+    @Override
+    public void requestPermissions(PluginCall call) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Context context = getContext();
+            boolean enabled = context != null && NotificationManagerCompat.from(context).areNotificationsEnabled();
+            JSObject result = new JSObject();
+            result.put("receive", enabled ? "granted" : "denied");
+            call.resolve(result);
+            return;
+        }
+        super.requestPermissions(call);
     }
 
     @Override

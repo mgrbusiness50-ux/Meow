@@ -725,18 +725,36 @@ export async function upsertPushTokenInSupabase(params: {
   }
 
   try {
-    const rpcFn = (client as unknown as {
+    const authClient = (client as unknown as {
+      auth?: {
+        getSession?: () => Promise<{
+          data?: { session?: { user?: { id?: string } | null } | null } | null;
+        }>;
+      };
+    }).auth;
+
+    if (typeof authClient?.getSession === 'function') {
+      const sessionRes = await authClient.getSession();
+      const sessionUserId = sessionRes?.data?.session?.user?.id;
+      if (typeof sessionUserId === 'string' && sessionUserId.trim() && sessionUserId !== params.userId) {
+        console.warn('[Meow Push] Refused token registration due to active session user mismatch.');
+        return false;
+      }
+    }
+
+    const rpcClient = client as unknown as {
       rpc?: (
         fn: string,
         args: Record<string, unknown>
       ) => Promise<{ data?: unknown; error?: { code?: string; message?: string } | null }>;
-    }).rpc;
+    };
 
-    if (typeof rpcFn !== 'function') {
+    if (typeof rpcClient.rpc !== 'function') {
       return false;
     }
 
-    const { data: rpcData, error: rpcError } = await rpcFn('register_my_push_token', {
+    // IMPORTANT: Call rpc() as a method on client so `this.rest` remains bound on real SupabaseClient instances.
+    const { data: rpcData, error: rpcError } = await rpcClient.rpc('register_my_push_token', {
       p_token: cleanToken,
       p_platform: params.platform || 'android',
       p_app_version: APP_VERSION_INFO.appVersion,
@@ -747,8 +765,20 @@ export async function upsertPushTokenInSupabase(params: {
       return true;
     }
 
+    if (rpcError) {
+      console.warn(
+        '[Meow Push] register_my_push_token RPC failed:',
+        rpcError.code || 'unknown',
+        rpcError.message || ''
+      );
+    }
+
     return false;
-  } catch {
+  } catch (err) {
+    console.warn(
+      '[Meow Push] register_my_push_token threw unexpectedly:',
+      err instanceof Error ? err.message : String(err)
+    );
     return false;
   }
 }
