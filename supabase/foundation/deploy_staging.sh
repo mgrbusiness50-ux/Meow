@@ -9,7 +9,7 @@
 # Safety guarantees:
 #   - Contains ZERO secrets or passwords.
 #   - Refuses to run against any project ref other than xpqddjbccaqqygrmhkme.
-#   - Applies supabase/foundation/001..007 strictly in order with ON_ERROR_STOP=1.
+#   - Applies supabase/foundation/001..008 strictly in order with ON_ERROR_STOP=1.
 #   - Never touches supabase/migrations/, supabase/redesign/, or production.
 #   - Never enables deferred features (ads, stickers, clinics, store, rescue,
 #     flexible_group_subset_enabled).
@@ -22,7 +22,7 @@
 #      If unset, the script prompts silently (input is hidden, never saved).
 #
 # Optional flags:
-#   --skip-sql        Skip SQL files 001..007 (verify & deploy functions only)
+#   --skip-sql        Skip SQL files 001..008 (verify & deploy functions only)
 #   --skip-functions  Skip Edge Functions deployment
 #   --verify-only     Run read-only SQL + HTTP smoke verification only
 # =============================================================================
@@ -97,7 +97,7 @@ if [[ "$SKIP_SQL" -eq 0 || "$VERIFY_ONLY" -eq 1 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 3. Apply SQL files 001..007 strictly in order
+# 3. Apply SQL files 001..008 strictly in order
 # ---------------------------------------------------------------------------
 SQL_FILES=(
   "001_p1_foundation_schema.sql"
@@ -107,11 +107,12 @@ SQL_FILES=(
   "005_p4_ops_storage_outbox.sql"
   "006_notifications_push_completion.sql"
   "007_push_outbox_recovery.sql"
+  "008_attachment_ownership_hardening.sql"
 )
 
 if [[ "$SKIP_SQL" -eq 0 ]]; then
   echo ""
-  echo "=== Applying SQL files 001..007 ==="
+  echo "=== Applying SQL files 001..008 ==="
   for fname in "${SQL_FILES[@]}"; do
     fpath="${SCRIPT_DIR}/${fname}"
     if [[ ! -f "$fpath" ]]; then

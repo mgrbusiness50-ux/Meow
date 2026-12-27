@@ -37,7 +37,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -143,23 +143,7 @@ jobs:
           PUBLISH_TARGET: ${{ vars.OTA_PUBLISH_TARGET || 'gh_pages' }}
           OTA_UPDATES_DEPLOY_TOKEN: ${{ secrets.OTA_UPDATES_DEPLOY_TOKEN }}
         run: |
-          if [ -z "${VITE_SUPABASE_URL:-}" ] || [ -z "${VITE_SUPABASE_ANON_KEY:-}" ]; then
-            echo "::error::Missing required GitHub Secrets: VITE_SUPABASE_URL and/or VITE_SUPABASE_ANON_KEY."
-            exit 1
-          fi
-          case "${VITE_SUPABASE_URL}" in
-            https://*) ;;
-            *)
-              echo "::error::VITE_SUPABASE_URL must be an https:// URL for release/OTA builds."
-              exit 1
-              ;;
-          esac
-          case "${VITE_SUPABASE_URL}" in
-            *your-project-id*)
-              echo "::error::VITE_SUPABASE_URL appears to be a placeholder."
-              exit 1
-              ;;
-          esac
+          node scripts/supabaseProjectConfig.mjs validate-env --require-https
           if [ "${PUBLISH_TARGET}" = "external_github_pages" ] && [ -z "${OTA_UPDATES_DEPLOY_TOKEN:-}" ]; then
             echo "::error::Missing required GitHub Secret: OTA_UPDATES_DEPLOY_TOKEN when OTA_PUBLISH_TARGET=external_github_pages."
             exit 1
@@ -167,7 +151,7 @@ jobs:
 
       - name: Setup Node.js 22 & Bun
         if: steps.classify.outputs.should_deploy_ota == 'true' && steps.meta.outputs.allow_publish == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
@@ -201,10 +185,11 @@ jobs:
           VITE_BUNDLE_BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
         run: |
           bun run build
-          if grep -rnE "xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY|BREVO_API_KEY|RESEND_API_KEY|ACCOUNT_DELETION_OTP_SECRET|PUSH_WEBHOOK_SECRET|BACKGROUND_JOBS_SECRET|FIREBASE_SERVICE_ACCOUNT|xkeysib-" dist; then
-            echo "::error::Forbidden dev/XR module or secret pattern detected in OTA dist/"
+          if grep -rnE "mmwfbktpxvbruaoibjbw|xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY|BREVO_API_KEY|RESEND_API_KEY|ACCOUNT_DELETION_OTP_SECRET|PUSH_WEBHOOK_SECRET|BACKGROUND_JOBS_SECRET|FIREBASE_SERVICE_ACCOUNT|xkeysib-" dist; then
+            echo "::error::Forbidden dev/XR module, legacy Supabase ref, or secret pattern detected in OTA dist/"
             exit 1
           fi
+          node scripts/supabaseProjectConfig.mjs verify-dist dist/assets
           if ! grep -rqF "${VITE_UPDATES_BASE_URL}" dist/assets; then
             echo "::error::VITE_UPDATES_BASE_URL was not embedded into OTA dist/assets."
             exit 1
@@ -291,7 +276,7 @@ jobs:
 
       - name: Upload OTA bundle artifact
         if: steps.classify.outputs.should_deploy_ota == 'true' && steps.meta.outputs.allow_publish == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: meow-ota-bundle-${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.app_version }}
           path: ota-stage/updates/

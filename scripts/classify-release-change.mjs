@@ -17,6 +17,7 @@ const OTA_ELIGIBLE_PATTERNS = [
   /^index\.html$/,
   /^version\.json$/,
   /^vite\.config\.(ts|js|mjs)$/,
+  /^scripts\/supabaseProjectConfig\.(mjs|js|ts|d\.ts)$/,
   /^public\/(?!updates\/)/,
 ];
 

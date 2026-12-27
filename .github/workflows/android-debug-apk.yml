@@ -29,32 +29,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "${VITE_SUPABASE_URL:-}" ] || [ -z "${VITE_SUPABASE_ANON_KEY:-}" ]; then
-            echo "::error::Missing required GitHub Secrets: VITE_SUPABASE_URL and/or VITE_SUPABASE_ANON_KEY must be configured in Repository Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
-
-          case "${VITE_SUPABASE_URL}" in
-            https://*|"http://"*) ;;
-            *)
-              echo "::error::VITE_SUPABASE_URL must be a valid http(s) URL."
-              exit 1
-              ;;
-          esac
-
-          case "${VITE_SUPABASE_URL}" in
-            *your-project-id*)
-              echo "::error::VITE_SUPABASE_URL appears to be a placeholder value."
-              exit 1
-              ;;
-          esac
-
-          case "${VITE_SUPABASE_ANON_KEY}" in
-            *your-supabase-*)
-              echo "::error::VITE_SUPABASE_ANON_KEY appears to be a placeholder value."
-              exit 1
-              ;;
-          esac
+          node scripts/supabaseProjectConfig.mjs validate-env
 
           for var_name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [ -z "${!var_name:-}" ]; then
@@ -114,12 +89,14 @@ jobs:
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       - name: Write google-services.json from secret (optional for signed debug)
+        id: firebase
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           # Signed-debug goal is signature match. Firebase is not required for that.
           # Absent secret = build without google-services plugin (FCM off in this APK).
           if [ -z "${GOOGLE_SERVICES_JSON:-}" ]; then
+            echo "has_google_services=false" >> "$GITHUB_OUTPUT"
             echo "GOOGLE_SERVICES_JSON secret absent: building WITHOUT Firebase (FCM off)."
             exit 0
           fi
@@ -135,6 +112,7 @@ jobs:
             rm -f android/app/google-services.json
             exit 1
           fi
+          echo "has_google_services=true" >> "$GITHUB_OUTPUT"
           echo "google-services.json validated for meow-50b34/com.meow.app (content not printed)."
 
       - name: Setup Bun
@@ -159,10 +137,11 @@ jobs:
           VITE_BUNDLE_BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
         run: |
           bun run build
-          if grep -rnE "xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY|BREVO_API_KEY|RESEND_API_KEY|ACCOUNT_DELETION_OTP_SECRET|PUSH_WEBHOOK_SECRET|BACKGROUND_JOBS_SECRET|FIREBASE_SERVICE_ACCOUNT|xkeysib-" dist; then
-            echo "::error::Forbidden dev/XR module or secret pattern detected in debug dist/"
+          if grep -rnE "mmwfbktpxvbruaoibjbw|xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY|BREVO_API_KEY|RESEND_API_KEY|ACCOUNT_DELETION_OTP_SECRET|PUSH_WEBHOOK_SECRET|BACKGROUND_JOBS_SECRET|FIREBASE_SERVICE_ACCOUNT|xkeysib-" dist; then
+            echo "::error::Forbidden dev/XR module, legacy Supabase ref, or secret pattern detected in debug dist/"
             exit 1
           fi
+          node scripts/supabaseProjectConfig.mjs verify-dist dist/assets
           if ! grep -rqF "${VITE_UPDATES_BASE_URL}" dist/assets; then
             echo "::error::VITE_UPDATES_BASE_URL was not embedded into debug dist/assets."
             exit 1
@@ -263,7 +242,46 @@ jobs:
           echo "APK_SHA256=$(sha256sum "$APK" | awk '{print $1}')"
           echo "RESULT=APK_VERIFIED (package, version and signature match)"
 
+      - name: Verify expected Supabase project inside APK assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          python3 - "$APK" <<'PY'
+          import re, sys, zipfile
+          apk = sys.argv[1]
+          expected = "xpqddjbccaqqygrmhkme"
+          blocked = ["mmwfbktpxvbruaoibjbw"]
+          found = set()
+          blocked_hit = set()
+          with zipfile.ZipFile(apk) as z:
+              asset_files = [n for n in z.namelist() if n.startswith("assets/public/assets/") and n.endswith((".js", ".mjs", ".html"))]
+              if not asset_files:
+                  print("::error::No bundled web assets found inside APK (assets/public/assets/).")
+                  sys.exit(1)
+              for name in asset_files:
+                  text = z.read(name).decode("utf-8", "ignore")
+                  low = text.lower()
+                  for b in blocked:
+                      if b in low:
+                          blocked_hit.add(b)
+                  for m in re.findall(r"([a-z0-9-]+)\.supabase\.co", low):
+                      found.add(m)
+          foreign = sorted(r for r in found if r != expected and r not in blocked)
+          if blocked_hit:
+              print(f"::error::BLOCKED legacy Supabase ref inside APK: {','.join(sorted(blocked_hit))}")
+              sys.exit(1)
+          if expected not in found:
+              print(f"::error::Expected Supabase host {expected}.supabase.co missing inside APK assets.")
+              sys.exit(1)
+          if foreign:
+              print(f"::error::Foreign Supabase ref(s) inside APK: {','.join(foreign)}")
+              sys.exit(1)
+          print(f"RESULT=APK_SUPABASE_OK ({expected}.supabase.co embedded; zero blocked/foreign refs)")
+          PY
+
       - name: Verify Firebase config inside APK
+        if: steps.firebase.outputs.has_google_services == 'true'
         shell: bash
         run: |
           set -u

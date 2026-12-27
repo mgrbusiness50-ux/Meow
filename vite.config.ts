@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
+import {
+  assertSupabaseBuildConfig,
+  isBlockedSupabaseUrlOrText,
+  verifyAssetsSupabaseRefs,
+} from './scripts/supabaseProjectConfig.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const emptyStubPath = path.resolve(__dirname, 'src/utils/emptyModuleStub.ts');
@@ -20,13 +25,61 @@ function excludeAiStudioAssetsPlugin(): Plugin {
   };
 }
 
+function supabaseProjectGuardPlugin(mode: string, isProdBuild: boolean): Plugin {
+  const allowUnconfigured = process.env.MEOW_ALLOW_UNCONFIGURED_BUILD === '1';
+
+  return {
+    name: 'meow-supabase-project-guard',
+    apply: 'build',
+    buildStart() {
+      const fileEnv = loadEnv(mode, __dirname, 'VITE_');
+      const supabaseUrl = process.env.VITE_SUPABASE_URL ?? fileEnv.VITE_SUPABASE_URL ?? '';
+      const supabaseAnonKey =
+        process.env.VITE_SUPABASE_ANON_KEY ?? fileEnv.VITE_SUPABASE_ANON_KEY ?? '';
+
+      if (isBlockedSupabaseUrlOrText(supabaseUrl) || isBlockedSupabaseUrlOrText(supabaseAnonKey)) {
+        assertSupabaseBuildConfig({
+          url: supabaseUrl,
+          anonKey: supabaseAnonKey,
+          requireHttps: isProdBuild,
+        });
+      }
+
+      if (isProdBuild && !allowUnconfigured) {
+        assertSupabaseBuildConfig({
+          url: supabaseUrl,
+          anonKey: supabaseAnonKey,
+          requireHttps: true,
+          allowPlaceholder: false,
+        });
+      }
+    },
+    closeBundle() {
+      const distAssetsDir = path.resolve(__dirname, 'dist/assets');
+      if (!fs.existsSync(distAssetsDir)) {
+        return;
+      }
+      const check = verifyAssetsSupabaseRefs(distAssetsDir, {
+        requireExpectedRef: isProdBuild && !allowUnconfigured,
+      });
+      if (!check.ok) {
+        throw new Error(`[Meow Supabase Guard] ${check.message} (code: ${check.code})`);
+      }
+    },
+  };
+}
+
 export default defineConfig(({ command, mode }) => {
   const isBuild = command === 'build';
   const isReviewMode = mode === 'review';
   const isProdBuild = isBuild && mode !== 'development' && !isReviewMode;
 
   return {
-    plugins: [tailwindcss(), excludeAiStudioAssetsPlugin()],
+    plugins: [
+      tailwindcss(),
+      excludeAiStudioAssetsPlugin(),
+      supabaseProjectGuardPlugin(mode, isProdBuild),
+    ],
     server: {
       host: '0.0.0.0',
       port: 3000,

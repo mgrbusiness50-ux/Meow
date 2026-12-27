@@ -1,4 +1,8 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import {
+  normalizeSupabaseUrl,
+  validateSupabaseProjectConfig,
+} from '../config/supabaseProject.ts';
 
 export interface SupabaseConfig {
   url: string;
@@ -19,27 +23,6 @@ function readEnvString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function normalizeSupabaseUrl(value: unknown): string {
-  const trimmed = readEnvString(value);
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return '';
-    }
-    const cleanedPath = parsed.pathname
-      .replace(/\/(rest|auth|storage|functions)\/v\d+\/?$/i, '')
-      .replace(/\/+$/, '');
-    return `${parsed.origin}${cleanedPath}`;
-  } catch {
-    return '';
-  }
-}
-
-function isValidHttpUrl(value: string): boolean {
-  return Boolean(normalizeSupabaseUrl(value));
-}
-
 export function getSupabaseConfig(): SupabaseConfig {
   const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : undefined;
   return {
@@ -49,13 +32,16 @@ export function getSupabaseConfig(): SupabaseConfig {
 }
 
 export function isSupabaseConfigured(): boolean {
-  const { url, anonKey } = getSupabaseConfig();
-  if (!url || !anonKey) return false;
-  if (!isValidHttpUrl(url)) return false;
-  if (url.includes('your-project-id') || anonKey.includes('your-supabase-')) {
-    return false;
-  }
-  return true;
+  const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : undefined;
+  const rawUrl = readEnvString(env?.VITE_SUPABASE_URL);
+  const rawAnonKey = readEnvString(env?.VITE_SUPABASE_ANON_KEY);
+  const validation = validateSupabaseProjectConfig({
+    url: rawUrl,
+    anonKey: rawAnonKey,
+    requireHttps: false,
+    allowPlaceholder: false,
+  });
+  return validation.ok;
 }
 
 export function getSupabaseClient(): SupabaseClient | null {

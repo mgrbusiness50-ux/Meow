@@ -41,7 +41,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Validate Supabase, Firebase and Release Signing Secrets
         env:
@@ -53,27 +53,14 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          for var_name in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD GOOGLE_SERVICES_JSON; do
+          for var_name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD GOOGLE_SERVICES_JSON; do
             if [ -z "${!var_name:-}" ]; then
               echo "::error::Missing required GitHub Secret: ${var_name}. Configure it in Repository Settings -> Secrets and variables -> Actions. GOOGLE_SERVICES_JSON holds the Firebase Android config file (google-services.json) and is required for Firebase Cloud Messaging."
               exit 1
             fi
           done
 
-          case "${VITE_SUPABASE_URL}" in
-            https://*) ;;
-            *)
-              echo "::error::VITE_SUPABASE_URL must use https:// for production release builds."
-              exit 1
-              ;;
-          esac
-
-          case "${VITE_SUPABASE_URL}" in
-            *your-project-id*)
-              echo "::error::VITE_SUPABASE_URL appears to be a placeholder value."
-              exit 1
-              ;;
-          esac
+          node scripts/supabaseProjectConfig.mjs validate-env --require-https
 
           echo "All Supabase, Firebase and Android release signing secrets validated."
 
@@ -85,6 +72,7 @@ jobs:
           UPDATES_REPO: ${{ vars.OTA_UPDATES_REPO || '' }}
           OTA_UPDATES_DEPLOY_TOKEN: ${{ secrets.OTA_UPDATES_DEPLOY_TOKEN }}
           PUBLISH_RELEASE: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true)) && 'true' || 'false' }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
           REPO_OWNER: ${{ github.repository_owner }}
           REPO_NAME: ${{ github.event.repository.name }}
         run: |
@@ -111,7 +99,7 @@ jobs:
           node -e '
             const fs = require("fs");
             const v = JSON.parse(fs.readFileSync("version.json", "utf8"));
-            const channel = "${{ inputs.channel }}" || v.channel || "production";
+            const channel = (process.env.INPUT_CHANNEL || "").trim() || v.channel || "production";
             const out = process.env.GITHUB_OUTPUT;
             fs.appendFileSync(out, `app_version=${v.appVersion}\n`);
             fs.appendFileSync(out, `build_number=${v.buildNumber}\n`);
@@ -120,24 +108,24 @@ jobs:
           '
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
       - name: Setup JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: 'temurin'
           java-version: '21'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
           accept-android-sdk-licenses: true
 
       - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       - name: Write google-services.json from secret
         env:
@@ -190,10 +178,11 @@ jobs:
               ;;
           esac
           bun run build
-          if grep -rnE "xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY|BREVO_API_KEY|RESEND_API_KEY|ACCOUNT_DELETION_OTP_SECRET|PUSH_WEBHOOK_SECRET|BACKGROUND_JOBS_SECRET|FIREBASE_SERVICE_ACCOUNT|xkeysib-" dist; then
-            echo "::error::Forbidden dev/XR module or secret pattern detected in release dist/"
+          if grep -rnE "mmwfbktpxvbruaoibjbw|xrblocks|@dimforge/rapier|CatScene|SERVICE_ROLE_KEY|BEGIN PRIVATE KEY|BREVO_API_KEY|RESEND_API_KEY|ACCOUNT_DELETION_OTP_SECRET|PUSH_WEBHOOK_SECRET|BACKGROUND_JOBS_SECRET|FIREBASE_SERVICE_ACCOUNT|xkeysib-" dist; then
+            echo "::error::Forbidden dev/XR module, legacy Supabase ref, or secret pattern detected in release dist/"
             exit 1
           fi
+          node scripts/supabaseProjectConfig.mjs verify-dist dist/assets
           if ! grep -rqF "${VITE_UPDATES_BASE_URL}" dist/assets; then
             echo "::error::VITE_UPDATES_BASE_URL was not embedded into release dist/assets."
             exit 1
@@ -202,15 +191,38 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Decode release keystore to temporary directory
+      - name: Decode release keystore and verify its certificate
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_SHA256: f93b6d4054ced2a1165499dd657c01d1eb8bb03c711eae709a7317e24f5d33f9
+          KEYSTORE_PATH: ${{ runner.temp }}/meow-release.jks
+        shell: bash
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "${{ runner.temp }}/meow-release.jks"
-          if [ ! -s "${{ runner.temp }}/meow-release.jks" ]; then
+          set -u
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
             echo "::error::Decoded keystore file is empty. Check ANDROID_KEYSTORE_BASE64."
             exit 1
           fi
+          CERT_SHA256="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "${ANDROID_KEYSTORE_PASSWORD:-}" -alias "${ANDROID_KEY_ALIAS:-}" 2>/dev/null | awk '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')" || CERT_SHA256=""
+          if [ -z "$CERT_SHA256" ]; then
+            echo "::error::RESULT=STORE_OR_ALIAS_ERROR (cannot open release keystore or alias not found)"
+            exit 1
+          fi
+          if [ "${ANDROID_KEY_PASSWORD:-}" != "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+            echo "::error::RESULT=KEY_PASSWORD_MISMATCH (PKCS12 needs key password = store password)"
+            exit 1
+          fi
+          echo "KEYSTORE_CERT_SHA256=$CERT_SHA256"
+          if [ "$CERT_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::RESULT=NO_MATCH (release keystore certificate does not match expected app certificate)"
+            exit 1
+          fi
+          echo "RESULT=MATCH (release keystore certificate verified)"
 
       - name: Build signed Release APK and AAB
         working-directory: android
@@ -225,14 +237,95 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
 
-      - name: Clean up temporary release keystore
+      - name: Verify Release APK package, version, signature, Supabase ref and Firebase config
+        env:
+          EXPECTED_SHA256: f93b6d4054ced2a1165499dd657c01d1eb8bb03c711eae709a7317e24f5d33f9
+          EXPECTED_PACKAGE: com.meow.app
+          EXPECTED_VERSION_NAME: ${{ steps.meta.outputs.app_version }}
+          EXPECTED_VERSION_CODE: ${{ steps.meta.outputs.build_number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Expected release APK not found at $APK"
+            exit 1
+          fi
+          APKSIGNER="$(ls "${ANDROID_HOME}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
+          AAPT="$(ls "${ANDROID_HOME}"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$APKSIGNER" ] || [ -z "$AAPT" ]; then
+            echo "::error::apksigner/aapt not found under ANDROID_HOME=$ANDROID_HOME"
+            exit 1
+          fi
+          CERT_SHA256="$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null | awk -F': ' '/certificate SHA-256 digest/{print $NF; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')" || CERT_SHA256=""
+          echo "APK_CERT_SHA256=$CERT_SHA256"
+          echo "EXPECTED_SHA256=$EXPECTED_SHA256"
+          if [ "$CERT_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::RESULT=NO_MATCH (release APK signature does not match expected certificate)"
+            exit 1
+          fi
+          BADGING="$("$AAPT" dump badging "$APK" 2>/dev/null | head -1)"
+          PKG_LINE="$(printf '%s' "$BADGING" | grep -oE "name='[^']+' versionCode='[^']+' versionName='[^']+'" || true)"
+          echo "PKG=$PKG_LINE"
+          printf '%s' "$PKG_LINE" | grep -q "name='${EXPECTED_PACKAGE}'" || { echo "::error::Package mismatch (want ${EXPECTED_PACKAGE})"; exit 1; }
+          printf '%s' "$PKG_LINE" | grep -q "versionName='${EXPECTED_VERSION_NAME}'" || { echo "::error::versionName mismatch (want ${EXPECTED_VERSION_NAME})"; exit 1; }
+          printf '%s' "$PKG_LINE" | grep -q "versionCode='${EXPECTED_VERSION_CODE}'" || { echo "::error::versionCode mismatch (want ${EXPECTED_VERSION_CODE})"; exit 1; }
+          python3 - "$APK" <<'PY'
+          import re, sys, zipfile
+          apk = sys.argv[1]
+          expected = "xpqddjbccaqqygrmhkme"
+          blocked = ["mmwfbktpxvbruaoibjbw"]
+          found = set()
+          blocked_hit = set()
+          found_app_id = False
+          found_project = False
+          with zipfile.ZipFile(apk) as z:
+              names = z.namelist()
+              asset_files = [n for n in names if n.startswith("assets/public/assets/") and n.endswith((".js", ".mjs", ".html"))]
+              if not asset_files:
+                  print("::error::No bundled web assets found inside release APK (assets/public/assets/).")
+                  sys.exit(1)
+              for name in asset_files:
+                  low = z.read(name).decode("utf-8", "ignore").lower()
+                  for b in blocked:
+                      if b in low:
+                          blocked_hit.add(b)
+                  for m in re.findall(r"([a-z0-9-]+)\.supabase\.co", low):
+                      found.add(m)
+              required_files = [n for n in names if n.startswith("res/") and ("google" in n or "gms" in n)]
+              if required_files:
+                  found_app_id = True
+              for name in ["res/xml/google_app_id.xml", "res/values/values.xml", "res/values/strings.xml"]:
+                  if name in names:
+                      data = z.read(name).decode("utf-8", "ignore")
+                      if "google_app_id" in data:
+                          found_app_id = True
+                      if "meow-50b34" in data:
+                          found_project = True
+          if not found_project:
+              with open(apk, "rb") as f:
+                  if b"meow-50b34" in f.read():
+                      found_project = True
+          foreign = sorted(r for r in found if r != expected and r not in blocked)
+          if blocked_hit:
+              print(f"::error::BLOCKED legacy Supabase ref inside release APK: {','.join(sorted(blocked_hit))}")
+              sys.exit(1)
+          if expected not in found:
+              print(f"::error::Expected Supabase host {expected}.supabase.co missing inside release APK assets.")
+              sys.exit(1)
+          if foreign:
+              print(f"::error::Foreign Supabase ref(s) inside release APK: {','.join(foreign)}")
+              sys.exit(1)
+          if not (found_app_id and found_project):
+              print("::error::RESULT=FIREBASE_MISSING (google_app_id or meow-50b34 missing inside release APK)")
+              sys.exit(1)
+          print(f"RESULT=RELEASE_APK_VERIFIED ({expected}.supabase.co + meow-50b34 + cert SHA-256 matched)")
+          PY
+
+      - name: Clean up temporary release keystore and google-services.json
         if: always()
         run: |
           rm -f "${{ runner.temp }}/meow-release.jks" android/app/google-services.json
-
-      - name: Remove google-services.json from the workspace
-        if: always()
-        run: rm -f android/app/google-services.json
 
       - name: Prepare release artifacts and checksums
         id: pkg
@@ -264,7 +357,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Upload signed APK and AAB workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: meow-android-release-v${{ steps.meta.outputs.app_version }}-b${{ steps.meta.outputs.build_number }}
           path: release-out/
@@ -313,7 +406,7 @@ jobs:
 
       - name: Upload apk-release.json metadata artifact
         if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: meow-apk-release-manifest-v${{ steps.meta.outputs.app_version }}-b${{ steps.meta.outputs.build_number }}
           path: gh-pages-apk/updates/apk-release.json
