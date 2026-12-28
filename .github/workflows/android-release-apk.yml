@@ -234,6 +234,10 @@ jobs:
           MEOW_VERSION_CODE: ${{ steps.meta.outputs.build_number }}
           MEOW_VERSION_NAME: ${{ steps.meta.outputs.app_version }}
         run: |
+          if [ ! -s google-services.json ]; then
+            echo "::error::android/app/google-services.json is missing or empty before Release Gradle build."
+            exit 1
+          fi
           chmod +x gradlew
           ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
 
@@ -253,6 +257,7 @@ jobs:
           fi
           APKSIGNER="$(ls "${ANDROID_HOME}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
           AAPT="$(ls "${ANDROID_HOME}"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1)"
+          AAPT2="$(ls "${ANDROID_HOME}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1 || true)"
           if [ -z "$APKSIGNER" ] || [ -z "$AAPT" ]; then
             echo "::error::apksigner/aapt not found under ANDROID_HOME=$ANDROID_HOME"
             exit 1
@@ -270,15 +275,23 @@ jobs:
           printf '%s' "$PKG_LINE" | grep -q "name='${EXPECTED_PACKAGE}'" || { echo "::error::Package mismatch (want ${EXPECTED_PACKAGE})"; exit 1; }
           printf '%s' "$PKG_LINE" | grep -q "versionName='${EXPECTED_VERSION_NAME}'" || { echo "::error::versionName mismatch (want ${EXPECTED_VERSION_NAME})"; exit 1; }
           printf '%s' "$PKG_LINE" | grep -q "versionCode='${EXPECTED_VERSION_CODE}'" || { echo "::error::versionCode mismatch (want ${EXPECTED_VERSION_CODE})"; exit 1; }
-          python3 - "$APK" <<'PY'
+          RES_DUMP_FILE="${RUNNER_TEMP}/meow-release-resources.txt"
+          trap 'rm -f "$RES_DUMP_FILE"' EXIT
+          if [ -n "$AAPT2" ] && "$AAPT2" dump resources "$APK" > "$RES_DUMP_FILE" 2>/dev/null; then
+            echo "RESOURCE_DUMP_TOOL=aapt2"
+          else
+            "$AAPT" dump --values resources "$APK" > "$RES_DUMP_FILE"
+            echo "RESOURCE_DUMP_TOOL=aapt"
+          fi
+
+          python3 - "$APK" "$RES_DUMP_FILE" <<'PY'
           import re, sys, zipfile
           apk = sys.argv[1]
+          res_dump_file = sys.argv[2]
           expected = "xpqddjbccaqqygrmhkme"
           blocked = ["mmwfbktpxvbruaoibjbw"]
           found = set()
           blocked_hit = set()
-          found_app_id = False
-          found_project = False
           with zipfile.ZipFile(apk) as z:
               names = z.namelist()
               asset_files = [n for n in names if n.startswith("assets/public/assets/") and n.endswith((".js", ".mjs", ".html"))]
@@ -290,22 +303,8 @@ jobs:
                   for b in blocked:
                       if b in low:
                           blocked_hit.add(b)
-                  for m in re.findall(r"([a-z0-9-]+)\.supabase\.co", low):
+                  for m in re.findall(r"([a-z0-9-]+)\\.supabase\\.co", low):
                       found.add(m)
-              required_files = [n for n in names if n.startswith("res/") and ("google" in n or "gms" in n)]
-              if required_files:
-                  found_app_id = True
-              for name in ["res/xml/google_app_id.xml", "res/values/values.xml", "res/values/strings.xml"]:
-                  if name in names:
-                      data = z.read(name).decode("utf-8", "ignore")
-                      if "google_app_id" in data:
-                          found_app_id = True
-                      if "meow-50b34" in data:
-                          found_project = True
-          if not found_project:
-              with open(apk, "rb") as f:
-                  if b"meow-50b34" in f.read():
-                      found_project = True
           foreign = sorted(r for r in found if r != expected and r not in blocked)
           if blocked_hit:
               print(f"::error::BLOCKED legacy Supabase ref inside release APK: {','.join(sorted(blocked_hit))}")
@@ -316,8 +315,43 @@ jobs:
           if foreign:
               print(f"::error::Foreign Supabase ref(s) inside release APK: {','.join(foreign)}")
               sys.exit(1)
-          if not (found_app_id and found_project):
-              print("::error::RESULT=FIREBASE_MISSING (google_app_id or meow-50b34 missing inside release APK)")
+          with open(res_dump_file, "r", encoding="utf-8", errors="ignore") as f:
+              res_lines = f.read().splitlines()
+
+          def find_string_resource(resource_name):
+              header_re = re.compile(rf"\\bstring/{re.escape(resource_name)}(?:\\s|:|$)")
+              value_re = re.compile(r'"([^"]+)"')
+              for idx, line in enumerate(res_lines):
+                  if not header_re.search(line):
+                      continue
+                  for candidate in res_lines[idx + 1 : idx + 6]:
+                      if re.match(r"^\\s*(?:resource\\s+0x|type\\s+)", candidate):
+                          break
+                      match = value_re.search(candidate)
+                      if match:
+                          return match.group(1).strip()
+              return ""
+
+          google_app_id = find_string_resource("google_app_id")
+          project_id = find_string_resource("project_id")
+          sender_id = find_string_resource("gcm_defaultSenderId")
+          found_app_id = bool(google_app_id)
+          found_project = project_id == "meow-50b34"
+          found_sender_id = bool(re.match(r"^\\d+$", sender_id))
+
+          print(f"FIREBASE_GOOGLE_APP_ID_FOUND={'yes' if found_app_id else 'no'}")
+          print(f"FIREBASE_PROJECT_MEOW_50B34_FOUND={'yes' if found_project else 'no'}")
+          print(f"FIREBASE_SENDER_ID_FOUND={'yes' if found_sender_id else 'no'}")
+
+          if not (found_app_id and found_project and found_sender_id):
+              missing = []
+              if not found_app_id:
+                  missing.append("string/google_app_id")
+              if not found_project:
+                  missing.append("string/project_id=meow-50b34")
+              if not found_sender_id:
+                  missing.append("string/gcm_defaultSenderId")
+              print(f"::error::RESULT=FIREBASE_MISSING (missing from compiled resources.arsc: {', '.join(missing)})")
               sys.exit(1)
           print(f"RESULT=RELEASE_APK_VERIFIED ({expected}.supabase.co + meow-50b34 + cert SHA-256 matched)")
           PY
