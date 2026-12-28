@@ -313,7 +313,7 @@ jobs:
                   for b in blocked:
                       if b in low:
                           blocked_hit.add(b)
-                  for m in re.findall(r"([a-z0-9-]+)\\.supabase\\.co", low):
+                  for m in re.findall(r"([a-z0-9-]+)\.supabase\.co", low):
                       found.add(m)
           foreign = sorted(r for r in found if r != expected and r not in blocked)
           if blocked_hit:
