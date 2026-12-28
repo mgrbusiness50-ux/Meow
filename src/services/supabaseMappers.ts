@@ -42,6 +42,7 @@ import {
   resolveVaccinationStatusId,
 } from './foundationLookupService.ts';
 import { isValidUuid } from '../utils/uuid.ts';
+import { resolveLocationLineage } from '../data/egyptLocations.ts';
 
 // ============================================================================
 // DATABASE ROW TYPES (P1–P4 Clean-Start Domain Schema)
@@ -476,7 +477,33 @@ export function mapDbProfileToUserProfile(
   authEmail?: string | null
 ): UserProfile {
   const showPhone = resolveShowPhoneFlag(profile);
-  const resolvedCity = profile.city_label || profile.city || '';
+  const resolvedCityLabel = profile.city_label || profile.city || '';
+  const hasGeoInput = Boolean(
+    resolvedCityLabel ||
+      profile.area_label ||
+      profile.governorate ||
+      profile.markaz ||
+      profile.village ||
+      profile.governorate_id ||
+      profile.markaz_id ||
+      profile.city_id ||
+      profile.village_id ||
+      profile.location_id
+  );
+  const lineage = hasGeoInput
+    ? resolveLocationLineage({
+        governorateId: profile.governorate_id || undefined,
+        markazId: profile.markaz_id || undefined,
+        cityId: profile.city_id || undefined,
+        villageId: profile.village_id || undefined,
+        locationId: profile.location_id || undefined,
+        governorate: profile.governorate || undefined,
+        markaz: profile.markaz || undefined,
+        city: resolvedCityLabel || undefined,
+        area: profile.area_label || undefined,
+        village: profile.village || undefined,
+      })
+    : null;
   const resolvedNotifications =
     typeof privateDetails?.notifications_enabled === 'boolean'
       ? privateDetails.notifications_enabled
@@ -489,15 +516,15 @@ export function mapDbProfileToUserProfile(
     email: (authEmail || '').trim(),
     phone: privateDetails?.phone || '',
     gender: profile.gender || undefined,
-    city: resolvedCity,
-    governorate: profile.governorate || undefined,
-    markaz: profile.markaz || undefined,
-    village: profile.village || undefined,
-    locationId: profile.location_id || undefined,
-    governorateId: profile.governorate_id || undefined,
-    markazId: profile.markaz_id || undefined,
-    cityId: profile.city_id || undefined,
-    villageId: profile.village_id || undefined,
+    city: resolvedCityLabel || lineage?.city?.name || '',
+    governorate: profile.governorate || lineage?.governorate?.name || undefined,
+    markaz: profile.markaz || lineage?.markaz?.name || undefined,
+    village: profile.village || lineage?.village?.name || undefined,
+    locationId: profile.location_id || lineage?.deepest?.id || undefined,
+    governorateId: profile.governorate_id || lineage?.governorate?.id || undefined,
+    markazId: profile.markaz_id || lineage?.markaz?.id || undefined,
+    cityId: profile.city_id || lineage?.city?.id || undefined,
+    villageId: profile.village_id || lineage?.village?.id || undefined,
     lat: profile.lat ?? undefined,
     lng: profile.lng ?? undefined,
     // Derived in-memory strictly from canonical show_phone_in_profile (never persisted separately).
@@ -539,13 +566,13 @@ export function mapUserProfileToDbUpsert(
       gender: user.gender || null,
       area_label: user.markaz || user.village || '',
       city_label: user.city || user.governorate || '',
-      location_id: user.locationId || null,
-      governorate_id: user.governorateId || null,
-      markaz_id: user.markazId || null,
-      city_id: user.cityId || null,
-      village_id: user.villageId || null,
-      lat: typeof user.lat === 'number' ? user.lat : null,
-      lng: typeof user.lng === 'number' ? user.lng : null,
+      location_id: nullableUuid(user.locationId),
+      governorate_id: nullableUuid(user.governorateId),
+      markaz_id: nullableUuid(user.markazId),
+      city_id: nullableUuid(user.cityId),
+      village_id: nullableUuid(user.villageId),
+      lat: typeof user.lat === 'number' && Number.isFinite(user.lat) ? user.lat : null,
+      lng: typeof user.lng === 'number' && Number.isFinite(user.lng) ? user.lng : null,
       show_phone_in_profile: showPhone,
     },
     privateDetails: {

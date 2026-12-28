@@ -759,6 +759,18 @@ function mapDatabaseErrorToArabic(error: unknown, fallbackMessage: string): stri
     return 'تعارض في إعدادات خصوصية رقم الهاتف. يرجى إعادة المحاولة.';
   }
 
+  if (rawMessage.includes('profiles_avatar_url_chk')) {
+    return 'رابط صورة البروفايل غير صالح للحفظ في قاعدة البيانات.';
+  }
+
+  if (code === '22p02' || rawMessage.includes('invalid input syntax for type uuid')) {
+    return 'تنسيق بعض بيانات الموقع أو المعرّفات غير متوافق مع قاعدة البيانات. يرجى المحاولة مرة أخرى.';
+  }
+
+  if (code === '23514' || rawMessage.includes('violates check constraint')) {
+    return 'بعض البيانات المدخلة لا تطابق القيود المطلوبة في قاعدة البيانات. راجع الاسم ورقم الهاتف وحاول مجددًا.';
+  }
+
   if (code === '23503' || rawMessage.includes('foreign key constraint')) {
     return 'تعذر ربط تفاصيل الحساب لأن سجل الملف الشخصي غير مكتمل بعد. يرجى تحديث الصفحة أو إعادة تسجيل الدخول.';
   }

@@ -960,6 +960,9 @@ class AppStateManager {
 
       const raw = localStorage.getItem('meow_accounts_v1');
       const accounts = raw ? (JSON.parse(raw) as Record<string, Partial<UserProfile>>) : {};
+      if (this.supabaseAuthUserId) {
+        accounts[this.supabaseAuthUserId] = profileSnapshot;
+      }
       if (this.authenticatedGoogleAccount?.uid) {
         accounts[this.authenticatedGoogleAccount.uid] = profileSnapshot;
       }
@@ -1450,7 +1453,7 @@ class AppStateManager {
     if (
       event === 'TOKEN_REFRESHED' &&
       this.loadedSupabaseUserId === userId &&
-      this.supabaseAccountBundle?.exists
+      this.supabaseAccountBundle !== null
     ) {
       this.isSupabaseAuthReady = true;
       this.isSupabaseProfileLoading = false;
@@ -1776,10 +1779,41 @@ class AppStateManager {
       ? (profile.name || '').trim()
       : sanitizeOAuthDisplayName(profile.name, profile.email || sessionUser?.email, sessionUser);
 
+    let restoredVillage: Partial<UserProfile> | null = null;
+    if (this.canPersistLocalStorage() && typeof localStorage !== 'undefined') {
+      try {
+        const rawAccounts = localStorage.getItem('meow_accounts_v1');
+        if (rawAccounts) {
+          const accounts = JSON.parse(rawAccounts) as Record<string, Partial<UserProfile>>;
+          const cachedForUser = accounts[profile.id];
+          if (
+            cachedForUser &&
+            cachedForUser.city &&
+            cachedForUser.city === profile.city &&
+            (!cachedForUser.governorate ||
+              !profile.governorate ||
+              cachedForUser.governorate === profile.governorate)
+          ) {
+            restoredVillage = cachedForUser;
+          }
+        }
+      } catch {
+        // Ignore cache read error
+      }
+    }
+
     this.user = {
       ...profile,
       name: resolvedProfileName,
       avatar: runtimeAvatar,
+      governorate: profile.governorate || restoredVillage?.governorate,
+      markaz: profile.markaz || restoredVillage?.markaz,
+      village: profile.village || restoredVillage?.village,
+      governorateId: profile.governorateId || restoredVillage?.governorateId,
+      markazId: profile.markazId || restoredVillage?.markazId,
+      cityId: profile.cityId || restoredVillage?.cityId,
+      villageId: profile.villageId || restoredVillage?.villageId,
+      locationId: profile.locationId || restoredVillage?.locationId,
       showPhoneInProfile: showPhone,
       privacyMode: showPhone ? 'public' : 'private',
       showPhoneOnlyAfterApproval: showPhone,
@@ -4564,10 +4598,13 @@ class AppStateManager {
 
     if (!writeRes || !writeRes.success) {
       const isOfflineErr = isNetworkOrOfflineError(writeRes?.errorMessage);
+      const wasOffline = this.isOfflineState;
       if (isOfflineErr) {
         this.isOfflineState = true;
       }
-      this.notify();
+      if (isOfflineErr && !wasOffline) {
+        this.notify();
+      }
       return {
         success: false,
         errorMessage: isOfflineErr
@@ -4580,6 +4617,16 @@ class AppStateManager {
     const hydratedProfile = writeRes.bundle?.profile;
     this.user = {
       ...(hydratedProfile || resolved.profile),
+      governorate: hydratedProfile?.governorate || resolved.profile.governorate,
+      markaz: hydratedProfile?.markaz || resolved.profile.markaz,
+      village: hydratedProfile?.village || resolved.profile.village,
+      governorateId: hydratedProfile?.governorateId || resolved.profile.governorateId,
+      markazId: hydratedProfile?.markazId || resolved.profile.markazId,
+      cityId: hydratedProfile?.cityId || resolved.profile.cityId,
+      villageId: hydratedProfile?.villageId || resolved.profile.villageId,
+      locationId: hydratedProfile?.locationId || resolved.profile.locationId,
+      lat: hydratedProfile?.lat ?? resolved.profile.lat,
+      lng: hydratedProfile?.lng ?? resolved.profile.lng,
       avatar:
         this.rawSupabaseAvatarUrl ||
         hydratedProfile?.avatar ||
@@ -8680,6 +8727,16 @@ class AppStateManager {
     const hydratedProfile = writeRes.bundle?.profile;
     this.user = {
       ...(hydratedProfile || resolved.profile),
+      governorate: hydratedProfile?.governorate || resolved.profile.governorate,
+      markaz: hydratedProfile?.markaz || resolved.profile.markaz,
+      village: hydratedProfile?.village || resolved.profile.village,
+      governorateId: hydratedProfile?.governorateId || resolved.profile.governorateId,
+      markazId: hydratedProfile?.markazId || resolved.profile.markazId,
+      cityId: hydratedProfile?.cityId || resolved.profile.cityId,
+      villageId: hydratedProfile?.villageId || resolved.profile.villageId,
+      locationId: hydratedProfile?.locationId || resolved.profile.locationId,
+      lat: hydratedProfile?.lat ?? resolved.profile.lat,
+      lng: hydratedProfile?.lng ?? resolved.profile.lng,
       avatar:
         this.rawSupabaseAvatarUrl ||
         hydratedProfile?.avatar ||

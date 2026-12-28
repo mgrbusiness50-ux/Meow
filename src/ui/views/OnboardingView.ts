@@ -101,6 +101,7 @@ let isUpdatingPassword = false;
 let authErrorMessage = '';
 let authSuccessMessage = '';
 let isSavingOwnerDetails = false;
+let onboardingOwnerErrorMessage = '';
 let isCompletingOnboarding = false;
 let hasSavedOnboardingPet = false;
 let hasPetErrorMessage = '';
@@ -562,6 +563,7 @@ function resetTransientFormState(): void {
   onboardingOwnerFormState.cityId = '';
   onboardingOwnerFormState.villageId = '';
   isSavingOwnerDetails = false;
+  onboardingOwnerErrorMessage = '';
   isCompletingOnboarding = false;
   hasSavedOnboardingPet = false;
   hasPetErrorMessage = '';
@@ -676,6 +678,9 @@ export function renderOnboardingView(): string {
       } else if (step === 'pet_details') {
         restoreOnboardingPetDraft();
       }
+    }
+    if (step !== 'owner_details') {
+      onboardingOwnerErrorMessage = '';
     }
     if (step !== 'pet_details') {
       hasSavedOnboardingPet = false;
@@ -1774,18 +1779,23 @@ function renderOwnerDetailsFormContent(
           <!-- Validation Alert -->
           <div
             id="owner-form-error"
-            class="hidden rounded-2xl border border-rose-300 bg-rose-50 px-3.5 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-bold text-rose-700 leading-relaxed"
+            class="${mode === 'onboarding' && onboardingOwnerErrorMessage ? '' : 'hidden '}rounded-2xl border border-rose-300 bg-rose-50 px-3.5 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-bold text-rose-700 leading-relaxed"
             role="alert"
-          ></div>
+          >${mode === 'onboarding' ? escapeHtml(onboardingOwnerErrorMessage) : ''}</div>
 
           <!-- CTA Button -->
           <div class="pt-2 sm:pt-4">
             <button
               id="btn-owner-submit"
               type="submit"
-              class="w-full h-[54px] sm:h-16 px-6 text-white bg-[#e67e22] hover:bg-[#ea580c] rounded-[22px] sm:rounded-[28px] font-extrabold text-xl sm:text-2xl shadow-md hover:shadow-lg active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer font-baloo"
+              ${mode === 'onboarding' && isSavingOwnerDetails ? 'disabled' : ''}
+              class="w-full h-[54px] sm:h-16 px-6 text-white bg-[#e67e22] hover:bg-[#ea580c] rounded-[22px] sm:rounded-[28px] font-extrabold text-xl sm:text-2xl shadow-md hover:shadow-lg active:scale-[0.98] transition-all flex items-center justify-center gap-2 font-baloo ${
+                mode === 'onboarding' && isSavingOwnerDetails
+                  ? 'opacity-70 cursor-wait'
+                  : 'cursor-pointer'
+              }"
             >
-              <span>${submitLabel}</span>
+              <span>${mode === 'onboarding' && isSavingOwnerDetails ? 'بنحفظ البيانات...' : submitLabel}</span>
             </button>
           </div>
 
@@ -3152,6 +3162,9 @@ function attachOwnerDetailsFormEvents(
       if (name.length < 2) {
         errors.push('• اكتب الاسم بالكامل (حرفين على الأقل).');
         ownerNameInput?.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
+      } else if (name.length > 120) {
+        errors.push('• الاسم طويل جدًا (الحد الأقصى 120 حرفًا).');
+        ownerNameInput?.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
       }
       if (!phoneCheck.isValid) {
         errors.push(`• ${phoneCheck.error || 'رقم الموبايل المصري مش مظبوط.'}`);
@@ -3193,6 +3206,9 @@ function attachOwnerDetailsFormEvents(
         return;
       }
 
+      if (shouldPersistOnboardingDraft) {
+        onboardingOwnerErrorMessage = '';
+      }
       if (ownerFormError) {
         ownerFormError.innerHTML = '';
         ownerFormError.classList.add('hidden');
@@ -3203,13 +3219,28 @@ function attachOwnerDetailsFormEvents(
       const cityNode = getGeoNodeById(cityIdVal);
       const villageNode = getGeoNodeById(villageIdVal);
 
-      const originalLabel = ownerSubmitBtn?.innerHTML || '';
+      const originalLabel =
+        ownerSubmitBtn?.innerHTML ||
+        `<span>${shouldPersistOnboardingDraft ? 'اشطا' : 'حفظ التعديلات'}</span>`;
       isSavingOwnerDetails = true;
       if (ownerSubmitBtn) {
         ownerSubmitBtn.disabled = true;
         ownerSubmitBtn.classList.add('opacity-70', 'cursor-wait');
+        ownerSubmitBtn.classList.remove('cursor-pointer');
         ownerSubmitBtn.innerHTML = '<span>بنحفظ البيانات...</span>';
       }
+
+      const showLiveOwnerError = (msg: string) => {
+        if (shouldPersistOnboardingDraft) {
+          onboardingOwnerErrorMessage = msg;
+        }
+        const liveErrorEl = document.getElementById('owner-form-error');
+        if (liveErrorEl) {
+          liveErrorEl.textContent = msg;
+          liveErrorEl.classList.remove('hidden');
+          liveErrorEl.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        }
+      };
 
       try {
         const result = await onValidSubmit({
@@ -3229,24 +3260,22 @@ function attachOwnerDetailsFormEvents(
         });
 
         if (result && !result.success) {
-          if (ownerFormError) {
-            ownerFormError.textContent =
-              result.errorMessage || 'ماقدرناش نحفظ البيانات. جرب تاني.';
-            ownerFormError.classList.remove('hidden');
-            ownerFormError.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          }
+          showLiveOwnerError(
+            result.errorMessage || 'ماقدرناش نحفظ البيانات. جرب تاني.'
+          );
+        } else if (shouldPersistOnboardingDraft) {
+          onboardingOwnerErrorMessage = '';
         }
       } catch {
-        if (ownerFormError) {
-          ownerFormError.textContent = 'حصل خطأ وقت حفظ البيانات. جرب تاني.';
-          ownerFormError.classList.remove('hidden');
-        }
+        showLiveOwnerError('حصل خطأ وقت حفظ البيانات. جرب تاني.');
       } finally {
         isSavingOwnerDetails = false;
-        if (ownerSubmitBtn) {
-          ownerSubmitBtn.disabled = false;
-          ownerSubmitBtn.classList.remove('opacity-70', 'cursor-wait');
-          if (originalLabel) ownerSubmitBtn.innerHTML = originalLabel;
+        const liveSubmitBtn = document.getElementById('btn-owner-submit') as HTMLButtonElement | null;
+        if (liveSubmitBtn) {
+          liveSubmitBtn.disabled = false;
+          liveSubmitBtn.classList.remove('opacity-70', 'cursor-wait');
+          liveSubmitBtn.classList.add('cursor-pointer');
+          if (originalLabel) liveSubmitBtn.innerHTML = originalLabel;
         }
       }
     });
