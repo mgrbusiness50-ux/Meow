@@ -249,6 +249,14 @@ jobs:
           fi
           echo "Pre-build check passed: android/app/google-services.json is present and valid for meow-50b34/com.meow.app (content not printed)."
           chmod +x gradlew
+          # Run the Google Services processor first and verify its generated resources.
+          ./gradlew :app:processReleaseGoogleServices --no-daemon
+          FIREBASE_VALUES="app/build/generated/res/google-services/release/values/values.xml"
+          if [ ! -s "$FIREBASE_VALUES" ] || ! grep -q 'name="google_app_id"' "$FIREBASE_VALUES" || ! grep -q 'name="project_id"' "$FIREBASE_VALUES" || ! grep -q 'name="gcm_defaultSenderId"' "$FIREBASE_VALUES" || ! grep -q 'meow-50b34' "$FIREBASE_VALUES"; then
+            echo "::error::Firebase generated values are incomplete for meow-50b34/com.meow.app."
+            exit 1
+          fi
+          echo "Firebase generated resources verified before APK packaging."
           ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
 
       - name: Verify Release APK package, version, signature, Supabase ref and Firebase config
