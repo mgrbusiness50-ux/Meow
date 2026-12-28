@@ -28,7 +28,7 @@ on:
       publish_github_release:
         description: 'Publish GitHub Release and update apk-release.json on gh-pages'
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:
@@ -71,7 +71,7 @@ jobs:
           PUBLISH_TARGET: ${{ vars.OTA_PUBLISH_TARGET || 'gh_pages' }}
           UPDATES_REPO: ${{ vars.OTA_UPDATES_REPO || '' }}
           OTA_UPDATES_DEPLOY_TOKEN: ${{ secrets.OTA_UPDATES_DEPLOY_TOKEN }}
-          PUBLISH_RELEASE: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true)) && 'true' || 'false' }}
+          PUBLISH_RELEASE: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true) && 'true' || 'false' }}
           INPUT_CHANNEL: ${{ inputs.channel }}
           REPO_OWNER: ${{ github.repository_owner }}
           REPO_NAME: ${{ github.event.repository.name }}
@@ -417,7 +417,7 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release
-        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.pkg.outputs.release_tag }}
@@ -427,7 +427,7 @@ jobs:
           files: release-out/*
 
       - name: Prepare apk-release.json metadata artifact
-        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true
         env:
           APP_VERSION: ${{ steps.meta.outputs.app_version }}
           BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
@@ -457,7 +457,7 @@ jobs:
           '
 
       - name: Upload apk-release.json metadata artifact
-        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: meow-apk-release-manifest-v${{ steps.meta.outputs.app_version }}-b${{ steps.meta.outputs.build_number }}
@@ -465,7 +465,7 @@ jobs:
           retention-days: 90
 
       - name: Publish apk-release.json to external public GitHub Pages repo
-        if: (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true)) && vars.OTA_PUBLISH_TARGET == 'external_github_pages' && vars.OTA_UPDATES_REPO != ''
+        if: (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true) && vars.OTA_PUBLISH_TARGET == 'external_github_pages' && vars.OTA_UPDATES_REPO != ''
         uses: peaceiris/actions-gh-pages@4f9cc6602d3f66b9c108549d475ec49e8ef4d45e # v4.0.0
         with:
           personal_token: ${{ secrets.OTA_UPDATES_DEPLOY_TOKEN }}
@@ -476,7 +476,7 @@ jobs:
           commit_message: "chore(release): update apk-release.json for v${{ steps.meta.outputs.app_version }} (build ${{ steps.meta.outputs.build_number }})"
 
       - name: Publish apk-release.json to same-repo gh-pages branch
-        if: (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true)) && vars.OTA_PUBLISH_TARGET != 'external_github_pages' && vars.OTA_PUBLISH_TARGET != 'disabled' && vars.OTA_PUBLISH_TARGET != 'none'
+        if: (github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true) && vars.OTA_PUBLISH_TARGET != 'external_github_pages' && vars.OTA_PUBLISH_TARGET != 'disabled' && vars.OTA_PUBLISH_TARGET != 'none'
         uses: peaceiris/actions-gh-pages@4f9cc6602d3f66b9c108549d475ec49e8ef4d45e # v4.0.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
