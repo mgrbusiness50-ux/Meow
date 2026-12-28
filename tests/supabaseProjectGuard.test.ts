@@ -244,6 +244,15 @@ describe('Supabase project guard (xpqddjbccaqqygrmhkme enforcement)', () => {
 
       fs.writeFileSync(
         okFile,
+        'const a = "https://xpqddjbccaqqygrmhkme.supabase.co"; const p = "https://ci-placeholder.supabase.co"; const e = "https://example.supabase.co";'
+      );
+      const placeholderLeakRes = verifyAssetsSupabaseRefs(tmpDir);
+      expect(placeholderLeakRes.ok).toBe(false);
+      expect(placeholderLeakRes.code).toBe('foreign_ref_in_assets');
+      expect(placeholderLeakRes.foreignRefs).toEqual(['ci-placeholder', 'example']);
+
+      fs.writeFileSync(
+        okFile,
         `const a = "https://xpqddjbccaqqygrmhkme.supabase.co"; const k = "${FORBIDDEN_SECRET_KEY}";`
       );
       const secretRes = verifyAssetsSupabaseRefs(tmpDir);
@@ -252,6 +261,41 @@ describe('Supabase project guard (xpqddjbccaqqygrmhkme enforcement)', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('keeps placeholder *.supabase.co literals out of browser guard source while still classifying them', async () => {
+    const browserGuardSource = fs.readFileSync(
+      path.join(ROOT, 'src/config/supabaseProject.ts'),
+      'utf8'
+    );
+    expect(browserGuardSource).not.toContain('ci-placeholder.supabase.co');
+    expect(browserGuardSource).not.toContain('example.supabase.co');
+
+    const browserGuard = await import('../src/config/supabaseProject.ts');
+    expect(
+      browserGuard.validateSupabaseProjectConfig({
+        url: 'https://ci-placeholder.supabase.co',
+        anonKey: 'ci-placeholder-anon-key',
+        requireHttps: true,
+        allowPlaceholder: false,
+      }).code
+    ).toBe('placeholder_config');
+    expect(
+      browserGuard.validateSupabaseProjectConfig({
+        url: 'https://example.supabase.co',
+        anonKey: 'ci-placeholder-anon-key',
+        requireHttps: true,
+        allowPlaceholder: false,
+      }).code
+    ).toBe('placeholder_config');
+    expect(
+      browserGuard.validateSupabaseProjectConfig({
+        url: 'https://ci-placeholder.supabase.co',
+        anonKey: 'ci-placeholder-anon-key',
+        requireHttps: true,
+        allowPlaceholder: true,
+      }).ok
+    ).toBe(true);
   });
 
   it('wires Vite, GitHub workflows, pinned SHAs, OTA classification, and deploy_staging.sh consistently', () => {

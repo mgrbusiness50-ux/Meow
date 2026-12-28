@@ -13,9 +13,17 @@ export const BLOCKED_SUPABASE_REF_FINGERPRINTS = ['a188bd42'] as const;
 
 const PLACEHOLDER_URL_PATTERNS = [
   'your-project-id',
-  'ci-placeholder.supabase.co',
-  'example.supabase.co',
 ];
+
+/**
+ * One-way FNV-1a fingerprints of placeholder project refs so the browser
+ * bundle never embeds fake Supabase hostnames that fail strict APK checks.
+ */
+const PLACEHOLDER_REF_FINGERPRINTS = [
+  '584ea1ac',
+  'ae8bccb1',
+  '8bf23ea1',
+] as const;
 
 const PLACEHOLDER_KEY_PATTERNS = [
   'your-supabase-',
@@ -453,7 +461,15 @@ export function validateSupabaseProjectConfig(input?: {
   }
 
   const loweredUrl = rawUrl.toLowerCase();
-  const isUrlPlaceholder = PLACEHOLDER_URL_PATTERNS.some((p) => loweredUrl.includes(p));
+  const extractedPlaceholderRef = extractSupabaseProjectRef(rawUrl);
+  const isUrlPlaceholder =
+    PLACEHOLDER_URL_PATTERNS.some((p) => loweredUrl.includes(p)) ||
+    Boolean(
+      extractedPlaceholderRef &&
+        (PLACEHOLDER_REF_FINGERPRINTS as readonly string[]).includes(
+          fingerprintSupabaseRef(extractedPlaceholderRef)
+        )
+    );
 
   if (isUrlPlaceholder && !allowPlaceholder) {
     return {

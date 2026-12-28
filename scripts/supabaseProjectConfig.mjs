@@ -526,9 +526,7 @@ export function verifyAssetsSupabaseRefs(assetsDir, options = {}) {
 
   const foundRefs = Array.from(foundRefsSet).sort();
   const blockedRefs = Array.from(blockedRefsSet).sort();
-  const foreignRefs = foundRefs.filter(
-    (ref) => ref !== expectedRefLower && ref !== 'ci-placeholder' && ref !== 'example'
-  );
+  const foreignRefs = foundRefs.filter((ref) => ref !== expectedRefLower);
 
   if (secretKeyFound) {
     return {
