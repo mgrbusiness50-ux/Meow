@@ -1524,10 +1524,10 @@ describe('Phase 2 Hardening Verification', () => {
       'utf8'
     );
 
-    // Version parity without altering buildNumber
+    // Version metadata: app version stays stable while build number increments for updates.
     expect(pkg.version).toBe('1.2.2');
     expect(versionJson.appVersion).toBe('1.2.2');
-    expect(versionJson.buildNumber).toBe(5);
+    expect(versionJson.buildNumber).toBe(6);
     expect(androidAppGitignore).toContain('google-services.json');
 
     // Release workflow requires, validates package com.meow.app, and cleans up google-services.json without printing secrets
