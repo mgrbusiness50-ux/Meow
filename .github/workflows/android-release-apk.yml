@@ -47,6 +47,7 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID || secrets.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -62,7 +63,29 @@ jobs:
 
           node scripts/supabaseProjectConfig.mjs validate-env --require-https
 
-          echo "All Supabase, Firebase and Android release signing secrets validated."
+          node -e '
+            const raw = process.env.VITE_GOOGLE_WEB_CLIENT_ID || "";
+            if (!raw.trim()) {
+              console.error("::error::Missing required VITE_GOOGLE_WEB_CLIENT_ID (GitHub Variable or Secret). Set it to the Google OAuth Web Client ID configured in Supabase Google Provider.");
+              process.exit(1);
+            }
+            if (raw !== raw.trim()) {
+              console.error("::error::VITE_GOOGLE_WEB_CLIENT_ID contains leading or trailing whitespace.");
+              process.exit(1);
+            }
+            if (!/^[0-9]+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(raw)) {
+              console.error("::error::VITE_GOOGLE_WEB_CLIENT_ID has invalid format (expected <project-number>-<id>.apps.googleusercontent.com).");
+              process.exit(1);
+            }
+            const sandboxClientId = "1046564405239-1lhondopgtjle1tc0hg25sufrjvb4pe9.apps.googleusercontent.com";
+            if (raw === sandboxClientId) {
+              console.error("::error::VITE_GOOGLE_WEB_CLIENT_ID matches the unrelated preview sandbox OAuth client ID and cannot be used in Meow Release APK.");
+              process.exit(1);
+            }
+            console.log("VITE_GOOGLE_WEB_CLIENT_ID format validated (value not printed).");
+          '
+
+          echo "All Supabase, Google OAuth, Firebase and Android release signing secrets validated."
 
       - name: Read version metadata from version.json
         id: meta
@@ -183,6 +206,33 @@ jobs:
             exit 1
           fi
           node scripts/supabaseProjectConfig.mjs verify-dist dist/assets
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const clientId = process.env.VITE_GOOGLE_WEB_CLIENT_ID || "";
+            const sandboxClientId = "1046564405239-1lhondopgtjle1tc0hg25sufrjvb4pe9.apps.googleusercontent.com";
+            if (!clientId || clientId !== clientId.trim() || !/^[0-9]+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId) || clientId === sandboxClientId) {
+              console.error("::error::VITE_GOOGLE_WEB_CLIENT_ID is missing or invalid during release web bundle build.");
+              process.exit(1);
+            }
+            const files = fs.readdirSync("dist/assets").filter((f) => /\.(js|mjs|html)$/.test(f));
+            let embedded = false;
+            let sandboxHit = false;
+            for (const f of files) {
+              const content = fs.readFileSync(path.join("dist/assets", f), "utf8");
+              if (content.includes(clientId)) embedded = true;
+              if (content.includes(sandboxClientId)) sandboxHit = true;
+            }
+            if (sandboxHit) {
+              console.error("::error::Preview sandbox OAuth client ID leaked into release dist/assets.");
+              process.exit(1);
+            }
+            if (!embedded) {
+              console.error("::error::VITE_GOOGLE_WEB_CLIENT_ID was not embedded into release dist/assets.");
+              process.exit(1);
+            }
+            console.log("GOOGLE_WEB_CLIENT_ID_EMBEDDED_IN_DIST=yes");
+          '
           if ! grep -rqF "${VITE_UPDATES_BASE_URL}" dist/assets; then
             echo "::error::VITE_UPDATES_BASE_URL was not embedded into release dist/assets."
             exit 1
@@ -265,6 +315,7 @@ jobs:
           EXPECTED_PACKAGE: com.meow.app
           EXPECTED_VERSION_NAME: ${{ steps.meta.outputs.app_version }}
           EXPECTED_VERSION_CODE: ${{ steps.meta.outputs.build_number }}
+          EXPECTED_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID || secrets.VITE_GOOGLE_WEB_CLIENT_ID || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -303,13 +354,25 @@ jobs:
           fi
 
           python3 - "$APK" "$RES_DUMP_FILE" <<'PY'
-          import re, sys, zipfile
+          import os, re, sys, zipfile
           apk = sys.argv[1]
           res_dump_file = sys.argv[2]
           expected = "xpqddjbccaqqygrmhkme"
           blocked = ["mmwfbktpxvbruaoibjbw"]
+          expected_google_client_id = os.environ.get("EXPECTED_GOOGLE_WEB_CLIENT_ID", "")
+          sandbox_google_client_id = "1046564405239-1lhondopgtjle1tc0hg25sufrjvb4pe9.apps.googleusercontent.com"
+          if (
+              not expected_google_client_id
+              or expected_google_client_id != expected_google_client_id.strip()
+              or not re.match(r"^[0-9]+-[a-z0-9_-]+\.apps\.googleusercontent\.com$", expected_google_client_id)
+              or expected_google_client_id == sandbox_google_client_id
+          ):
+              print("::error::EXPECTED_GOOGLE_WEB_CLIENT_ID is missing or invalid during Release APK verification.")
+              sys.exit(1)
           found = set()
           blocked_hit = set()
+          google_client_embedded = False
+          sandbox_client_hit = False
           with zipfile.ZipFile(apk) as z:
               names = z.namelist()
               asset_files = [n for n in names if n.startswith("assets/public/assets/") and n.endswith((".js", ".mjs", ".html"))]
@@ -317,7 +380,12 @@ jobs:
                   print("::error::No bundled web assets found inside release APK (assets/public/assets/).")
                   sys.exit(1)
               for name in asset_files:
-                  low = z.read(name).decode("utf-8", "ignore").lower()
+                  text = z.read(name).decode("utf-8", "ignore")
+                  if expected_google_client_id in text:
+                      google_client_embedded = True
+                  if sandbox_google_client_id in text:
+                      sandbox_client_hit = True
+                  low = text.lower()
                   for b in blocked:
                       if b in low:
                           blocked_hit.add(b)
@@ -332,6 +400,13 @@ jobs:
               sys.exit(1)
           if foreign:
               print(f"::error::Foreign Supabase ref(s) inside release APK: {','.join(foreign)}")
+              sys.exit(1)
+          if sandbox_client_hit:
+              print("::error::Preview sandbox OAuth client ID leaked inside release APK assets.")
+              sys.exit(1)
+          print(f"GOOGLE_WEB_CLIENT_ID_EMBEDDED={'yes' if google_client_embedded else 'no'}")
+          if not google_client_embedded:
+              print("::error::Expected VITE_GOOGLE_WEB_CLIENT_ID missing inside release APK assets.")
               sys.exit(1)
           with open(res_dump_file, "r", encoding="utf-8", errors="ignore") as f:
               res_lines = f.read().splitlines()
@@ -371,7 +446,7 @@ jobs:
                   missing.append("string/gcm_defaultSenderId")
               print(f"::error::RESULT=FIREBASE_MISSING (missing from compiled resources.arsc: {', '.join(missing)})")
               sys.exit(1)
-          print(f"RESULT=RELEASE_APK_VERIFIED ({expected}.supabase.co + meow-50b34 + cert SHA-256 matched)")
+          print(f"RESULT=RELEASE_APK_VERIFIED ({expected}.supabase.co + meow-50b34 + Google Web Client ID + cert SHA-256 matched)")
           PY
 
       - name: Clean up temporary release keystore and google-services.json
