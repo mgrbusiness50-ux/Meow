@@ -91,7 +91,9 @@ android {
                 signingConfig signingConfigs.release
             }
             minifyEnabled true
-            shrinkResources true
+            // Preserve Firebase-generated resources (google_app_id, project_id, sender ID).
+            // Resource shrinking removed these despite keep.xml, breaking FCM in the APK.
+            shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
