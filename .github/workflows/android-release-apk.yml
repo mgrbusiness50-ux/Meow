@@ -337,13 +337,13 @@ jobs:
               res_lines = f.read().splitlines()
 
           def find_string_resource(resource_name):
-              header_re = re.compile(rf"\\bstring/{re.escape(resource_name)}(?:\\s|:|$)")
+              header_re = re.compile(rf"\bstring/{re.escape(resource_name)}(?:\s|:|$)")
               value_re = re.compile(r'"([^"]+)"')
               for idx, line in enumerate(res_lines):
                   if not header_re.search(line):
                       continue
                   for candidate in res_lines[idx + 1 : idx + 6]:
-                      if re.match(r"^\\s*(?:resource\\s+0x|type\\s+)", candidate):
+                      if re.match(r"^\s*(?:resource\s+0x|type\s+)", candidate):
                           break
                       match = value_re.search(candidate)
                       if match:
@@ -355,7 +355,7 @@ jobs:
           sender_id = find_string_resource("gcm_defaultSenderId")
           found_app_id = bool(google_app_id)
           found_project = project_id == "meow-50b34"
-          found_sender_id = bool(re.match(r"^\\d+$", sender_id))
+          found_sender_id = bool(re.match(r"^\d+$", sender_id))
 
           print(f"FIREBASE_GOOGLE_APP_ID_FOUND={'yes' if found_app_id else 'no'}")
           print(f"FIREBASE_PROJECT_MEOW_50B34_FOUND={'yes' if found_project else 'no'}")
