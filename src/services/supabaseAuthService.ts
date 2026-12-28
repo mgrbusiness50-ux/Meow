@@ -3,6 +3,7 @@ import * as CapacitorCore from '@capacitor/core';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient.ts';
+import { extractSupabaseProjectRef } from '../config/supabaseProject.ts';
 import {
   DbProfileRow,
   DbUserPrivateDetailsRow,
@@ -57,24 +58,34 @@ function getGoogleWebClientId(): string {
 async function generateGoogleNoncePair(): Promise<{ rawNonce?: string; hashedNonce?: string }> {
   try {
     const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
-    if (!cryptoObj?.getRandomValues) {
+    if (!cryptoObj?.getRandomValues || !cryptoObj.subtle?.digest) {
       return {};
     }
     const bytes = new Uint8Array(24);
     cryptoObj.getRandomValues(bytes);
     const rawNonce = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    if (!cryptoObj.subtle?.digest) {
-      return { rawNonce };
-    }
     const encoded = new TextEncoder().encode(rawNonce);
     const digest = await cryptoObj.subtle.digest('SHA-256', encoded);
     const hashedNonce = Array.from(new Uint8Array(digest), (b) =>
       b.toString(16).padStart(2, '0')
     ).join('');
+    if (!rawNonce || !hashedNonce) {
+      return {};
+    }
     return { rawNonce, hashedNonce };
   } catch {
     return {};
   }
+}
+
+export interface SupabaseAuthDiagnostic {
+  operation: string;
+  category: string;
+  code: string;
+  name: string;
+  status: number | null;
+  targetRef: string | null;
+  onLine: boolean;
 }
 
 export interface SupabaseOAuthLaunchResult {
@@ -85,6 +96,7 @@ export interface SupabaseOAuthLaunchResult {
   method?: 'native_google_id_token' | 'oauth_browser';
   errorMessage?: string;
   errorCode?: string;
+  diagnostic?: SupabaseAuthDiagnostic;
 }
 
 export interface SupabaseAuthActionResult {
@@ -95,6 +107,7 @@ export interface SupabaseAuthActionResult {
   message?: string;
   errorMessage?: string;
   errorCode?: string;
+  diagnostic?: SupabaseAuthDiagnostic;
 }
 
 export interface SupabaseBasicResult {
@@ -102,6 +115,7 @@ export interface SupabaseBasicResult {
   message?: string;
   errorMessage?: string;
   errorCode?: string;
+  diagnostic?: SupabaseAuthDiagnostic;
 }
 
 export interface SupabaseSessionResult {
@@ -145,6 +159,7 @@ export interface SupabaseAuthCallbackResult {
   message?: string;
   errorMessage?: string;
   errorCode?: string;
+  diagnostic?: SupabaseAuthDiagnostic;
 }
 
 const PROFILE_SELECT_COLUMNS = [
@@ -254,11 +269,78 @@ function getAuthErrorCode(error: unknown): string {
   return '';
 }
 
-function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): {
+function getAuthErrorStatus(error: unknown): number | null {
+  if (typeof error === 'object' && error !== null && 'status' in error) {
+    const status = (error as { status?: unknown }).status;
+    if (typeof status === 'number' && Number.isFinite(status)) {
+      return status;
+    }
+  }
+  return null;
+}
+
+function getAuthErrorName(error: unknown): string {
+  if (error instanceof Error && error.name) {
+    return error.name.trim();
+  }
+  if (typeof error === 'object' && error !== null && 'name' in error) {
+    const name = (error as { name?: unknown }).name;
+    if (typeof name === 'string' && name.trim()) {
+      return name.trim();
+    }
+  }
+  return '';
+}
+
+function getConfiguredSupabaseTargetRef(): string | null {
+  const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : undefined;
+  const rawUrl = typeof env?.VITE_SUPABASE_URL === 'string' ? env.VITE_SUPABASE_URL.trim() : '';
+  if (!rawUrl) return null;
+  return extractSupabaseProjectRef(rawUrl) || 'invalid_url';
+}
+
+function isBrowserOnline(): boolean {
+  if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+    return navigator.onLine;
+  }
+  return true;
+}
+
+export function buildSafeAuthDiagnostic(
+  operation: string,
+  error: unknown,
+  code: string,
+  category: string
+): SupabaseAuthDiagnostic {
+  return {
+    operation,
+    category,
+    code,
+    name: getAuthErrorName(error) || 'Error',
+    status: getAuthErrorStatus(error),
+    targetRef: getConfiguredSupabaseTargetRef(),
+    onLine: isBrowserOnline(),
+  };
+}
+
+function logSafeAuthDiagnostic(diagnostic: SupabaseAuthDiagnostic): void {
+  // Strictly non-PII, non-secret metadata only (no email, password, tokens, keys, or raw URLs/messages)
+  console.warn('[Meow Auth Diag]', diagnostic);
+}
+
+export function mapSupabaseAuthErrorToArabic(
+  error: unknown,
+  fallbackMessage: string,
+  operation = 'auth'
+): {
   code: string;
   message: string;
+  category: string;
+  diagnostic: SupabaseAuthDiagnostic;
 } {
   const code = getAuthErrorCode(error).toLowerCase();
+  const status = getAuthErrorStatus(error);
+  const name = getAuthErrorName(error).toLowerCase();
   const rawMessage = (
     error instanceof Error
       ? error.message
@@ -267,25 +349,36 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
       : String(error || '')
   ).toLowerCase();
 
+  const finalize = (mappedCode: string, message: string, category: string) => {
+    const diagnostic = buildSafeAuthDiagnostic(operation, error, mappedCode, category);
+    return {
+      code: mappedCode,
+      message,
+      category,
+      diagnostic,
+    };
+  };
+
   if (
     code === 'invalid_credentials' ||
     rawMessage.includes('invalid login credentials')
   ) {
-    return {
-      code: code || 'invalid_credentials',
-      message: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
-    };
+    return finalize(
+      code || 'invalid_credentials',
+      'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+      'credentials'
+    );
   }
 
   if (
     code === 'email_not_confirmed' ||
     rawMessage.includes('email not confirmed')
   ) {
-    return {
-      code: code || 'email_not_confirmed',
-      message:
-        'لم يتم تأكيد البريد الإلكتروني بعد. يرجى فتح رسالة التفعيل في بريدك ثم إعادة المحاولة.',
-    };
+    return finalize(
+      code || 'email_not_confirmed',
+      'لم يتم تأكيد البريد الإلكتروني بعد. يرجى فتح رسالة التفعيل في بريدك ثم إعادة المحاولة.',
+      'email_confirmation'
+    );
   }
 
   if (
@@ -294,11 +387,11 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('user already registered') ||
     rawMessage.includes('already been registered')
   ) {
-    return {
-      code: code || 'user_already_exists',
-      message:
-        'هذا البريد الإلكتروني مسجل بالفعل. يمكنك تسجيل الدخول أو استخدام استعادة كلمة المرور.',
-    };
+    return finalize(
+      code || 'user_already_exists',
+      'هذا البريد الإلكتروني مسجل بالفعل. يمكنك تسجيل الدخول أو استخدام استعادة كلمة المرور.',
+      'account_exists'
+    );
   }
 
   if (
@@ -306,20 +399,22 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('password should be at least') ||
     rawMessage.includes('weak password')
   ) {
-    return {
-      code: code || 'weak_password',
-      message: 'كلمة المرور قصيرة أو ضعيفة. يجب أن تتكون من 6 أحرف على الأقل.',
-    };
+    return finalize(
+      code || 'weak_password',
+      'كلمة المرور قصيرة أو ضعيفة. يجب أن تتكون من 6 أحرف على الأقل.',
+      'validation'
+    );
   }
 
   if (
     code === 'same_password' ||
     rawMessage.includes('new password should be different')
   ) {
-    return {
-      code: code || 'same_password',
-      message: 'يجب اختيار كلمة مرور جديدة مختلفة عن كلمة المرور السابقة.',
-    };
+    return finalize(
+      code || 'same_password',
+      'يجب اختيار كلمة مرور جديدة مختلفة عن كلمة المرور السابقة.',
+      'validation'
+    );
   }
 
   if (
@@ -328,21 +423,22 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('unable to validate email') ||
     rawMessage.includes('invalid email')
   ) {
-    return {
-      code: code || 'invalid_email',
-      message: 'صيغة البريد الإلكتروني غير صحيحة. يرجى التحقق والمحاولة مجددًا.',
-    };
+    return finalize(
+      code || 'invalid_email',
+      'صيغة البريد الإلكتروني غير صحيحة. يرجى التحقق والمحاولة مجددًا.',
+      'validation'
+    );
   }
 
   if (
     code === 'over_email_send_rate_limit' ||
     rawMessage.includes('email rate limit exceeded')
   ) {
-    return {
-      code: 'over_email_send_rate_limit',
-      message:
-        'تم الوصول للحد الأقصى المؤقت لإرسال رسائل التفعيل في Supabase. يرجى الانتظار قليلًا أو التسجيل عبر Google.',
-    };
+    return finalize(
+      'over_email_send_rate_limit',
+      'تم الوصول للحد الأقصى المؤقت لإرسال رسائل التفعيل في Supabase. يرجى الانتظار قليلًا أو التسجيل عبر Google.',
+      'rate_limit'
+    );
   }
 
   if (
@@ -351,10 +447,11 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('too many requests') ||
     rawMessage.includes('security purposes')
   ) {
-    return {
-      code: code || 'over_request_rate_limit',
-      message: 'تم إرسال عدة طلبات خلال وقت قصير. يرجى الانتظار قليلًا ثم المحاولة مرة أخرى.',
-    };
+    return finalize(
+      code || 'over_request_rate_limit',
+      'تم إرسال عدة طلبات خلال وقت قصير. يرجى الانتظار قليلًا ثم المحاولة مرة أخرى.',
+      'rate_limit'
+    );
   }
 
   if (
@@ -365,10 +462,11 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('invalid token') ||
     rawMessage.includes('token has expired')
   ) {
-    return {
-      code: code || 'otp_expired',
-      message: 'انتهت صلاحية رمز التحقق أو الرابط. يرجى طلب رمز جديد.',
-    };
+    return finalize(
+      code || 'otp_expired',
+      'انتهت صلاحية رمز التحقق أو الرابط. يرجى طلب رمز جديد.',
+      'token_expired'
+    );
   }
 
   if (
@@ -376,17 +474,19 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('auth session missing') ||
     rawMessage.includes('session missing')
   ) {
-    return {
-      code: code || 'session_missing',
-      message: 'لا توجد جلسة نشطة حاليًا. يرجى تسجيل الدخول أو فتح رابط الاستعادة من جديد.',
-    };
+    return finalize(
+      code || 'session_missing',
+      'لا توجد جلسة نشطة حاليًا. يرجى تسجيل الدخول أو فتح رابط الاستعادة من جديد.',
+      'session'
+    );
   }
 
   if (code === 'signup_disabled' || rawMessage.includes('signups not allowed')) {
-    return {
-      code: code || 'signup_disabled',
-      message: 'تسجيل الحسابات الجديدة معطّل حاليًا في إعدادات المنصة.',
-    };
+    return finalize(
+      code || 'signup_disabled',
+      'تسجيل الحسابات الجديدة معطّل حاليًا في إعدادات المنصة.',
+      'config'
+    );
   }
 
   if (
@@ -396,10 +496,11 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('user cancelled') ||
     rawMessage.includes('user canceled')
   ) {
-    return {
-      code: 'oauth_cancelled',
-      message: 'تم إلغاء تسجيل الدخول عبر Google قبل إتمامه. يمكنك المحاولة مرة أخرى.',
-    };
+    return finalize(
+      'oauth_cancelled',
+      'تم إلغاء تسجيل الدخول عبر Google قبل إتمامه. يمكنك المحاولة مرة أخرى.',
+      'cancelled'
+    );
   }
 
   if (
@@ -407,22 +508,22 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('unsupported provider') ||
     rawMessage.includes('provider is not enabled')
   ) {
-    return {
-      code: 'provider_disabled',
-      message:
-        'تسجيل الدخول عبر Google غير مفعّل حاليًا في إعدادات Supabase. يرجى تفعيله من لوحة التحكم.',
-    };
+    return finalize(
+      'provider_disabled',
+      'تسجيل الدخول عبر Google غير مفعّل حاليًا في إعدادات Supabase. يرجى تفعيله من لوحة التحكم.',
+      'config'
+    );
   }
 
   if (
     rawMessage.includes('redirect') &&
     (rawMessage.includes('not allowed') || rawMessage.includes('mismatch') || rawMessage.includes('invalid'))
   ) {
-    return {
-      code: 'redirect_url_not_allowed',
-      message:
-        'رابط العودة بعد تسجيل الدخول غير مضاف في قائمة Redirect URLs المسموح بها في Supabase.',
-    };
+    return finalize(
+      'redirect_url_not_allowed',
+      'رابط العودة بعد تسجيل الدخول غير مضاف في قائمة Redirect URLs المسموح بها في Supabase.',
+      'config'
+    );
   }
 
   if (
@@ -431,21 +532,37 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('token not found') ||
     rawMessage.includes('otp expired')
   ) {
-    return {
-      code: 'otp_expired',
-      message: 'رمز التحقق غير صحيح أو منتهي الصلاحية. يرجى التأكد من الأرقام أو طلب رمز جديد.',
-    };
+    return finalize(
+      'otp_expired',
+      'رمز التحقق غير صحيح أو منتهي الصلاحية. يرجى التأكد من الأرقام أو طلب رمز جديد.',
+      'otp'
+    );
   }
 
   if (
     rawMessage.includes('unacceptable audience') ||
     (rawMessage.includes('id_token') && rawMessage.includes('audience'))
   ) {
-    return {
-      code: 'google_client_id_mismatch',
-      message:
-        'معرّف عميل Google (Web Client ID) غير مضاف أو غير مطابق لإعدادات مزود Google في Supabase.',
-    };
+    return finalize(
+      'google_client_id_mismatch',
+      'معرّف عميل Google (Web Client ID) غير مضاف أو غير مطابق لإعدادات مزود Google في Supabase.',
+      'google_oauth'
+    );
+  }
+
+  if (
+    rawMessage.includes('nonce') &&
+    (rawMessage.includes('mismatch') ||
+      rawMessage.includes('passed') ||
+      rawMessage.includes('unverified') ||
+      rawMessage.includes('invalid') ||
+      rawMessage.includes('expected'))
+  ) {
+    return finalize(
+      'google_nonce_mismatch',
+      'تعذر التحقق من رمز الأمان (nonce) القادم من Google. يرجى المحاولة مرة أخرى. (رمز: google_nonce_mismatch)',
+      'google_oauth'
+    );
   }
 
   if (
@@ -454,11 +571,11 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('smtp') ||
     rawMessage.includes('535')
   ) {
-    return {
-      code: code || 'email_delivery_failed',
-      message:
-        'تعذر إرسال رسالة البريد من خادم البريد (SMTP) في Supabase. تأكد من إعدادات Custom SMTP في لوحة Supabase.',
-    };
+    return finalize(
+      code || 'email_delivery_failed',
+      'تعذر إرسال رسالة البريد من خادم البريد (SMTP) في Supabase. تأكد من إعدادات Custom SMTP في لوحة Supabase.',
+      'email_delivery'
+    );
   }
 
   if (
@@ -468,10 +585,11 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('oauth state') ||
     rawMessage.includes('flow state not found')
   ) {
-    return {
-      code: code || 'bad_oauth_state',
-      message: 'انتهت جلسة المصادقة مع Google أو تعذر التحقق من حالتها. يرجى الضغط على تسجيل الدخول عبر Google مرة أخرى.',
-    };
+    return finalize(
+      code || 'bad_oauth_state',
+      'انتهت جلسة المصادقة مع Google أو تعذر التحقق من حالتها. يرجى الضغط على تسجيل الدخول عبر Google مرة أخرى.',
+      'oauth_state'
+    );
   }
 
   if (
@@ -480,10 +598,11 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('both auth code and code verifier') ||
     rawMessage.includes('invalid flow id')
   ) {
-    return {
-      code: 'pkce_code_verifier_not_found',
-      message: 'تعذر إكمال التحقق الأمني (PKCE) بعد العودة من المتصفح. يرجى إعادة المحاولة من داخل التطبيق.',
-    };
+    return finalize(
+      'pkce_code_verifier_not_found',
+      'تعذر إكمال التحقق الأمني (PKCE) بعد العودة من المتصفح. يرجى إعادة المحاولة من داخل التطبيق.',
+      'pkce'
+    );
   }
 
   if (
@@ -491,29 +610,112 @@ function mapSupabaseAuthErrorToArabic(error: unknown, fallbackMessage: string): 
     rawMessage.includes('unable to exchange external code') ||
     code === 'unexpected_failure'
   ) {
-    return {
-      code: code || 'oauth_server_error',
-      message: 'تعذر إكمال حفظ حساب Google في قاعدة بيانات Supabase. يرجى المحاولة مرة أخرى.',
-    };
+    return finalize(
+      code || 'oauth_server_error',
+      'تعذر إكمال حفظ حساب Google في قاعدة بيانات Supabase. يرجى المحاولة مرة أخرى.',
+      'server'
+    );
+  }
+
+  if (
+    code === 'unauthorized_missing_api_key' ||
+    code === 'invalid_api_key' ||
+    rawMessage.includes('invalid api key') ||
+    rawMessage.includes('no api key found') ||
+    rawMessage.includes('unauthorized_missing_api_key') ||
+    (status === 401 &&
+      (rawMessage.includes('api key') ||
+        rawMessage.includes('apikey') ||
+        rawMessage.includes('jwt') ||
+        (!rawMessage && !code)))
+  ) {
+    return finalize(
+      'invalid_api_key',
+      'مفتاح الاتصال بخادم المصادقة غير صحيح أو مفقود في هذه النسخة من التطبيق. (رمز: invalid_api_key)',
+      'api_key'
+    );
+  }
+
+  if (
+    status === 404 ||
+    rawMessage.includes('project not found') ||
+    rawMessage.includes('no such project')
+  ) {
+    return finalize(
+      'auth_endpoint_not_found',
+      'عنوان خادم المصادقة غير موجود أو يشير إلى مشروع غير صحيح. (رمز: auth_endpoint_not_found)',
+      'endpoint'
+    );
+  }
+
+  if (
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    rawMessage.includes('service unavailable') ||
+    rawMessage.includes('bad gateway') ||
+    rawMessage.includes('gateway timeout')
+  ) {
+    return finalize(
+      'auth_server_unavailable',
+      'خادم المصادقة غير متاح مؤقتًا أو متوقف. يرجى المحاولة بعد قليل. (رمز: auth_server_unavailable)',
+      'server'
+    );
+  }
+
+  if (
+    rawMessage.includes('ssl') ||
+    rawMessage.includes('tls') ||
+    rawMessage.includes('certificate') ||
+    rawMessage.includes('err_cert') ||
+    rawMessage.includes('cert_authority')
+  ) {
+    return finalize(
+      'tls_certificate_error',
+      'تعذر التحقق من شهادة الأمان (TLS/SSL) لخادم المصادقة. تحقق من تاريخ الجهاز والشبكة وحاول مجددًا. (رمز: tls_certificate_error)',
+      'tls'
+    );
+  }
+
+  if (
+    name === 'aborterror' ||
+    rawMessage.includes('timeout') ||
+    rawMessage.includes('timed out')
+  ) {
+    return finalize(
+      code || 'network_error',
+      'انتهت مهلة الاتصال بخادم المصادقة. تحقق من سرعة الإنترنت وحاول مجددًا. (رمز: network_timeout)',
+      'timeout'
+    );
   }
 
   if (
     rawMessage.includes('failed to fetch') ||
-    rawMessage.includes('network') ||
-    rawMessage.includes('fetch') ||
-    rawMessage.includes('timeout') ||
-    rawMessage.includes('timed out')
+    rawMessage.includes('fetch failed') ||
+    rawMessage.includes('networkerror') ||
+    rawMessage.includes('network request failed') ||
+    rawMessage.includes('network error') ||
+    rawMessage.includes('load failed') ||
+    rawMessage.includes('err_name_not_resolved') ||
+    rawMessage.includes('err_connection') ||
+    rawMessage.includes('err_internet_disconnected') ||
+    rawMessage.includes('enotfound') ||
+    rawMessage.includes('econnrefused') ||
+    rawMessage.includes('econnreset') ||
+    (name === 'authretryablefetcherror' && (status === 0 || status === null))
   ) {
-    return {
-      code: code || 'network_error',
-      message: 'تعذر الاتصال بخادم المصادقة. تحقق من اتصال الإنترنت وحاول مجددًا.',
-    };
+    return finalize(
+      code || 'network_error',
+      'تعذر الاتصال بخادم المصادقة. تحقق من اتصال الإنترنت وحاول مجددًا.',
+      'network'
+    );
   }
 
-  return {
-    code: code || 'auth_error',
-    message: fallbackMessage,
-  };
+  return finalize(
+    code || 'auth_error',
+    fallbackMessage,
+    'unknown'
+  );
 }
 
 function getDatabaseErrorCode(error: unknown): string {
@@ -693,12 +895,15 @@ export async function signInWithGoogleSupabaseOAuth(opts?: {
           if (error || !data?.session) {
             const mapped = mapSupabaseAuthErrorToArabic(
               error || new Error('google_id_token_exchange_failed'),
-              'تعذر إتمام تسجيل الدخول عبر Google في Supabase. يرجى التحقق من إعدادات Google Provider.'
+              'تعذر إتمام تسجيل الدخول عبر Google في Supabase. يرجى التحقق من إعدادات Google Provider.',
+              'google_native_id_token'
             );
+            logSafeAuthDiagnostic(mapped.diagnostic);
             return {
               success: false,
               errorMessage: mapped.message,
               errorCode: mapped.code,
+              diagnostic: mapped.diagnostic,
             };
           }
 
@@ -748,12 +953,15 @@ export async function signInWithGoogleSupabaseOAuth(opts?: {
           if (!shouldFallbackToOAuthBrowser) {
             const mapped = mapSupabaseAuthErrorToArabic(
               nativeErr,
-              'تعذر إتمام تسجيل الدخول عبر حساب Google. تأكد من تفعيل خدمات Google Play وحاول مرة أخرى.'
+              'تعذر إتمام تسجيل الدخول عبر حساب Google. تأكد من تفعيل خدمات Google Play وحاول مرة أخرى.',
+              'google_native_signin'
             );
+            logSafeAuthDiagnostic(mapped.diagnostic);
             return {
               success: false,
               errorMessage: mapped.message,
               errorCode: mapped.code,
+              diagnostic: mapped.diagnostic,
             };
           }
         }
@@ -773,12 +981,15 @@ export async function signInWithGoogleSupabaseOAuth(opts?: {
       if (error || !data?.url) {
         const mapped = mapSupabaseAuthErrorToArabic(
           error || new Error('google_oauth_url_missing'),
-          'تعذر بدء تسجيل الدخول عبر Google. تأكد من تفعيل مزود Google في Supabase.'
+          'تعذر بدء تسجيل الدخول عبر Google. تأكد من تفعيل مزود Google في Supabase.',
+          'google_oauth_native_browser'
         );
+        logSafeAuthDiagnostic(mapped.diagnostic);
         return {
           success: false,
           errorMessage: mapped.message,
           errorCode: mapped.code,
+          diagnostic: mapped.diagnostic,
         };
       }
 
@@ -830,12 +1041,15 @@ export async function signInWithGoogleSupabaseOAuth(opts?: {
     if (error) {
       const mapped = mapSupabaseAuthErrorToArabic(
         error,
-        'تعذر فتح صفحة تسجيل الدخول عبر Google.'
+        'تعذر فتح صفحة تسجيل الدخول عبر Google.',
+        'google_oauth_web'
       );
+      logSafeAuthDiagnostic(mapped.diagnostic);
       return {
         success: false,
         errorMessage: mapped.message,
         errorCode: mapped.code,
+        diagnostic: mapped.diagnostic,
       };
     }
 
@@ -847,12 +1061,15 @@ export async function signInWithGoogleSupabaseOAuth(opts?: {
   } catch (err) {
     const mapped = mapSupabaseAuthErrorToArabic(
       err,
-      'تعذر إتمام تسجيل الدخول عبر Google. يرجى المحاولة مرة أخرى.'
+      'تعذر إتمام تسجيل الدخول عبر Google. يرجى المحاولة مرة أخرى.',
+      'google_oauth'
     );
+    logSafeAuthDiagnostic(mapped.diagnostic);
     return {
       success: false,
       errorMessage: mapped.message,
       errorCode: mapped.code,
+      diagnostic: mapped.diagnostic,
     };
   }
 }
@@ -946,8 +1163,10 @@ export async function signUpWithEmailPassword(params: {
     if (error) {
       const mapped = mapSupabaseAuthErrorToArabic(
         error,
-        'تعذر إنشاء الحساب حاليًا. يرجى المحاولة مرة أخرى.'
+        'تعذر إنشاء الحساب حاليًا. يرجى المحاولة مرة أخرى.',
+        'email_signup'
       );
+      logSafeAuthDiagnostic(mapped.diagnostic);
       if (
         mapped.code === 'over_email_send_rate_limit' ||
         mapped.code === 'over_request_rate_limit'
@@ -961,6 +1180,7 @@ export async function signUpWithEmailPassword(params: {
         needsEmailConfirmation: false,
         errorMessage: mapped.message,
         errorCode: mapped.code,
+        diagnostic: mapped.diagnostic,
       };
     }
 
@@ -997,8 +1217,10 @@ export async function signUpWithEmailPassword(params: {
   } catch (err) {
     const mapped = mapSupabaseAuthErrorToArabic(
       err,
-      'حدث خطأ غير متوقع أثناء إنشاء الحساب. يرجى المحاولة مجددًا.'
+      'حدث خطأ غير متوقع أثناء إنشاء الحساب. يرجى المحاولة مجددًا.',
+      'email_signup'
     );
+    logSafeAuthDiagnostic(mapped.diagnostic);
     return {
       success: false,
       user: null,
@@ -1006,6 +1228,7 @@ export async function signUpWithEmailPassword(params: {
       needsEmailConfirmation: false,
       errorMessage: mapped.message,
       errorCode: mapped.code,
+      diagnostic: mapped.diagnostic,
     };
   } finally {
     if (inFlightSignUpKey === requestKey) {
@@ -1056,15 +1279,22 @@ export async function resendSignUpConfirmationEmail(
     if (error) {
       const mapped = mapSupabaseAuthErrorToArabic(
         error,
-        'تعذر إعادة إرسال رابط التفعيل حاليًا. يرجى المحاولة لاحقًا.'
+        'تعذر إعادة إرسال رابط التفعيل حاليًا. يرجى المحاولة لاحقًا.',
+        'email_resend_confirmation'
       );
+      logSafeAuthDiagnostic(mapped.diagnostic);
       if (
         mapped.code === 'over_email_send_rate_limit' ||
         mapped.code === 'over_request_rate_limit'
       ) {
         markAuthRequestAttempt(requestKey);
       }
-      return { success: false, errorMessage: mapped.message, errorCode: mapped.code };
+      return {
+        success: false,
+        errorMessage: mapped.message,
+        errorCode: mapped.code,
+        diagnostic: mapped.diagnostic,
+      };
     }
 
     markAuthRequestAttempt(requestKey);
@@ -1075,9 +1305,16 @@ export async function resendSignUpConfirmationEmail(
   } catch (err) {
     const mapped = mapSupabaseAuthErrorToArabic(
       err,
-      'حدث خطأ أثناء إعادة إرسال رابط التفعيل.'
+      'حدث خطأ أثناء إعادة إرسال رابط التفعيل.',
+      'email_resend_confirmation'
     );
-    return { success: false, errorMessage: mapped.message, errorCode: mapped.code };
+    logSafeAuthDiagnostic(mapped.diagnostic);
+    return {
+      success: false,
+      errorMessage: mapped.message,
+      errorCode: mapped.code,
+      diagnostic: mapped.diagnostic,
+    };
   }
 }
 
@@ -1134,8 +1371,10 @@ export async function signInWithEmailPassword(params: {
     if (error) {
       const mapped = mapSupabaseAuthErrorToArabic(
         error,
-        'تعذر تسجيل الدخول. يرجى التحقق من البيانات والمحاولة مجددًا.'
+        'تعذر تسجيل الدخول. يرجى التحقق من البيانات والمحاولة مجددًا.',
+        'email_signin'
       );
+      logSafeAuthDiagnostic(mapped.diagnostic);
       return {
         success: false,
         user: null,
@@ -1143,6 +1382,7 @@ export async function signInWithEmailPassword(params: {
         needsEmailConfirmation: mapped.code === 'email_not_confirmed',
         errorMessage: mapped.message,
         errorCode: mapped.code,
+        diagnostic: mapped.diagnostic,
       };
     }
 
@@ -1158,8 +1398,10 @@ export async function signInWithEmailPassword(params: {
   } catch (err) {
     const mapped = mapSupabaseAuthErrorToArabic(
       err,
-      'حدث خطأ غير متوقع أثناء تسجيل الدخول. يرجى المحاولة مرة أخرى.'
+      'حدث خطأ غير متوقع أثناء تسجيل الدخول. يرجى المحاولة مرة أخرى.',
+      'email_signin'
     );
+    logSafeAuthDiagnostic(mapped.diagnostic);
     return {
       success: false,
       user: null,
@@ -1167,6 +1409,7 @@ export async function signInWithEmailPassword(params: {
       needsEmailConfirmation: false,
       errorMessage: mapped.message,
       errorCode: mapped.code,
+      diagnostic: mapped.diagnostic,
     };
   }
 }
@@ -1213,8 +1456,10 @@ export async function sendPasswordRecoveryEmail(
     if (error) {
       const mapped = mapSupabaseAuthErrorToArabic(
         error,
-        'تعذر إرسال رمز استعادة كلمة المرور. يرجى المحاولة لاحقًا.'
+        'تعذر إرسال رمز استعادة كلمة المرور. يرجى المحاولة لاحقًا.',
+        'recovery_send_otp'
       );
+      logSafeAuthDiagnostic(mapped.diagnostic);
       if (
         mapped.code === 'over_email_send_rate_limit' ||
         mapped.code === 'over_request_rate_limit'
@@ -1225,6 +1470,7 @@ export async function sendPasswordRecoveryEmail(
         success: false,
         errorMessage: mapped.message,
         errorCode: mapped.code,
+        diagnostic: mapped.diagnostic,
       };
     }
 
@@ -1237,12 +1483,15 @@ export async function sendPasswordRecoveryEmail(
   } catch (err) {
     const mapped = mapSupabaseAuthErrorToArabic(
       err,
-      'حدث خطأ أثناء طلب رمز استعادة كلمة المرور.'
+      'حدث خطأ أثناء طلب رمز استعادة كلمة المرور.',
+      'recovery_send_otp'
     );
+    logSafeAuthDiagnostic(mapped.diagnostic);
     return {
       success: false,
       errorMessage: mapped.message,
       errorCode: mapped.code,
+      diagnostic: mapped.diagnostic,
     };
   }
 }
@@ -1308,8 +1557,10 @@ export async function verifyPasswordRecoveryOtp(params: {
     if (error || !data.session) {
       const mapped = mapSupabaseAuthErrorToArabic(
         error,
-        'رمز التحقق غير صحيح أو منتهي الصلاحية. يرجى التأكد من الأرقام أو طلب رمز جديد.'
+        'رمز التحقق غير صحيح أو منتهي الصلاحية. يرجى التأكد من الأرقام أو طلب رمز جديد.',
+        'recovery_verify_otp'
       );
+      logSafeAuthDiagnostic(mapped.diagnostic);
       return {
         success: false,
         user: null,
@@ -1317,6 +1568,7 @@ export async function verifyPasswordRecoveryOtp(params: {
         needsEmailConfirmation: false,
         errorMessage: mapped.message,
         errorCode: mapped.code,
+        diagnostic: mapped.diagnostic,
       };
     }
 
@@ -1331,8 +1583,10 @@ export async function verifyPasswordRecoveryOtp(params: {
   } catch (err) {
     const mapped = mapSupabaseAuthErrorToArabic(
       err,
-      'تعذر التحقق من رمز الاستعادة. يرجى المحاولة مرة أخرى.'
+      'تعذر التحقق من رمز الاستعادة. يرجى المحاولة مرة أخرى.',
+      'recovery_verify_otp'
     );
+    logSafeAuthDiagnostic(mapped.diagnostic);
     return {
       success: false,
       user: null,
@@ -1340,6 +1594,7 @@ export async function verifyPasswordRecoveryOtp(params: {
       needsEmailConfirmation: false,
       errorMessage: mapped.message,
       errorCode: mapped.code,
+      diagnostic: mapped.diagnostic,
     };
   }
 }
@@ -1395,8 +1650,10 @@ export async function updateSupabasePassword(
     if (error) {
       const mapped = mapSupabaseAuthErrorToArabic(
         error,
-        'تعذر تحديث كلمة المرور حاليًا. يرجى المحاولة مجددًا.'
+        'تعذر تحديث كلمة المرور حاليًا. يرجى المحاولة مجددًا.',
+        'password_update'
       );
+      logSafeAuthDiagnostic(mapped.diagnostic);
       return {
         success: false,
         user: null,
@@ -1404,6 +1661,7 @@ export async function updateSupabasePassword(
         needsEmailConfirmation: false,
         errorMessage: mapped.message,
         errorCode: mapped.code,
+        diagnostic: mapped.diagnostic,
       };
     }
 
@@ -1420,8 +1678,10 @@ export async function updateSupabasePassword(
   } catch (err) {
     const mapped = mapSupabaseAuthErrorToArabic(
       err,
-      'حدث خطأ غير متوقع أثناء تحديث كلمة المرور.'
+      'حدث خطأ غير متوقع أثناء تحديث كلمة المرور.',
+      'password_update'
     );
+    logSafeAuthDiagnostic(mapped.diagnostic);
     return {
       success: false,
       user: null,
@@ -1429,6 +1689,7 @@ export async function updateSupabasePassword(
       needsEmailConfirmation: false,
       errorMessage: mapped.message,
       errorCode: mapped.code,
+      diagnostic: mapped.diagnostic,
     };
   }
 }
@@ -1450,12 +1711,15 @@ export async function signOutFromSupabase(): Promise<SupabaseBasicResult> {
       if (localResult.error) {
         const mapped = mapSupabaseAuthErrorToArabic(
           error,
-          'تعذر تسجيل الخروج بشكل كامل. يرجى المحاولة مرة أخرى.'
+          'تعذر تسجيل الخروج بشكل كامل. يرجى المحاولة مرة أخرى.',
+          'sign_out'
         );
+        logSafeAuthDiagnostic(mapped.diagnostic);
         return {
           success: false,
           errorMessage: mapped.message,
           errorCode: mapped.code,
+          diagnostic: mapped.diagnostic,
         };
       }
     }
@@ -1468,12 +1732,15 @@ export async function signOutFromSupabase(): Promise<SupabaseBasicResult> {
   } catch (err) {
     const mapped = mapSupabaseAuthErrorToArabic(
       err,
-      'حدث خطأ أثناء تسجيل الخروج.'
+      'حدث خطأ أثناء تسجيل الخروج.',
+      'sign_out'
     );
+    logSafeAuthDiagnostic(mapped.diagnostic);
     return {
       success: false,
       errorMessage: mapped.message,
       errorCode: mapped.code,
+      diagnostic: mapped.diagnostic,
     };
   }
 }
@@ -1508,8 +1775,10 @@ export async function getCurrentSupabaseSession(): Promise<SupabaseSessionResult
     if (error) {
       const mapped = mapSupabaseAuthErrorToArabic(
         error,
-        'تعذر التحقق من جلسة المستخدم الحالية.'
+        'تعذر التحقق من جلسة المستخدم الحالية.',
+        'get_session'
       );
+      logSafeAuthDiagnostic(mapped.diagnostic);
       return {
         configured: true,
         session: null,
@@ -1533,8 +1802,10 @@ export async function getCurrentSupabaseSession(): Promise<SupabaseSessionResult
   } catch (err) {
     const mapped = mapSupabaseAuthErrorToArabic(
       err,
-      'حدث خطأ أثناء استرجاع الجلسة الحالية.'
+      'حدث خطأ أثناء استرجاع الجلسة الحالية.',
+      'get_session'
     );
+    logSafeAuthDiagnostic(mapped.diagnostic);
     return {
       configured: true,
       session: null,
@@ -2066,8 +2337,10 @@ async function processSupabaseAuthCallbackUrl(
   if (urlError || urlErrorCode) {
     const mapped = mapSupabaseAuthErrorToArabic(
       { code: urlErrorCode || undefined, message: urlError || '' },
-      'انتهت صلاحية الرابط أو تعذر التحقق منه. يرجى طلب رابط جديد.'
+      'انتهت صلاحية الرابط أو تعذر التحقق منه. يرجى طلب رابط جديد.',
+      'callback_url_error'
     );
+    logSafeAuthDiagnostic(mapped.diagnostic);
     return {
       handled: true,
       success: false,
@@ -2076,6 +2349,7 @@ async function processSupabaseAuthCallbackUrl(
       isPasswordRecovery: isRecoveryHint,
       errorMessage: mapped.message,
       errorCode: mapped.code,
+      diagnostic: mapped.diagnostic,
     };
   }
 
@@ -2132,8 +2406,10 @@ async function processSupabaseAuthCallbackUrl(
 
         const mapped = mapSupabaseAuthErrorToArabic(
           error || new Error('auth_code_exchange_failed'),
-          'انتهت صلاحية رابط التحقق أو تعذر استعادة الجلسة. يرجى طلب رابط جديد.'
+          'انتهت صلاحية رابط التحقق أو تعذر استعادة الجلسة. يرجى طلب رابط جديد.',
+          'callback_exchange_code'
         );
+        logSafeAuthDiagnostic(mapped.diagnostic);
         return {
           handled: true,
           success: false,
@@ -2142,6 +2418,7 @@ async function processSupabaseAuthCallbackUrl(
           isPasswordRecovery: isRecoveryHint,
           errorMessage: mapped.message,
           errorCode: mapped.code,
+          diagnostic: mapped.diagnostic,
         };
       }
 
@@ -2180,8 +2457,10 @@ async function processSupabaseAuthCallbackUrl(
       if (error || !data?.session) {
         const mapped = mapSupabaseAuthErrorToArabic(
           error || new Error('set_session_failed'),
-          'تعذر استعادة جلسة الحساب من الرابط. يرجى المحاولة مجددًا.'
+          'تعذر استعادة جلسة الحساب من الرابط. يرجى المحاولة مجددًا.',
+          'callback_set_session'
         );
+        logSafeAuthDiagnostic(mapped.diagnostic);
         return {
           handled: true,
           success: false,
@@ -2190,6 +2469,7 @@ async function processSupabaseAuthCallbackUrl(
           isPasswordRecovery: isRecoveryHint,
           errorMessage: mapped.message,
           errorCode: mapped.code,
+          diagnostic: mapped.diagnostic,
         };
       }
 
@@ -2219,8 +2499,10 @@ async function processSupabaseAuthCallbackUrl(
       if (error || !data?.session) {
         const mapped = mapSupabaseAuthErrorToArabic(
           error || new Error('verify_otp_failed'),
-          'انتهت صلاحية رابط التحقق. يرجى طلب رابط جديد.'
+          'انتهت صلاحية رابط التحقق. يرجى طلب رابط جديد.',
+          'callback_verify_otp'
         );
+        logSafeAuthDiagnostic(mapped.diagnostic);
         return {
           handled: true,
           success: false,
@@ -2229,6 +2511,7 @@ async function processSupabaseAuthCallbackUrl(
           isPasswordRecovery: isRecoveryHint,
           errorMessage: mapped.message,
           errorCode: mapped.code,
+          diagnostic: mapped.diagnostic,
         };
       }
 
@@ -2270,8 +2553,10 @@ async function processSupabaseAuthCallbackUrl(
   } catch (err) {
     const mapped = mapSupabaseAuthErrorToArabic(
       err,
-      'حدث خطأ غير متوقع أثناء معالجة رابط المصادقة.'
+      'حدث خطأ غير متوقع أثناء معالجة رابط المصادقة.',
+      'callback'
     );
+    logSafeAuthDiagnostic(mapped.diagnostic);
     return {
       handled: true,
       success: false,
@@ -2280,6 +2565,7 @@ async function processSupabaseAuthCallbackUrl(
       isPasswordRecovery: isRecoveryHint,
       errorMessage: mapped.message,
       errorCode: mapped.code,
+      diagnostic: mapped.diagnostic,
     };
   }
 }
