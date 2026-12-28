@@ -234,10 +234,20 @@ jobs:
           MEOW_VERSION_CODE: ${{ steps.meta.outputs.build_number }}
           MEOW_VERSION_NAME: ${{ steps.meta.outputs.app_version }}
         run: |
-          if [ ! -s google-services.json ]; then
+          if [ ! -s app/google-services.json ]; then
             echo "::error::android/app/google-services.json is missing or empty before Release Gradle build."
             exit 1
           fi
+          if ! node -e '
+            const fs = require("fs");
+            const c = JSON.parse(fs.readFileSync("app/google-services.json", "utf8"));
+            if (!c.project_info || c.project_info.project_id !== "meow-50b34" || !Array.isArray(c.client) || !c.client.length) process.exit(1);
+            if (!c.client.some((x) => x?.client_info?.android_client_info?.package_name === "com.meow.app")) process.exit(1);
+          '; then
+            echo "::error::android/app/google-services.json is invalid before Release Gradle build (expected meow-50b34 / com.meow.app)."
+            exit 1
+          fi
+          echo "Pre-build check passed: android/app/google-services.json is present and valid for meow-50b34/com.meow.app (content not printed)."
           chmod +x gradlew
           ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
 
