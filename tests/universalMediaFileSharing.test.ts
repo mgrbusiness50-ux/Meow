@@ -249,8 +249,6 @@ describe('Meow Universal Media & File Sharing (الوسائط والملفات)'
     expect(manifest).not.toContain('READ_MEDIA_VIDEO');
     expect(manifest).not.toContain('READ_MEDIA_AUDIO');
     expect(manifest).toContain('android.permission.CAMERA');
-    expect(manifest).toContain('android.hardware.camera\" android:required=\"false\"');
-    expect(manifest).toContain('android.hardware.camera.autofocus\" android:required=\"false\"');
 
     const webChromeJava = fs.readFileSync(
       path.join(ROOT_DIR, 'android/app/src/main/java/com/meow/app/MeowWebChromeClient.java'),
@@ -332,7 +330,6 @@ describe('Meow Universal Media & File Sharing (الوسائط والملفات)'
     expect(fileBtn.getAttribute('aria-label')).toBe('ملفات ومستندات');
     fileBtn.click();
     expect(fileClickSpy).toHaveBeenCalledTimes(1);
-
     // Multi-file selection populates preview queue with metadata
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview-item');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});

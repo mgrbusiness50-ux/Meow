@@ -189,6 +189,7 @@ export interface ChatMessageReply {
 export interface ChatMessageReaction {
   emoji: string;
   userId: string;
+  userName?: string;
   createdAt?: string;
 }
 

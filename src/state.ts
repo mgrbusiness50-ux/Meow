@@ -5420,6 +5420,10 @@ class AppStateManager {
     return this.user;
   }
 
+  public getSupabaseAuthUserId(): string | null {
+    return this.supabaseAuthUserId;
+  }
+
   public getUserPets(): Pet[] {
     return this.userPets;
   }
@@ -10389,6 +10393,7 @@ class AppStateManager {
     this.notify();
     return { success: true };
   }
+
 
   public async ensureMessageMediaUrl(
     conversationId: string,

@@ -686,6 +686,9 @@ export function attachLongPress(
   el.addEventListener(
     'click',
     (e) => {
+      const target = e.target as HTMLElement | null;
+      // Don't suppress clicks on interactive child elements (buttons, links, etc.)
+      if (target?.closest('button, a, input, textarea, select')) return;
       if (Date.now() < suppressClickUntil) {
         e.preventDefault();
         e.stopPropagation();
@@ -732,6 +735,97 @@ export function attachLongPress(
     () => {
       cancel();
       if (fired) {
+        suppressClickUntil = Date.now() + 350;
+      }
+    },
+    {passive: true}
+  );
+  el.addEventListener('touchcancel', cancel, {passive: true});
+}
+
+/**
+ * Attaches a conflict-free mobile long-press gesture that opens a context menu
+ * with reaction options and other message actions.
+ */
+export function attachContextMenu(
+  el: HTMLElement | null,
+  onTrigger: (el: HTMLElement) => void,
+  config?: {delayMs?: number; moveTolerance?: number}
+): void {
+  if (!el) return;
+  const delayMs = config?.delayMs ?? 500;
+  const moveTolerance = config?.moveTolerance ?? 10;
+
+  let timer: number | null = null;
+  let startX = 0;
+  let startY = 0;
+  let fired = false;
+  let menuShown = false;
+  let suppressClickUntil = 0;
+
+  const cancel = () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  el.addEventListener(
+    'click',
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      // Don't suppress clicks on interactive child elements (buttons, links, etc.)
+      if (target?.closest('button, a, input, textarea, select')) return;
+      if (Date.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
+
+  el.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, a, input, textarea')) return;
+      fired = false;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      cancel();
+      timer = window.setTimeout(() => {
+        timer = null;
+        fired = true;
+        menuShown = false;
+        suppressClickUntil = Date.now() + 450;
+        onTrigger(el);
+      }, delayMs);
+    },
+    {passive: true}
+  );
+
+  el.addEventListener(
+    'touchmove',
+    (e) => {
+      if (timer === null || e.touches.length !== 1) return;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      const dy = Math.abs(e.touches[0].clientY - startY);
+      if (dx > moveTolerance || dy > moveTolerance) {
+        cancel();
+        if (menuShown) {
+          menuShown = false;
+        }
+      }
+    },
+    {passive: true}
+  );
+
+  el.addEventListener(
+    'touchend',
+    () => {
+      cancel();
+      if (fired && !menuShown) {
         suppressClickUntil = Date.now() + 350;
       }
     },

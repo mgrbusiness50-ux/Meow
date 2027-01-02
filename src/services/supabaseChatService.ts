@@ -1074,6 +1074,45 @@ export async function setConversationMutedInSupabase(
   }
 }
 
+export async function reactMessageInSupabase(
+  messageId: string,
+  userId: string,
+  emoji: string
+): Promise<{ success: boolean; errorMessage?: string }> {
+  const client = getSupabaseClient();
+  if (!client || !isValidUuid(messageId) || !isValidUuid(userId)) {
+    return { success: false, errorMessage: 'بيانات الرسالة غير صحيحة.' };
+  }
+
+  try {
+    const { data, error } = await client
+      .from('message_reactions')
+      .upsert({
+        message_id: messageId,
+        user_id: userId,
+        emoji: emoji,
+      }, {
+        onConflict: 'message_id, user_id'
+      })
+      .select('emoji')
+      .single();
+
+    if (error) {
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(error, 'تعذر إضافة التفاعل.'),
+      };
+    }
+
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      errorMessage: getDbErrorMessage(err, 'تعذر إضافة التفاعل.'),
+    };
+  }
+}
+
 export async function markMessagesDeliveredInSupabase(
   conversationId: string
 ): Promise<void> {

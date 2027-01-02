@@ -32,6 +32,8 @@
 
 # Keep FirebaseApp and the APIs used by the crash-safe FCM readiness check.
 -keep class com.google.firebase.FirebaseApp { *; }
+# Keep both the class and its members for reflection safety.
+-keep class com.google.firebase.FirebaseApp { public static java.util.List getApps(android.content.Context); }
 -keepclassmembers class com.google.firebase.FirebaseApp {
     public static java.util.List getApps(android.content.Context);
 }

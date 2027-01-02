@@ -226,8 +226,14 @@ describe('Chat Save Image to Gallery, Context Menu Restriction, RTL Swipe-to-Rep
     const textBubble = textRow.querySelector<HTMLElement>('.chat-msg-bubble')!;
     expect(textRow.querySelector('.chat-msg-menu-trigger')).toBeNull();
     textBubble.click();
-    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(true);
-    expect(document.getElementById('chat-reaction-bar')).toBeNull();
+    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    textRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    textRow.dispatchEvent(makeTouchEvent('touchstart', 120, 200));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(document.getElementById('chat-msg-context-menu')).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    textRow.dispatchEvent(makeTouchEvent('touchend', 120, 200));
 
     // Long-press on bubble enters contextual selection header + floating Reactions Bar
     textBubble.dispatchEvent(makeTouchEvent('touchstart', 120, 200));

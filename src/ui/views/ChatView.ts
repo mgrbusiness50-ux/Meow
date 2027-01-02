@@ -36,6 +36,7 @@ import {
   attachLongPress,
   attachPullToRefresh,
   attachSheetDragToDismiss,
+  attachContextMenu,
   showMobileToast,
 } from '../../utils/touchGestures.ts';
 import {
@@ -121,6 +122,7 @@ const REACTION_EMOJI_CATEGORIES: Record<'faces' | 'cats' | 'hands', readonly str
   hands: ['👍','👎','👏','🙌','🤝','✌️','🤞','🫶','💪','👋','🫡','💯','✅','❌','⚠️','❓','❗','📌'],
 };
 let selectedMessageIds = new Set<string>();
+let selectionModeActive = false;
 let reactionBarAnchor: { msgId: string; x: number; y: number } | null = null;
 let isReactionEmojiPickerOpen = false;
 let reactionEmojiCategory: 'recent' | 'faces' | 'cats' | 'hands' = 'faces';
@@ -684,7 +686,6 @@ function renderConversationsList(conversations: ReturnType<typeof state.getConve
                     'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-brand-subtleGray hover:text-brand-orange dark:hover:text-brand-orange inline-flex items-center justify-center transition cursor-pointer active:scale-90',
                   dropdownAlign: 'left',
                 })}
-                <i class="fa-solid fa-chevron-left text-xs text-brand-subtleGray group-hover:text-brand-orange transition"></i>
               </div>
             </div>
           `;
@@ -1728,6 +1729,7 @@ function renderChatMessagesListHtml(
         ${unreadDividerHtml}
         <div class="chat-msg-row flex flex-col ${isUser ? 'items-end' : 'items-start'} ${isGrouped ? 'mt-0.5' : 'mt-2.5'} transition-all group px-1 ${isSelected ? 'is-selected' : ''}" data-msg-id="${escapeAttr(msg.id)}">
           <div class="flex items-center gap-1 max-w-[92%] sm:max-w-[84%]">
+            ${selectionModeActive ? '<label class="shrink-0 w-6 h-6 flex items-center justify-center cursor-pointer mr-1"><input type="checkbox" data-msg-select-id="' + escapeAttr(msg.id) + '" ' + (selectedMessageIds.has(msg.id) ? 'checked' : '') + ' class="w-5 h-5 rounded border-2 border-brand-orange text-brand-orange focus:ring-brand-orange cursor-pointer" /></label>' : ''}
             ${bubbleInnerHtml}
           </div>
           ${reactionsChipsHtml}
@@ -1821,7 +1823,6 @@ function renderMediaPickerSheetHtml(): string {
         <div class="flex items-center justify-between gap-2 pb-1">
           <div>
             <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">الوسائط والملفات</h3>
-            <p class="text-[11px] font-bold text-brand-subtleGray dark:text-[#A89F91] m-0">اختر ملفًا واحدًا أو عدة ملفات (حتى ${MAX_CHAT_BATCH_FILES} ملفات)</p>
           </div>
           <button
             id="close-media-picker-sheet-btn"
@@ -1833,7 +1834,7 @@ function renderMediaPickerSheetHtml(): string {
           </button>
         </div>
 
-        <div class="grid grid-cols-2 gap-2.5">
+        <div class="grid grid-cols-1 gap-2.5">
           <button
             id="pick-visual-media-btn"
             type="button"
@@ -1844,18 +1845,6 @@ function renderMediaPickerSheetHtml(): string {
             </div>
             <span class="text-xs font-black text-brand-dark dark:text-white font-baloo">صور وفيديوهات</span>
             <span class="text-[10px] font-bold text-brand-subtleGray dark:text-[#A89F91]">JPG • PNG • WEBP • MP4</span>
-          </button>
-
-          <button
-            id="pick-general-files-btn"
-            type="button"
-            class="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder/80 dark:border-warm-darkBorder hover:border-brand-orange active:scale-95 transition cursor-pointer text-center"
-          >
-            <div class="w-12 h-12 rounded-2xl bg-brand-orange/15 text-brand-orange flex items-center justify-center text-xl">
-              <i class="fa-solid fa-folder-open"></i>
-            </div>
-            <span class="text-xs font-black text-brand-dark dark:text-white font-baloo">ملفات ومستندات</span>
-            <span class="text-[10px] font-bold text-brand-subtleGray dark:text-[#A89F91]">PDF • Office • صوت • ZIP</span>
           </button>
         </div>
       </div>
@@ -2113,6 +2102,8 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
 
   if (lastRenderedChatRoomId !== conv.id) {
     lastRenderedChatRoomId = conv.id;
+    selectionModeActive = false;
+    selectedMessageIds.clear();
     isGroupDetailsExpanded = false;
     previewChatImageUrl = null;
     previewChatImageMsgId = null;
@@ -2165,7 +2156,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
     <!-- WhatsApp-Style Chat Room (Meow Warm Theme) - Full Screen without Taskbar -->
     <div id="active-chat-room" data-conv-id="${escapeAttr(conv.id)}" class="fixed inset-0 z-50 bg-[#FAF4ED] dark:bg-[#1A1512] flex flex-col w-full max-w-md mx-auto shadow-2xl overflow-hidden" dir="rtl">
       
-      <!-- Top WhatsApp Header (Normal + Contextual Multi-Select Action Bar) -->
+      <!-- Top WhatsApp Header (Clean & Warm, Larger & Clear) -->
       <header class="shrink-0 bg-[#FFF9E9] dark:bg-[#27201B] border-b-2 border-brand-peachBorder/70 dark:border-warm-darkBorder px-3.5 sm:px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] shadow-sm z-30">
         <!-- Contextual Selection Action Bar (replaces header row when messages are selected) -->
         <div id="chat-header-selection-bar" class="${selectedMessageIds.size > 0 ? 'flex' : 'hidden'} items-center justify-between gap-2 min-h-[44px]">
@@ -2187,19 +2178,77 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
             <button id="chat-selection-reply-btn" type="button" aria-label="رد" title="رد" class="w-9 h-9 rounded-full hover:bg-brand-orange/15 text-brand-dark dark:text-white hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90">
               <i class="fa-solid fa-reply text-sm"></i>
             </button>
-            <button id="chat-selection-copy-btn" type="button" aria-label="نسخ" title="نسخ" class="w-9 h-9 rounded-full hover:bg-brand-orange/15 text-brand-dark dark:text-white hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90">
-              <i class="fa-regular fa-copy text-sm"></i>
-            </button>
             <button id="chat-selection-edit-btn" type="button" aria-label="تعديل" title="تعديل" class="w-9 h-9 rounded-full hover:bg-brand-orange/15 text-brand-dark dark:text-white hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90">
               <i class="fa-solid fa-pen text-sm"></i>
             </button>
-            <button id="chat-selection-delete-btn" type="button" aria-label="حذف (اضغط مطوّلًا للتأكيد)" title="حذف (اضغط مطوّلًا للتأكيد)" class="meow-hold-confirm w-9 h-9 rounded-full hover:bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center transition cursor-pointer active:scale-90">
-              <i class="fa-solid fa-trash-can text-sm relative z-10"></i>
+            <button id="chat-selection-copy-btn" type="button" aria-label="نسخ" title="نسخ" class="w-9 h-9 rounded-full hover:bg-brand-orange/15 text-brand-dark dark:text-white hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90">
+              <i class="fa-regular fa-copy text-sm"></i>
+            </button>
+            <button id="chat-selection-delete-btn" type="button" aria-label="حذف" title="حذف" class="w-9 h-9 rounded-full hover:bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center transition cursor-pointer active:scale-90">
+              <i class="fa-solid fa-trash-can text-sm"></i>
             </button>
             <button id="chat-selection-report-btn" type="button" aria-label="إبلاغ" title="إبلاغ" class="w-9 h-9 rounded-full hover:bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center transition cursor-pointer active:scale-90">
               <i class="fa-solid fa-flag text-sm"></i>
             </button>
           </div>
+        </div>
+
+        <!-- Normal Contact Header -->
+        <div id="chat-header-normal" class="${selectedMessageIds.size > 0 ? 'hidden' : 'flex'} items-center justify-between">
+
+      <!-- Top WhatsApp Header (Clean & Warm, Larger & Clear) -->
+      <header class="shrink-0 bg-[#FFF9E9] dark:bg-[#27201B] border-b-2 border-brand-peachBorder/70 dark:border-warm-darkBorder px-3.5 sm:px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between shadow-sm z-30">
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <!-- Back button -->
+          <button 
+            id="back-to-chats-btn" 
+            class="w-10 h-10 rounded-full bg-black/5 dark:bg-white/10 hover:bg-brand-orange hover:text-white text-brand-dark dark:text-white flex items-center justify-center text-base cursor-pointer transition active:scale-90 shadow-sm shrink-0" 
+            type="button"
+            aria-label="الرجوع إلى المحادثات"
+            title="رجوع"
+          >
+            <i class="fa-solid fa-arrow-right text-lg"></i>
+          </button>
+
+          <!-- Clickable User + Pet Details Shortcut -->
+          <button
+            id="open-chat-pet-detail-btn"
+            type="button"
+            class="flex items-center gap-2.5 min-w-0 flex-1 text-right cursor-pointer hover:opacity-90 transition"
+            aria-label="عرض تفاصيل الأليف"
+          >
+            <div class="relative shrink-0">
+              <img
+                src="${escapeAttr(sanitizeImageSrc(conv.otherUserAvatar, SAFE_FALLBACK_AVATAR_SVG))}"
+                alt="${escapeAttr(conv.otherUserName)}"
+                referrerpolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
+                data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
+                class="w-11 h-11 rounded-full object-cover border-2 border-brand-orange shadow-sm"
+              />
+              <span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white dark:border-[#27201B]"></span>
+            </div>
+
+            <div class="min-w-0 text-right flex-1">
+              <div class="flex items-center gap-1.5">
+                <h3 class="text-sm sm:text-base font-black text-brand-dark dark:text-white truncate font-baloo leading-tight m-0">
+                  ${escapeHtml(conv.otherUserName)}
+                </h3>
+                ${
+                  conv.isPinned
+                    ? `<span class="px-1.5 py-0.5 rounded-full bg-brand-orange/15 text-brand-orange text-[10px] font-black shrink-0"><i class="fa-solid fa-thumbtack text-[9px]"></i></span>`
+                    : ''
+                }
+                <span id="chat-header-muted-badge" class="${conv.isMuted ? 'inline-flex' : 'hidden'} px-1.5 py-0.5 rounded-full bg-black/10 dark:bg-white/10 text-brand-subtleGray text-[10px] shrink-0" title="مكتومة">
+                  <i class="fa-solid fa-bell-slash text-[9px]"></i>
+                </span>
+              </div>
+              <p id="chat-header-subtitle" class="text-[11px] sm:text-xs font-bold text-brand-orange truncate m-0 font-baloo mt-0.5">
+                ${renderChatHeaderSubtitle(conv, isGroupConv, groupCount)}
+              </p>
+            </div>
+          </button>
         </div>
 
         <!-- Normal Contact Header -->
@@ -2299,7 +2348,6 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
           </div>
         </div>
       </header>
-      ${renderChatOfflineBannerHtml(conv.id)}
 
       ${
         isGroupConv
@@ -3352,6 +3400,18 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   });
 
+  // Reaction pill click -> toggle reaction
+  scope.querySelectorAll<HTMLButtonElement>('[data-react-emoji]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const msgId = btn.getAttribute('data-react-msg-id');
+      const emoji = btn.getAttribute('data-react-emoji');
+      if (msgId && emoji) {
+        void state.toggleMessageReaction(conv.id, msgId, emoji);
+      }
+    });
+  });
+
   // Retry failed message
   scope.querySelectorAll<HTMLButtonElement>('.chat-retry-msg-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -3503,6 +3563,24 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
       if (emoji === '🧡') triggerLiquidHeart(chip);
       else triggerToggleSquash(chip);
       void state.toggleMessageReaction(conv.id, msgId, emoji);
+    });
+  });
+
+  // Long-press on message rows opens the context menu (WhatsApp-style)
+  scope.querySelectorAll<HTMLElement>('#chat-messages-list > [data-msg-id]').forEach((row) => {
+    const msgId = row.getAttribute('data-msg-id');
+    if (!msgId) return;
+    const targetMsg = conv.messages.find((m) => m.id === msgId);
+    if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
+
+    attachContextMenu(row, () => {
+      const btn = row.querySelector<HTMLButtonElement>('.chat-msg-menu-trigger');
+      if (btn) {
+        const rect = btn.getBoundingClientRect();
+        triggerMenuForMessageId(msgId, rect.left + rect.width / 2, rect.bottom + 4);
+      } else {
+        triggerMenuForMessageId(msgId);
+      }
     });
   });
 
@@ -3689,6 +3767,53 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
   });
 }
 
+function renderMessageReactionsHtml(msg: ChatMessage, isUser: boolean): string {
+  if (!msg.reactions || msg.reactions.length === 0) return '';
+
+  // Group reactions by emoji
+  const grouped = new Map<string, { count: number; users: string[] }>();
+  for (const r of msg.reactions) {
+    const existing = grouped.get(r.emoji);
+    if (existing) {
+      existing.count++;
+      existing.users.push(r.userName || 'Meow');
+    } else {
+      grouped.set(r.emoji, { count: 1, users: [r.userName || 'Meow'] });
+    }
+  }
+
+  const reactionPills = Array.from(grouped.entries())
+    .map(([emoji, data]) => {
+      const title = data.users.join('، ');
+      const isOwn = msg.reactions?.some(
+        (r) => r.emoji === emoji && r.userId === (state.getSupabaseAuthUserId() || state.getUser().id)
+      );
+      return `
+        <button
+          type="button"
+          class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-xs border transition cursor-pointer ${
+            isOwn
+              ? 'bg-brand-orange/15 border-brand-orange text-brand-orange'
+              : 'bg-white dark:bg-[#1E1713] border-brand-peachBorder dark:border-warm-darkBorder text-brand-dark dark:text-white'
+          }"
+          data-react-emoji="${escapeAttr(emoji)}"
+          data-react-msg-id="${escapeAttr(msg.id)}"
+          title="${escapeAttr(title)}"
+        >
+          <span>${emoji}</span>
+          ${data.count > 1 ? `<span class="text-[10px] font-bold">${data.count}</span>` : ''}
+        </button>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="flex flex-wrap gap-1 mt-1 ${isUser ? 'justify-end' : 'justify-start'}" data-msg-reactions="${escapeAttr(msg.id)}">
+      ${reactionPills}
+    </div>
+  `;
+}
+
 function renderMessageContextMenuHtml(): string {
   if (!contextMenuState) return '';
   const { canReply, canEdit, canCopy, canDelete, canReport, confirmDelete, x, y } = contextMenuState;
@@ -3708,8 +3833,25 @@ function renderMessageContextMenuHtml(): string {
       role="menu"
       dir="rtl"
       style="left:${Math.round(clampedLeft)}px;top:${Math.round(clampedTop)}px;width:${menuW}px;"
-      class="fixed z-[86] rounded-2xl bg-white/98 dark:bg-[#27201B]/98 border border-brand-peachBorder dark:border-warm-darkBorder shadow-xl p-1.5 flex flex-col gap-0.5 animate-fade-in"
+      class="fixed z-[86] rounded-2xl bg-white/98 dark:bg-[#27201B]/98 border border-brand-peachBorder dark:border-warm-darkBorder shadow-xl p-1.5 flex flex-col gap-0.5 animate-fade-in meow-motion-origin-menu"
     >
+      ${
+        !confirmDelete
+          ? `
+            <div class="flex items-center justify-center gap-1 px-1 py-1.5 mb-0.5" data-context-reactions>
+              <button type="button" data-context-action="react" data-emoji="😂" class="w-8 h-8 rounded-full hover:bg-brand-orange/10 text-lg flex items-center justify-center transition cursor-pointer active:scale-95">😂</button>
+              <button type="button" data-context-action="react" data-emoji="🧡" class="w-8 h-8 rounded-full hover:bg-brand-orange/10 text-lg flex items-center justify-center transition cursor-pointer active:scale-95 meow-motion-liquid-heart">🧡</button>
+              <button type="button" data-context-action="react" data-emoji="😹" class="w-8 h-8 rounded-full hover:bg-brand-orange/10 text-lg flex items-center justify-center transition cursor-pointer active:scale-95">😹</button>
+              <button type="button" data-context-action="react" data-emoji="😿" class="w-8 h-8 rounded-full hover:bg-brand-orange/10 text-lg flex items-center justify-center transition cursor-pointer active:scale-95">😿</button>
+              <button type="button" data-context-action="react" data-emoji="🙀" class="w-8 h-8 rounded-full hover:bg-brand-orange/10 text-lg flex items-center justify-center transition cursor-pointer active:scale-95">🙀</button>
+              <button type="button" data-context-action="react-more" class="w-8 h-8 rounded-full bg-black/5 dark:bg-white/10 text-brand-dark dark:text-white text-xs flex items-center justify-center transition cursor-pointer active:scale-95 hover:bg-brand-orange/10">
+                <i class="fa-solid fa-plus text-brand-orange text-xs"></i>
+              </button>
+            </div>
+            <div class="h-px bg-brand-peachBorder/60 dark:bg-warm-darkBorder mx-2 my-0.5"></div>
+          `
+          : ''
+      }
       ${
         confirmDelete
           ? `
@@ -3810,6 +3952,54 @@ function renderMessageContextMenuHtml(): string {
   `;
 }
 
+function enterSelectionMode(firstMsgId: string | undefined) {
+  selectionModeActive = true;
+  selectedMessageIds.clear();
+  if (firstMsgId) selectedMessageIds.add(firstMsgId);
+  refreshChatRoomInPlace();
+}
+
+function exitSelectionMode() {
+  selectionModeActive = false;
+  selectedMessageIds.clear();
+  refreshChatRoomInPlace();
+}
+
+function toggleMessageSelection(msgId: string) {
+  if (selectedMessageIds.has(msgId)) {
+    selectedMessageIds.delete(msgId);
+  } else {
+    selectedMessageIds.add(msgId);
+  }
+  if (selectedMessageIds.size === 0) {
+    exitSelectionMode();
+  } else {
+    refreshChatRoomInPlace();
+  }
+}
+
+function refreshChatRoomInPlace() {
+  const conv = state.getActiveConversation();
+  if (!conv) return;
+  const listEl = document.getElementById('chat-messages-list');
+  if (listEl) {
+    const pinnedPrivacyMsg = getPinnedPrivacySystemMessage(conv);
+    listEl.innerHTML = renderChatMessagesListHtml(conv, pinnedPrivacyMsg && pinnedPrivacyMsg.id);
+    attachChatMessagesEvents(listEl, conv);
+  }
+  // Update selection count in header
+  if (selectionModeActive) {
+    const headerCount = document.querySelector<HTMLElement>('#active-chat-room header span');
+    if (headerCount) {
+      headerCount.textContent = selectedMessageIds.size + ' محدد';
+    }
+    const actionBarCount = document.querySelector<HTMLElement>('#chat-selection-action-bar span');
+    if (actionBarCount) {
+      actionBarCount.textContent = selectedMessageIds.size + ' محدد';
+    }
+  }
+}
+
 function dismissMessageContextMenu(): void {
   if (!contextMenuState) return;
   contextMenuState = null;
@@ -3819,6 +4009,62 @@ function dismissMessageContextMenu(): void {
   }
   const slot = document.getElementById('chat-msg-context-slot');
   if (slot) slot.innerHTML = '';
+}
+
+function openEmojiPicker(conv: Conversation, msgId: string): void {
+  const emojis = [
+    '😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂', '🙂', '🙃',
+    '😉', '😊', '😇', '🥰', '😍', '🤩', '😘', '😗', '😚', '😙',
+    '😋', '😛', '😜', '🤪', '😝', '🤑', '🤗', '🤭', '🤫', '🤔',
+    '🤐', '🤨', '😐', '😑', '😶', '😏', '😒', '🙄', '😬', '🤥',
+    '😌', '😔', '😪', '🤤', '😴', '😷', '🤒', '🤕', '🤢', '🤮',
+    '🤧', '🥵', '🥶', '🥴', '😵', '🤯', '🤠', '🥳', '😎', '🤓',
+    '🧐', '😕', '😟', '🙁', '☹️', '😮', '😯', '😲', '😳', '🥺',
+    '😦', '😧', '😨', '😰', '😥', '😢', '😭', '😱', '😖', '😣',
+    '😞', '😓', '😩', '😫', '😤', '😡', '😠', '🤬', '😈', '👿',
+    '💀', '☠️', '💩', '🤡', '👹', '👺', '👻', '👽', '👾', '🤖',
+    '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔',
+    '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '☮️',
+    '✝️', '☪️', '🕉️', '☸️', '✡️', '🔯', '🕎', '☯️', '☦️', '🛐',
+    '⛎', '♈', '♉', '♊', '♋', '♌', '♍', '♎', '♏', '♐',
+    '♑', '♒', '♓', '🆔', '⚛️', '🉑', '☢️', '☣️',
+  ];
+
+  // Remove duplicates
+  const uniqueEmojis = [...new Set(emojis)].slice(0, 100);
+
+  const overlay = document.createElement('div');
+  overlay.id = 'chat-emoji-picker-overlay';
+  overlay.className = 'fixed inset-0 z-[95] bg-black/40 flex items-end justify-center animate-fade-in';
+  overlay.innerHTML = `
+    <div class="bg-white dark:bg-[#27201B] w-full max-w-md rounded-t-[30px] border-t-2 border-x-2 border-brand-peachBorder dark:border-warm-darkBorder p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl max-h-[50dvh] overflow-y-auto" dir="rtl">
+      <div class="w-10 h-1 rounded-full bg-brand-peachBorder/80 dark:bg-warm-darkBorder mx-auto mb-3"></div>
+      <div class="grid grid-cols-8 gap-2 text-2xl">
+        ${uniqueEmojis.map((e) => `<button type="button" data-emoji="${escapeAttr(e)}" class="w-9 h-9 rounded-xl hover:bg-brand-orange/10 flex items-center justify-center transition cursor-pointer active:scale-95">${e}</button>`).join('')}
+      </div>
+    </div>
+  `;
+
+  // Close on backdrop click
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      overlay.remove();
+    }
+  });
+
+  // Handle emoji selection
+  overlay.querySelectorAll<HTMLButtonElement>('button[data-emoji]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const emoji = btn.getAttribute('data-emoji');
+      if (emoji && msgId) {
+        void state.toggleMessageReaction(conv.id, msgId, emoji);
+      }
+      overlay.remove();
+    });
+  });
+
+  document.body.appendChild(overlay);
 }
 
 function openMessageContextMenu(
@@ -3939,6 +4185,17 @@ function updateMessageContextMenuInPlace(conv: Conversation): void {
             reportedMessageId: targetMsg.id,
           });
         }
+      } else if (action === 'react') {
+        const emoji = btn.getAttribute('data-emoji');
+        dismissMessageContextMenu();
+        if (emoji && targetMsg && !targetMsg.deletedAt) {
+          void state.toggleMessageReaction(conv.id, targetMsg.id, emoji);
+        }
+      } else if (action === 'react-more') {
+        const msgId = currentState.msgId;
+        dismissMessageContextMenu();
+        // Open a simple emoji picker overlay
+        openEmojiPicker(conv, msgId);
       }
     });
   });
@@ -4460,6 +4717,44 @@ export function attachChatEvents(): void {
   if (messagesListEl) {
     attachChatMessagesEvents(messagesListEl, currentActiveConv);
   }
+
+  // Selection mode event handlers
+  const exitSelectionBtn = document.getElementById('exit-selection-mode-btn');
+  if (exitSelectionBtn) {
+    exitSelectionBtn.addEventListener('click', function() { exitSelectionMode(); });
+  }
+
+  const selectAllBtn = document.getElementById('select-all-messages-btn');
+  if (selectAllBtn) {
+    selectAllBtn.addEventListener('click', function() {
+      const conv = state.getActiveConversation();
+      if (!conv) return;
+      conv.messages.forEach(function(m) {
+        if (m.senderId !== 'system' && !m.deletedAt) {
+          selectedMessageIds.add(m.id);
+        }
+      });
+      refreshChatRoomInPlace();
+    });
+  }
+
+  // Checkbox toggle handlers
+  document.querySelectorAll<HTMLInputElement>('input[data-msg-select-id]').forEach(function(cb) {
+    cb.addEventListener('change', function() {
+      const msgId = cb.getAttribute('data-msg-select-id');
+      if (!msgId) return;
+      if (cb.checked) {
+        selectedMessageIds.add(msgId);
+      } else {
+        selectedMessageIds.delete(msgId);
+      }
+      if (selectedMessageIds.size === 0) {
+        exitSelectionMode();
+      } else {
+        refreshChatRoomInPlace();
+      }
+    });
+  });
 
   // Back button in chat room
   const backBtn = document.getElementById('back-to-chats-btn');
