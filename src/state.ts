@@ -2411,6 +2411,15 @@ class AppStateManager {
           onMessageEvent: (eventType, row) => {
             void this.handleRealtimeMessageEvent(userId, eventType, row);
           },
+          onMessageReactionEvent: (messageId) => {
+            if (this.supabaseAuthUserId !== userId) return;
+            const activeId = this.activeConversationId;
+            if (!activeId) return;
+            const active = this.conversations.find((c) => c.id === activeId);
+            if (active?.messages.some((message) => message.id === messageId)) {
+              void this.refreshActiveConversationMessagesInSupabase(activeId);
+            }
+          },
           onConversationUserStateEvent: (row) => {
             this.handleRealtimeConversationUserStateEvent(row);
           },
