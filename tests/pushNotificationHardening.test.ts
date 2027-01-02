@@ -89,7 +89,7 @@ describe('Push Notification Hardening (Android 10 & 13+)', () => {
       'utf8'
     );
     expect(mainActivityJava).toContain('MeowPermissionsPlugin.ensureNotificationChannels(this)');
-    expect(safePushJava).toContain('Log.w(LOG_TAG,');
+    expect(safePushJava).toContain('Logger.warn(LOG_TAG,');
   });
 
   it('logs NotificationChannel creation failures per channel instead of swallowing them silently', () => {
