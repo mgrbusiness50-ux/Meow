@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
+import android.webkit.GeolocationPermissions;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -62,6 +63,7 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
     private final Bridge meowBridge;
     private final ActivityResultLauncher<Intent> filePickerLauncher;
     private final ActivityResultLauncher<String> cameraPermissionLauncher;
+    private final ActivityResultLauncher<String[]> locationPermissionLauncher;
     private final ActivityResultLauncher<PickVisualMediaRequest> singleVisualPickerLauncher;
     private final ActivityResultLauncher<PickVisualMediaRequest> multiVisualPickerLauncher;
     private final ExecutorService uriCopyExecutor = Executors.newSingleThreadExecutor();
@@ -69,6 +71,8 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
 
     private ValueCallback<Uri[]> pendingFilePathCallback;
     private PermissionRequest pendingCameraPermissionRequest;
+    private GeolocationPermissions.Callback pendingGeolocationCallback;
+    private String pendingGeolocationOrigin;
 
     public MeowWebChromeClient(Bridge bridge) {
         super(bridge);
@@ -89,6 +93,26 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
                     }
                 } catch (Exception ignored) {
                     try { pending.deny(); } catch (Exception ignoredAgain) { }
+                }
+            }
+        );
+
+        this.locationPermissionLauncher = bridge.registerForActivityResult(
+            new ActivityResultContracts.RequestMultiplePermissions(),
+            (java.util.Map<String, Boolean> results) -> {
+                GeolocationPermissions.Callback callback = pendingGeolocationCallback;
+                String origin = pendingGeolocationOrigin;
+                pendingGeolocationCallback = null;
+                pendingGeolocationOrigin = null;
+                if (callback == null || origin == null) return;
+                Context context = meowBridge != null ? meowBridge.getContext() : null;
+                boolean allowed = context != null &&
+                    (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED);
+                try {
+                    callback.invoke(origin, allowed, false);
+                } catch (Exception ignored) {
+                    // Ignore a stale WebView geolocation callback.
                 }
             }
         );
@@ -126,6 +150,11 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
         if (pendingCameraPermissionRequest != null) {
             try { pendingCameraPermissionRequest.deny(); } catch (Exception ignored) { }
             pendingCameraPermissionRequest = null;
+        }
+        if (pendingGeolocationCallback != null && pendingGeolocationOrigin != null) {
+            try { pendingGeolocationCallback.invoke(pendingGeolocationOrigin, false, false); } catch (Exception ignored) { }
+            pendingGeolocationCallback = null;
+            pendingGeolocationOrigin = null;
         }
         scheduleStalePickerCacheCleanup();
         uriCopyExecutor.shutdownNow();
@@ -175,6 +204,42 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
             } catch (Exception ex) {
                 Logger.warn("MeowFilePicker", "Failed delivering file chooser result: " + ex.getMessage());
             }
+        }
+    }
+
+    @Override
+    public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+        if (callback == null) return;
+        Context context = meowBridge != null ? meowBridge.getContext() : null;
+        if (context == null || origin == null || !origin.startsWith("https://")) {
+            callback.invoke(origin, false, false);
+            return;
+        }
+
+        boolean alreadyGranted =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (alreadyGranted) {
+            // Re-check Android's permission on each WebView request without showing another system dialog.
+            callback.invoke(origin, true, false);
+            return;
+        }
+
+        if (pendingGeolocationCallback != null && pendingGeolocationOrigin != null) {
+            try { pendingGeolocationCallback.invoke(pendingGeolocationOrigin, false, false); } catch (Exception ignored) { }
+        }
+        pendingGeolocationCallback = callback;
+        pendingGeolocationOrigin = origin;
+        try {
+            locationPermissionLauncher.launch(new String[] {
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            });
+        } catch (Exception ex) {
+            pendingGeolocationCallback = null;
+            pendingGeolocationOrigin = null;
+            callback.invoke(origin, false, false);
+            Logger.warn("MeowLocation", "Location permission request could not be launched: " + ex.getMessage());
         }
     }
 
