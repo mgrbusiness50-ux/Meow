@@ -414,7 +414,7 @@ describe('Edge Function: admin-reply-support', () => {
           ok: false,
           status: 401,
           provider: 'brevo',
-          errorText: 'xkeysib-secret-leak-should-be-redacted',
+          errorText: 'xkeysib-dummy',
         }),
       }
     );

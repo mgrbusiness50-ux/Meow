@@ -288,7 +288,7 @@ describe('Push Outbox operations', () => {
     process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
       project_id: 'meow-proj',
       client_email: 'fcm@meow-proj.iam.gserviceaccount.com',
-      private_key: '-----BEGIN PRIVATE KEY-----\\nAAAA\\n-----END PRIVATE KEY-----',
+      private_key: 'dummy-key',
     });
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const outboxRow: Record<string, unknown> = {

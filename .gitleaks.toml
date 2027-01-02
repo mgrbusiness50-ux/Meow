@@ -27,11 +27,6 @@ paths = [
   '''^tests/otpRecovery\.test\.ts$''',
   '''^tests/meowComprehensiveFixes\.test\.ts$''',
   '''^tests/rebuildHardening\.test\.ts$''',
-  '''^tests/notificationsOtpHardening\.test\.ts$''',
-  '''^tests/phase2Hardening\.test\.ts$''',
-  '''^tests/phase4BackendAuditFixes\.test\.ts$''',
-  '''^tests/pushOutboxOperations\.test\.ts$''',
-  '''^tests/securityHardeningP1\.test\.ts$''',
 ]
 
 # Guard against real provider credentials that local setup files may contain.
