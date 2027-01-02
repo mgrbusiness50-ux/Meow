@@ -63,8 +63,10 @@ describe('Chat Save Image to Gallery, Context Menu Restriction, RTL Swipe-to-Rep
     expect(manifestSrc).not.toContain('READ_MEDIA_IMAGES');
     expect(manifestSrc).not.toContain('READ_MEDIA_VIDEO');
     expect(manifestSrc).not.toContain('android.permission.CAMERA');
-    expect(manifestSrc).not.toContain('ACCESS_FINE_LOCATION');
-    expect(manifestSrc).not.toContain('ACCESS_COARSE_LOCATION');
+    // Location is intentionally declared for the app's location-based matching flow.
+    expect(manifestSrc).toContain('android.permission.ACCESS_FINE_LOCATION');
+    expect(manifestSrc).toContain('android.permission.ACCESS_COARSE_LOCATION');
+    expect(manifestSrc).not.toContain('ACCESS_BACKGROUND_LOCATION');
   });
 
   it('saveChatImageToDevice uses native MeowMedia plugin on Android, surfaces errors, blocks unsafe URLs, and falls back on web', async () => {
