@@ -378,6 +378,9 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(manifest).toContain('android.permission.VIBRATE');
     expect(manifest).toContain('android.permission.ACCESS_COARSE_LOCATION');
     expect(manifest).toContain('android.permission.ACCESS_FINE_LOCATION');
+    expect(manifest).toContain('android.hardware.location" android:required="false"');
+    expect(manifest).toContain('android.hardware.location.gps" android:required="false"');
+    expect(manifest).toContain('android.hardware.location.network" android:required="false"');
     expect(manifest).toContain('android.hardware.microphone');
     expect(manifest).toContain('com.google.firebase.messaging.default_notification_channel_id');
     expect(manifest).toContain('meow_notifications');
