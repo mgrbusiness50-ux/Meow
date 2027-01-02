@@ -84,7 +84,11 @@ describe('Push Notification Hardening (Android 10 & 13+)', () => {
     expect(safePushJava).not.toContain('getMethod("getApps"');
     expect(safePushJava).toContain('Build.VERSION_CODES.TIRAMISU');
     expect(safePushJava).toContain('areNotificationsEnabled()');
-    expect(safePushJava).toContain('MeowPermissionsPlugin.ensureNotificationChannels(getContext())');
+    const mainActivityJava = fs.readFileSync(
+      path.join(ROOT_DIR, 'android/app/src/main/java/com/meow/app/MainActivity.java'),
+      'utf8'
+    );
+    expect(mainActivityJava).toContain('MeowPermissionsPlugin.ensureNotificationChannels(this)');
     expect(safePushJava).toContain('Log.w(LOG_TAG,');
   });
 
