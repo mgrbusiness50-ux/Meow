@@ -1,7 +1,5 @@
-{
-  "appVersion": "1.2.2",
-  "buildNumber": 8,
+{"appVersion": "1.2.2",
+  "buildNumber": 9,
   "minNativeVersion": "1.2.0",
   "channel": "production",
-  "releaseNotes": "تحسينات في إشعارات FCM وتسجيل الأجهزة، مع دعم أفضل لنظام Android 10."
-}
+  "releaseNotes": "بناء نهائي الإصدار 9 مع تحسينات في إشعارات FCM وأيقونة الإشعار."}
