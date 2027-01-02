@@ -4,6 +4,7 @@ import { MeowApp } from './ui/App.ts';
 import { state } from './state.ts';
 import { initUpdateService } from './services/updateService.ts';
 import { setupGlobalInteractions } from './utils/globalInteractions.ts';
+import { initMotionTier } from './utils/motion.ts';
 
 function setupAndroidBackHandler(): void {
   try {
@@ -102,6 +103,7 @@ async function bootMeowApp(): Promise<void> {
     const app = new MeowApp(rootElement);
     app.init();
   }
+  initMotionTier();
   setupGlobalInteractions();
 
   // 2. Mark running bundle ready only after successful mount (OTA rollback protection)

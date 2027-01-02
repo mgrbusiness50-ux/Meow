@@ -186,6 +186,12 @@ export interface ChatMessageReply {
   type?: 'text' | 'image' | 'video' | 'file' | 'audio' | 'sticker';
 }
 
+export interface ChatMessageReaction {
+  emoji: string;
+  userId: string;
+  createdAt?: string;
+}
+
 export interface ChatMessage {
   id: string;
   legacyId?: string;
@@ -204,6 +210,7 @@ export interface ChatMessage {
   stickerEmoji?: string;
   stickerTitle?: string;
   replyTo?: ChatMessageReply;
+  reactions?: ChatMessageReaction[];
   editedAt?: string;
   deletedAt?: string;
   senderIsDeleted?: boolean;
@@ -212,7 +219,7 @@ export interface ChatMessage {
   createdAtMs?: number;
   isFromUser: boolean;
   status?: 'sent' | 'delivered' | 'read';
-  localStatus?: 'sending' | 'sent' | 'failed';
+  localStatus?: 'sending' | 'pending_offline' | 'sent' | 'failed';
   localError?: string;
 }
 

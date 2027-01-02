@@ -221,26 +221,25 @@ describe('Chat Save Image to Gallery, Context Menu Restriction, RTL Swipe-to-Rep
     document.body.innerHTML = renderChatView();
     attachChatEvents();
 
-    // Menu MUST stay hidden on bubble click, long-press, and contextmenu
+    // Chevron trigger is removed; plain short click does NOT enter selection mode
     const textRow = document.querySelector<HTMLElement>('#chat-messages-list [data-msg-id="m-text"]')!;
     const textBubble = textRow.querySelector<HTMLElement>('.chat-msg-bubble')!;
+    expect(textRow.querySelector('.chat-msg-menu-trigger')).toBeNull();
     textBubble.click();
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
-    textRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
-    textRow.dispatchEvent(makeTouchEvent('touchstart', 120, 200));
-    await vi.advanceTimersByTimeAsync(600);
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
-    textRow.dispatchEvent(makeTouchEvent('touchend', 120, 200));
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('chat-reaction-bar')).toBeNull();
 
-    // Chevron arrow opens menu with Reply and Report
-    textRow.querySelector<HTMLButtonElement>('.chat-msg-menu-trigger')!.click();
-    const menu = document.getElementById('chat-msg-context-menu');
-    expect(menu).not.toBeNull();
-    expect(menu?.querySelector('[data-context-action="reply"]')).not.toBeNull();
-    expect(menu?.querySelector('[data-context-action="report"]')).not.toBeNull();
-    document.getElementById('chat-msg-context-backdrop')?.click();
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    // Long-press on bubble enters contextual selection header + floating Reactions Bar
+    textBubble.dispatchEvent(makeTouchEvent('touchstart', 120, 200));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-reaction-bar')).not.toBeNull();
+    expect(document.getElementById('chat-selection-reply-btn')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-selection-report-btn')?.classList.contains('hidden')).toBe(false);
+    textBubble.dispatchEvent(makeTouchEvent('touchend', 120, 200));
+    document.getElementById('chat-selection-cancel-btn')?.click();
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('chat-reaction-bar')).toBeNull();
 
     // Vertical scrolling must NOT trigger reply
     textRow.dispatchEvent(makeTouchEvent('touchstart', 100, 100));
@@ -277,7 +276,7 @@ describe('Chat Save Image to Gallery, Context Menu Restriction, RTL Swipe-to-Rep
       const wrap = row.querySelector<HTMLElement>(':scope > div')!;
       row.dispatchEvent(makeTouchEvent('touchstart', 80, 120));
       row.dispatchEvent(makeTouchEvent('touchmove', 150, 122));
-      expect(wrap.style.transform).toContain('translateX(');
+      expect(wrap.style.transform).toContain('translate3d(');
       row.dispatchEvent(makeTouchEvent('touchend', 150, 122));
       expect(wrap.style.transform).toBe('');
       const bar = document.getElementById('chat-reply-preview-bar')!;

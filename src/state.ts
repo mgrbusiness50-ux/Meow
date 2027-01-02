@@ -58,14 +58,17 @@ import {
 import {
   clearChatSignedUrlCache,
   deleteChatMediaObjects,
+  deleteMessageReactionInSupabase,
   editMessageInSupabase,
   fetchMessageAttachmentsMap,
+  fetchMessageReactionsMap,
   markMessagesDeliveredInSupabase,
   resolveChatMediaSignedUrl,
   sendExtendedChatMessageInSupabase,
   setConversationMutedInSupabase,
   softDeleteMessageInSupabase,
   uploadChatMediaInSupabase,
+  upsertMessageReactionInSupabase,
 } from './services/supabaseChatService.ts';
 import {
   AVATARS_BUCKET,
@@ -329,6 +332,9 @@ class AppStateManager {
   private reconnectSyncBannerMessage: string | null = null;
   private reconnectBannerTimer: ReturnType<typeof setTimeout> | null = null;
   private activeReconnectSyncPromise: Promise<void> | null = null;
+  private activeChatOutboxFlushPromise: Promise<number> | null = null;
+  private reactionsTableMissing: boolean = false;
+  private activeChatRoomBackHandler: (() => boolean) | null = null;
   private selectedPetForDetail: Pet | null = null;
   private selectedGroupMemberFocusId: string | null = null;
   private selectedPetForRequest: Pet | null = null;
@@ -731,6 +737,7 @@ class AppStateManager {
       });
       window.addEventListener('online', () => {
         void this.syncAfterNetworkReconnect();
+        void this.flushPendingChatOutbox();
         void this.flushPendingAdminEmailRetries();
       });
       if (typeof document !== 'undefined') {
@@ -2052,16 +2059,29 @@ class AppStateManager {
         }
         const w = res.data;
 
-        // Preserve any unconfirmed local optimistic messages ('sending' / 'failed') and celebration flags across rehydration
+        // Preserve any unconfirmed local optimistic messages ('sending' / 'pending_offline' / 'failed'), reactions, and celebration flags across rehydration
         const existingConvById = new Map<string, Conversation>();
         const pendingByConvId = new Map<string, ChatMessage[]>();
+        const reactionsByConvId = new Map<string, Map<string, ChatMessage['reactions']>>();
         for (const existingConv of this.conversations) {
           existingConvById.set(existingConv.id, existingConv);
           const pendingMsgs = existingConv.messages.filter(
-            (m) => m.localStatus === 'sending' || m.localStatus === 'failed'
+            (m) =>
+              m.localStatus === 'sending' ||
+              m.localStatus === 'pending_offline' ||
+              m.localStatus === 'failed'
           );
           if (pendingMsgs.length > 0) {
             pendingByConvId.set(existingConv.id, pendingMsgs);
+          }
+          const rxMap = new Map<string, ChatMessage['reactions']>();
+          for (const m of existingConv.messages) {
+            if (Array.isArray(m.reactions) && m.reactions.length > 0) {
+              rxMap.set(m.id, m.reactions.map((r) => ({ ...r })));
+            }
+          }
+          if (rxMap.size > 0) {
+            reactionsByConvId.set(existingConv.id, rxMap);
           }
         }
 
@@ -2077,7 +2097,14 @@ class AppStateManager {
             this.recordLocalCelebrationKey(celebKey);
           }
 
-          const clonedMessages = hydratedConv.messages.map((m) => ({ ...m }));
+          const existingReactions = reactionsByConvId.get(hydratedConv.id);
+          const clonedMessages = hydratedConv.messages.map((m) => {
+            const localRx = existingReactions?.get(m.id);
+            if ((!m.reactions || m.reactions.length === 0) && localRx) {
+              return { ...m, reactions: localRx };
+            }
+            return { ...m };
+          });
           const pending = pendingByConvId.get(hydratedConv.id);
           if (pending && pending.length > 0) {
             const existingIds = new Set(clonedMessages.map((m) => m.id));
@@ -2112,7 +2139,10 @@ class AppStateManager {
             latest?.createdAtMs ?? 0
           );
           const lastMessage =
-            latest && (latest.localStatus === 'sending' || latest.localStatus === 'failed')
+            latest &&
+            (latest.localStatus === 'sending' ||
+              latest.localStatus === 'pending_offline' ||
+              latest.localStatus === 'failed')
               ? latest.type === 'sticker'
                 ? `🎭 ملصق: ${latest.stickerTitle || latest.stickerEmoji || 'مياو'}`
                 : latest.type === 'image'
@@ -2747,6 +2777,7 @@ class AppStateManager {
           if (syncSucceeded) {
             this.syncRealtimeAuthToken(this.supabaseSession?.access_token);
             this.ensureWorkspaceRealtime(targetUserId);
+            void this.flushPendingChatOutbox();
             this.persistOfflineSnapshotForCurrentUser();
             this.retryAndroidPushIfNeeded(targetUserId);
           }
@@ -6132,20 +6163,41 @@ class AppStateManager {
       }
 
       const pendingLocal = targetConv.messages.filter(
-        (m) => m.localStatus === 'sending' || m.localStatus === 'failed'
+        (m) =>
+          m.localStatus === 'sending' ||
+          m.localStatus === 'pending_offline' ||
+          m.localStatus === 'failed'
       );
       const existingById = new Map<string, ChatMessage>(
         targetConv.messages.map((m) => [m.id, m])
       );
+      const serverIds = res.data.map((m) => m.id);
+      let reactionsMap = new Map<string, NonNullable<ChatMessage['reactions']>>();
+      if (!this.reactionsTableMissing && serverIds.length > 0 && !this.isNetworkCurrentlyOffline()) {
+        const reactRes = await fetchMessageReactionsMap(serverIds);
+        if (!reactRes.available) {
+          this.reactionsTableMissing = true;
+        } else {
+          reactionsMap = reactRes.map;
+        }
+      }
       const merged = res.data.map((srvMsg) => {
         const local = existingById.get(srvMsg.id);
+        const srvReactions = reactionsMap.get(srvMsg.id);
+        const resolvedReactions =
+          srvReactions && srvReactions.length > 0
+            ? srvReactions
+            : local?.reactions;
         return local
           ? {
               ...srvMsg,
               status: this.getMonotonicMessageStatus(local.status, srvMsg.status),
               fileUrl: srvMsg.fileUrl || local.fileUrl,
+              reactions: resolvedReactions,
             }
-          : srvMsg;
+          : resolvedReactions
+            ? { ...srvMsg, reactions: resolvedReactions }
+            : srvMsg;
       });
       const mergedIds = new Set(merged.map((m) => m.id));
       const sortedFetched = [...merged].sort((a, b) => this.compareMessagesChronological(a, b));
@@ -6165,6 +6217,7 @@ class AppStateManager {
           !mergedIds.has(existingMsg.id) &&
           this.isMessageOlderThanCursor(existingMsg, oldestFetchedCursor) &&
           existingMsg.localStatus !== 'sending' &&
+          existingMsg.localStatus !== 'pending_offline' &&
           existingMsg.localStatus !== 'failed'
         ) {
           merged.push(existingMsg);
@@ -6208,7 +6261,10 @@ class AppStateManager {
     if (!conv || !isValidUuid(actorId)) return false;
 
     const oldestSyncedMsg = conv.messages.find(
-      (m) => m.localStatus !== 'sending' && m.localStatus !== 'failed'
+      (m) =>
+        m.localStatus !== 'sending' &&
+        m.localStatus !== 'pending_offline' &&
+        m.localStatus !== 'failed'
     );
     const fallbackCursor: ConversationMessageCursor | undefined =
       oldestSyncedMsg && (oldestSyncedMsg.createdAtIso || oldestSyncedMsg.createdAtMs)
@@ -9704,8 +9760,8 @@ class AppStateManager {
     if (this.canSyncToSupabase()) {
       if (this.isNetworkCurrentlyOffline()) {
         this.isOfflineState = true;
-        newMsg.localStatus = 'failed';
-        newMsg.localError = 'لا يوجد اتصال بالإنترنت';
+        newMsg.localStatus = 'pending_offline';
+        newMsg.localError = 'بانتظار الاتصال بالإنترنت';
         this.persistOfflineSnapshotForCurrentUser();
       } else {
         void sendExtendedChatMessageInSupabase({
@@ -9731,11 +9787,14 @@ class AppStateManager {
           } else {
             if (isNetworkOrOfflineError(res.errorMessage)) {
               this.isOfflineState = true;
+              targetMsg.localStatus = 'pending_offline';
+              targetMsg.localError = 'بانتظار الاتصال بالإنترنت';
+              this.persistOfflineSnapshotForCurrentUser();
+            } else {
+              targetMsg.localStatus = 'failed';
+              targetMsg.localError =
+                res.errorMessage || 'ما اتبعتتش الرسالة، دوس عشان تجرب تاني.';
             }
-            targetMsg.localStatus = 'failed';
-            targetMsg.localError = isNetworkOrOfflineError(res.errorMessage)
-              ? 'لا يوجد اتصال بالإنترنت'
-              : res.errorMessage || 'ما اتبعتتش الرسالة، دوس عشان تجرب تاني.';
           }
           this.notify();
         });
@@ -10132,7 +10191,14 @@ class AppStateManager {
   ): Promise<void> {
     const conv = this.conversations.find((c) => c.id === conversationId);
     const targetMsg = conv?.messages.find((m) => m.id === messageId);
-    if (!conv || conv.isFrozen || !targetMsg || targetMsg.localStatus !== 'failed') return;
+    if (
+      !conv ||
+      conv.isFrozen ||
+      !targetMsg ||
+      (targetMsg.localStatus !== 'failed' && targetMsg.localStatus !== 'pending_offline')
+    ) {
+      return;
+    }
     if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return;
     }
@@ -11232,6 +11298,9 @@ class AppStateManager {
       return true;
     }
     if (this.currentTab === 'chat' && this.activeConversationId) {
+      if (this.activeChatRoomBackHandler && this.activeChatRoomBackHandler()) {
+        return true;
+      }
       this.setActiveConversationId(null);
       return true;
     }
@@ -11240,6 +11309,177 @@ class AppStateManager {
       return true;
     }
     return false;
+  }
+
+  public registerChatRoomBackHandler(handler: (() => boolean) | null): void {
+    this.activeChatRoomBackHandler = handler;
+  }
+
+  public getPendingOfflineMessageCount(conversationId?: string): number {
+    let count = 0;
+    for (const conv of this.conversations) {
+      if (conversationId && conv.id !== conversationId) continue;
+      for (const msg of conv.messages) {
+        if (msg.localStatus === 'pending_offline') count += 1;
+      }
+    }
+    return count;
+  }
+
+  public async flushPendingChatOutbox(): Promise<number> {
+    if (!this.canSyncToSupabase() || this.isNetworkCurrentlyOffline()) {
+      return 0;
+    }
+    if (this.activeChatOutboxFlushPromise) {
+      return this.activeChatOutboxFlushPromise;
+    }
+
+    const run = (async (): Promise<number> => {
+      const actorId = this.supabaseAuthUserId || this.user.id;
+      if (!isValidUuid(actorId)) return 0;
+
+      const queued: Array<{ conv: Conversation; msg: ChatMessage }> = [];
+      const seenIds = new Set<string>();
+      for (const conv of this.conversations) {
+        if (conv.isFrozen) continue;
+        for (const msg of conv.messages) {
+          if (msg.localStatus !== 'pending_offline' || msg.deletedAt) continue;
+          const dedupeKey = (msg.legacyId || msg.id || '').trim();
+          if (!dedupeKey || seenIds.has(dedupeKey)) continue;
+          seenIds.add(dedupeKey);
+          // Skip unuploaded local media blobs safely
+          if (
+            msg.type &&
+            msg.type !== 'text' &&
+            !msg.storagePath &&
+            /^(?:data|blob):/i.test((msg.fileUrl || '').trim())
+          ) {
+            continue;
+          }
+          queued.push({ conv, msg });
+        }
+      }
+
+      if (queued.length === 0) return 0;
+      queued.sort((a, b) => this.compareMessagesChronological(a.msg, b.msg));
+
+      let sentCount = 0;
+      for (const item of queued) {
+        if (this.isNetworkCurrentlyOffline()) break;
+        const { conv, msg } = item;
+        msg.localStatus = 'sending';
+        msg.localError = undefined;
+        msg.senderId = actorId;
+        this.notify();
+
+        const res = await sendExtendedChatMessageInSupabase({
+          id: msg.id,
+          conversationId: conv.id,
+          senderId: actorId,
+          message: msg,
+        });
+
+        const liveMsg = conv.messages.find((m) => m.id === msg.id);
+        if (!liveMsg) continue;
+
+        if (res.success && res.data) {
+          liveMsg.status = this.getMonotonicMessageStatus(
+            liveMsg.status,
+            res.data.status || 'sent'
+          );
+          liveMsg.localStatus = 'sent';
+          liveMsg.localError = undefined;
+          liveMsg.timestamp = res.data.timestamp || liveMsg.timestamp;
+          liveMsg.createdAtMs = res.data.createdAtMs || liveMsg.createdAtMs;
+          if (res.data.fileUrl) liveMsg.fileUrl = res.data.fileUrl;
+          conv.messages.sort((a, b) => this.compareMessagesChronological(a, b));
+          sentCount += 1;
+        } else if (isNetworkOrOfflineError(res.errorMessage)) {
+          this.isOfflineState = true;
+          liveMsg.localStatus = 'pending_offline';
+          liveMsg.localError = 'بانتظار الاتصال بالإنترنت';
+          break;
+        } else {
+          liveMsg.localStatus = 'failed';
+          liveMsg.localError = res.errorMessage || 'ما اتبعتتش الرسالة، دوس عشان تجرب تاني.';
+        }
+      }
+
+      this.persistOfflineSnapshotForCurrentUser();
+      this.notify();
+      return sentCount;
+    })();
+
+    this.activeChatOutboxFlushPromise = run;
+    try {
+      return await run;
+    } finally {
+      this.activeChatOutboxFlushPromise = null;
+    }
+  }
+
+  public async toggleMessageReaction(
+    conversationId: string,
+    messageId: string,
+    emoji: string
+  ): Promise<{ success: boolean; activeEmoji: string | null; errorMessage?: string }> {
+    const cleanEmoji = (emoji || '').trim().slice(0, 16);
+    const conv = this.conversations.find((c) => c.id === conversationId);
+    const msg = conv?.messages.find((m) => m.id === messageId);
+    if (!conv || !msg || !cleanEmoji || msg.deletedAt || msg.senderId === 'system' || conv.isFrozen) {
+      return { success: false, activeEmoji: null, errorMessage: 'لا يمكن التفاعل مع هذه الرسالة.' };
+    }
+
+    const actorId = this.supabaseAuthUserId || this.user.id;
+    const prevReactions = Array.isArray(msg.reactions) ? msg.reactions.map((r) => ({ ...r })) : [];
+    const existingMine = prevReactions.find((r) => r.userId === actorId);
+    const isRemoving = existingMine?.emoji === cleanEmoji;
+    const nextReactions = isRemoving
+      ? prevReactions.filter((r) => r.userId !== actorId)
+      : [
+          ...prevReactions.filter((r) => r.userId !== actorId),
+          { emoji: cleanEmoji, userId: actorId, createdAt: new Date().toISOString() },
+        ];
+
+    // Optimistic update + persist offline snapshot immediately
+    msg.reactions = nextReactions;
+    this.persistOfflineSnapshotForCurrentUser();
+    this.notify();
+
+    if (
+      this.canSyncToSupabase() &&
+      !this.reactionsTableMissing &&
+      !this.isNetworkCurrentlyOffline() &&
+      isValidUuid(messageId) &&
+      isValidUuid(actorId) &&
+      msg.localStatus !== 'pending_offline'
+    ) {
+      const res = isRemoving
+        ? await deleteMessageReactionInSupabase(messageId, actorId)
+        : await upsertMessageReactionInSupabase(messageId, actorId, cleanEmoji);
+
+      if (!res.success) {
+        if (res.tableMissing) {
+          this.reactionsTableMissing = true;
+        } else if (!isNetworkOrOfflineError(res.errorMessage)) {
+          // Rollback only on explicit server rejection
+          msg.reactions = prevReactions;
+          this.persistOfflineSnapshotForCurrentUser();
+          this.pushActionFeedback(res.errorMessage || 'تعذر حفظ التفاعل.', 'error');
+          this.notify();
+          return {
+            success: false,
+            activeEmoji: existingMine?.emoji ?? null,
+            errorMessage: res.errorMessage,
+          };
+        }
+      }
+    }
+
+    return {
+      success: true,
+      activeEmoji: isRemoving ? null : cleanEmoji,
+    };
   }
 }
 

@@ -536,11 +536,197 @@ a[role="button"]:not(.no-active-scale):active,
   .category-species-btn,
   .btn-brand-primary,
   .btn-brand-secondary,
-  .btn-bubbly {
+  .btn-bubbly,
+  .meow-toggle-squash-active,
+  .meow-origin-menu,
+  .meow-glide-pill,
+  .meow-hold-progress,
+  .meow-search-expand-panel,
+  .meow-skeleton-bar,
+  .meow-liquid-heart-pop,
+  .meow-btn-progress-bar {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* =====================================================================
+ * Meow 10-Motion System (GPU-composited transform & opacity only)
+ * ===================================================================== */
+
+/* 1. Toggle Squash */
+@keyframes meow-toggle-squash {
+  0% { transform: scale3d(1, 1, 1); }
+  40% { transform: scale3d(0.91, 0.96, 1); }
+  75% { transform: scale3d(1.04, 0.98, 1); }
+  100% { transform: scale3d(1, 1, 1); }
+}
+.meow-toggle-squash-active {
+  animation: meow-toggle-squash 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 2. Hold to confirm */
+.meow-hold-confirm {
+  position: relative;
+  overflow: hidden;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.meow-hold-progress {
+  position: absolute;
+  inset: 0;
+  background: rgba(239, 68, 68, 0.28);
+  transform-origin: right center;
+  transform: scaleX(0);
+  transition-property: transform;
+  transition-timing-function: linear;
+  pointer-events: none;
+}
+
+/* 4. Tap Pill glide (transform-only GPU pill) */
+.meow-glide-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: 9999px;
+  background: #F47B20;
+  pointer-events: none;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  z-index: 0;
+}
+
+/* 5. Skeleton handoff */
+@keyframes meow-skeleton-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.85; }
+}
+.meow-skeleton-bar {
+  animation: meow-skeleton-pulse 1.15s ease-in-out infinite;
+}
+.meow-content-handoff {
+  animation: meow-fade-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 6. Button to Progress */
+.meow-btn-progress {
+  position: relative;
+  overflow: hidden;
+}
+.meow-btn-progress-bar {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.26);
+  transform-origin: right center;
+  transition: transform 180ms ease-out;
+  pointer-events: none;
+}
+
+/* 7. Origin-aware menu */
+@keyframes meow-origin-menu-in {
+  0% {
+    opacity: 0;
+    transform: scale3d(0.86, 0.86, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+}
+.meow-origin-menu {
+  animation: meow-origin-menu-in 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+/* 8. Search expand (scaleX + opacity only, zero width thrash) */
+.meow-search-expand-panel {
+  transform-origin: right center;
+  transform: scaleX(0);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease-out;
+  will-change: transform, opacity;
+}
+.meow-search-expand-panel.is-expanded {
+  transform: scaleX(1);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 9. Velocity tilt (subtle swipe feedback, disabled on lite/reduced) */
+.meow-velocity-tilt {
+  will-change: transform;
+}
+
+/* 10. Liquid heart (one-shot pop on 🧡 reaction) */
+@keyframes meow-liquid-heart-anim {
+  0% { transform: scale3d(0.82, 0.82, 1); }
+  38% { transform: scale3d(1.22, 1.18, 1); }
+  72% { transform: scale3d(0.96, 1.02, 1); }
+  100% { transform: scale3d(1, 1, 1); }
+}
+@keyframes meow-liquid-drop {
+  0% {
+    opacity: 0.9;
+    transform: translate3d(0, 0, 0) scale(0.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drop-x, 12px), var(--drop-y, -16px), 0) scale(0.25);
+  }
+}
+.meow-liquid-heart-pop {
+  position: relative;
+  animation: meow-liquid-heart-anim 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.meow-liquid-heart-burst {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.meow-liquid-heart-burst > i {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: #F47B20;
+  animation: meow-liquid-drop 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.meow-liquid-heart-burst > i:nth-child(1) { --drop-x: -14px; --drop-y: -14px; }
+.meow-liquid-heart-burst > i:nth-child(2) { --drop-x: 14px; --drop-y: -14px; }
+.meow-liquid-heart-burst > i:nth-child(3) { --drop-x: -16px; --drop-y: 8px; }
+.meow-liquid-heart-burst > i:nth-child(4) { --drop-x: 16px; --drop-y: 8px; }
+
+/* Low-end Android tier (`data-motion-tier="lite"`) */
+html[data-motion-tier="lite"] .meow-skeleton-bar {
+  animation: none;
+  opacity: 0.55;
+}
+html[data-motion-tier="lite"] .meow-origin-menu {
+  animation-duration: 120ms;
+}
+html[data-motion-tier="lite"] .meow-glide-pill,
+html[data-motion-tier="lite"] .meow-search-expand-panel {
+  transition-duration: 120ms;
+}
+html[data-motion-tier="lite"] .meow-liquid-heart-burst {
+  display: none;
+}
+
+/* Reaction bar & chips */
+.chat-msg-bubble.is-selected {
+  box-shadow: 0 0 0 2px #F47B20, 0 4px 12px rgba(244, 123, 32, 0.22);
+}
+.chat-msg-row.is-selected {
+  background: rgba(244, 123, 32, 0.10);
+  border-radius: 16px;
 }
 
 /* Pull-to-refresh free 3-dots loader (no circular container) */

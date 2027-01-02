@@ -1,4 +1,4 @@
-import { ChatMessage } from '../types.ts';
+import { ChatMessage, ChatMessageReaction } from '../types.ts';
 import { getSupabaseClient, getSupabaseConfig, isSupabaseConfigured } from './supabaseClient.ts';
 import {
   DbMessageAttachmentInsert,
@@ -1085,3 +1085,140 @@ export async function markMessagesDeliveredInSupabase(
     // Ignore if RPC not deployed yet or offline
   }
 }
+
+function isMissingReactionsTableError(err: unknown): boolean {
+  const code = String((err as { code?: string } | null)?.code || '');
+  const message = String((err as { message?: string } | null)?.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    (message.includes('message_reactions') &&
+      (message.includes('does not exist') || message.includes('schema cache')))
+  );
+}
+
+export async function fetchMessageReactionsMap(
+  messageIds: string[]
+): Promise<{
+  available: boolean;
+  map: Map<string, ChatMessageReaction[]>;
+}> {
+  const map = new Map<string, ChatMessageReaction[]>();
+  const client = getSupabaseClient();
+  const validIds = Array.from(new Set(messageIds.filter((id) => isValidUuid(id))));
+  if (!client || validIds.length === 0) {
+    return { available: true, map };
+  }
+
+  try {
+    const { data, error } = await client
+      .from('message_reactions')
+      .select('message_id, user_id, emoji, created_at')
+      .in('message_id', validIds);
+
+    if (error) {
+      if (isMissingReactionsTableError(error)) {
+        return { available: false, map };
+      }
+      return { available: true, map };
+    }
+
+    if (Array.isArray(data)) {
+      for (const row of data as Array<{
+        message_id: string;
+        user_id: string;
+        emoji: string;
+        created_at?: string;
+      }>) {
+        if (!row?.message_id || !row?.user_id || !row?.emoji) continue;
+        const list = map.get(row.message_id) || [];
+        list.push({
+          emoji: row.emoji,
+          userId: row.user_id,
+          createdAt: row.created_at,
+        });
+        map.set(row.message_id, list);
+      }
+    }
+    return { available: true, map };
+  } catch {
+    return { available: true, map };
+  }
+}
+
+export async function upsertMessageReactionInSupabase(
+  messageId: string,
+  userId: string,
+  emoji: string
+): Promise<{ success: boolean; tableMissing?: boolean; errorMessage?: string }> {
+  const client = getSupabaseClient();
+  const cleanEmoji = (emoji || '').trim().slice(0, 16);
+  if (!client || !isValidUuid(messageId) || !isValidUuid(userId) || !cleanEmoji) {
+    return { success: false, errorMessage: 'بيانات التفاعل غير صالحة.' };
+  }
+
+  try {
+    const { error } = await client
+      .from('message_reactions')
+      .upsert(
+        {
+          message_id: messageId,
+          user_id: userId,
+          emoji: cleanEmoji,
+          created_at: new Date().toISOString(),
+        },
+        { onConflict: 'message_id,user_id' }
+      );
+
+    if (error) {
+      if (isMissingReactionsTableError(error)) {
+        return { success: false, tableMissing: true };
+      }
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(error, 'تعذر حفظ التفاعل على السيرفر.'),
+      };
+    }
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      errorMessage: getDbErrorMessage(err, 'تعذر حفظ التفاعل على السيرفر.'),
+    };
+  }
+}
+
+export async function deleteMessageReactionInSupabase(
+  messageId: string,
+  userId: string
+): Promise<{ success: boolean; tableMissing?: boolean; errorMessage?: string }> {
+  const client = getSupabaseClient();
+  if (!client || !isValidUuid(messageId) || !isValidUuid(userId)) {
+    return { success: false, errorMessage: 'بيانات التفاعل غير صالحة.' };
+  }
+
+  try {
+    const { error } = await client
+      .from('message_reactions')
+      .delete()
+      .eq('message_id', messageId)
+      .eq('user_id', userId);
+
+    if (error) {
+      if (isMissingReactionsTableError(error)) {
+        return { success: false, tableMissing: true };
+      }
+      return {
+        success: false,
+        errorMessage: getDbErrorMessage(error, 'تعذر إزالة التفاعل من السيرفر.'),
+      };
+    }
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      errorMessage: getDbErrorMessage(err, 'تعذر إزالة التفاعل من السيرفر.'),
+    };
+  }
+}
+

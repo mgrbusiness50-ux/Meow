@@ -38,6 +38,15 @@ import {
   attachSheetDragToDismiss,
   showMobileToast,
 } from '../../utils/touchGestures.ts';
+import {
+  applyMenuTransformOrigin,
+  attachHoldToConfirm,
+  attachMagneticButton,
+  getActiveMotionTier,
+  triggerLiquidHeart,
+  triggerToggleSquash,
+  updateSlidingPillTransform,
+} from '../../utils/motion.ts';
 
 interface PendingMediaQueueItem {
   id: string;
@@ -104,6 +113,23 @@ let contextMenuState: {
   y: number;
 } | null = null;
 let activeContextMenuKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+const QUICK_REACTION_EMOJIS = ['😂', '🧡', '😹', '😿', '🙀'] as const;
+const RECENT_REACTIONS_STORAGE_KEY = 'meow_recent_reaction_emojis_v1';
+const REACTION_EMOJI_CATEGORIES: Record<'faces' | 'cats' | 'hands', readonly string[]> = {
+  faces: ['😀','😄','😂','🤣','😊','😍','🥰','😘','😭','😢','😱','😡','🤔','😎','🥳','😴','🙏','🥺','😅','🤗','😉','😋','🤩','😤'],
+  cats: ['😹','😻','😿','🙀','😾','😺','😸','😽','🐱','🐈','🐾','🧡','❤️','💛','💚','💙','💜','🤍','💔','✨','🔥','⭐','🎉','💫'],
+  hands: ['👍','👎','👏','🙌','🤝','✌️','🤞','🫶','💪','👋','🫡','💯','✅','❌','⚠️','❓','❗','📌'],
+};
+let selectedMessageIds = new Set<string>();
+let reactionBarAnchor: { msgId: string; x: number; y: number } | null = null;
+let isReactionEmojiPickerOpen = false;
+let reactionEmojiCategory: 'recent' | 'faces' | 'cats' | 'hands' = 'faces';
+let selectionDeleteConfirmArmed = false;
+let activeDeleteHoldCleanup: (() => void) | null = null;
+let activeMagneticCleanup: (() => void) | null = null;
+let chatListSearchOpen = false;
+let chatListSearchQuery = '';
+let activeSelectionKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 const knownConvMsgCountMap = new Map<string, number>();
 let loadingOlderConvId: string | null = null;
 const olderMessagesErrorByConvId = new Map<string, string>();
@@ -235,9 +261,14 @@ if (typeof window !== 'undefined' && !chatMediaCleanupListenerBound) {
 
 function getFilteredChatConversations(): ReturnType<typeof state.getConversations> {
   const conversations = state.getConversations();
+  const q = chatListSearchQuery.trim().toLowerCase();
   return conversations.filter((c) => {
-    if (chatCategoryFilter === 'mating') return c.petType === 'mating';
-    if (chatCategoryFilter === 'adoption') return c.petType === 'adoption';
+    if (chatCategoryFilter === 'mating' && c.petType !== 'mating') return false;
+    if (chatCategoryFilter === 'adoption' && c.petType !== 'adoption') return false;
+    if (q) {
+      const hay = `${c.otherUserName || ''} ${c.petName || ''} ${c.lastMessage || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
 }
@@ -417,7 +448,39 @@ export function renderChatView(): string {
 
       <!-- Categories & Filters Order (1. الكل, 2. التزاوج, 3. التبني, 4. العيادات) -->
       <div class="mb-3.5 flex flex-col gap-2.5">
-        ${renderChatCategoryPillsHtml(conversations.length)}
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="flex-1 min-w-0">
+            ${renderChatCategoryPillsHtml(conversations.length)}
+          </div>
+          <button
+            id="chat-list-search-toggle-btn"
+            type="button"
+            aria-label="بحث في المحادثات"
+            title="بحث"
+            class="w-10 h-10 rounded-full shrink-0 border-2 ${
+              chatListSearchOpen
+                ? 'bg-brand-orange text-white border-brand-orange'
+                : 'bg-white dark:bg-[#27201B] text-brand-dark dark:text-white border-brand-peachBorder dark:border-warm-darkBorder'
+            } flex items-center justify-center shadow-sm cursor-pointer transition active:scale-90"
+          >
+            <i class="fa-solid ${chatListSearchOpen ? 'fa-xmark' : 'fa-magnifying-glass'} text-sm"></i>
+          </button>
+        </div>
+
+        <div
+          id="chat-list-search-panel"
+          class="meow-search-expand-panel ${chatListSearchOpen ? 'is-expanded flex' : 'hidden'} items-center gap-2 rounded-full bg-white dark:bg-[#27201B] border-2 border-brand-peachBorder dark:border-warm-darkBorder px-3.5 py-2 shadow-sm"
+        >
+          <i class="fa-solid fa-magnifying-glass text-brand-orange text-xs shrink-0"></i>
+          <input
+            id="chat-list-search-input"
+            type="search"
+            value="${escapeAttr(chatListSearchQuery)}"
+            placeholder="ابحث بالاسم أو الأليف أو الرسالة..."
+            class="w-full min-w-0 bg-transparent border-0 text-sm font-bold text-brand-dark dark:text-white placeholder-brand-subtleGray focus:outline-none font-baloo"
+            autocomplete="off"
+          />
+        </div>
 
         <!-- Switcher Between Active Chats & Contact Requests -->
         ${renderChatSubTabSwitcherHtml(
@@ -1310,8 +1373,17 @@ function renderChatMessagesListHtml(
     : conv.messages;
 
   if (visibleMessages.length === 0) {
+    if (state.getOfflineStatus().isSyncing) {
+      return `
+        <div id="chat-skeleton-handoff" class="space-y-3 py-2" aria-busy="true" aria-label="جاري تحميل الرسائل">
+          <div class="flex justify-start"><div class="meow-skeleton-bar h-10 w-44 rounded-2xl bg-white/80 dark:bg-[#27201B]"></div></div>
+          <div class="flex justify-end"><div class="meow-skeleton-bar h-12 w-52 rounded-2xl bg-brand-orange/25"></div></div>
+          <div class="flex justify-start"><div class="meow-skeleton-bar h-9 w-36 rounded-2xl bg-white/80 dark:bg-[#27201B]"></div></div>
+        </div>
+      `;
+    }
     return `
-      <div class="flex justify-center my-4 select-none">
+      <div class="meow-content-handoff flex justify-center my-4 select-none">
         <span class="px-4 py-2 rounded-2xl bg-white/90 dark:bg-[#27201B]/90 border border-brand-peachBorder/70 dark:border-warm-darkBorder text-xs font-bold text-brand-subtleGray dark:text-[#D1C7BD] text-center shadow-xs font-baloo">
           ابدأ الكلام دلوقتي — كل رسائلكم محفوظة ومؤمّنة 🐾
         </span>
@@ -1382,37 +1454,30 @@ function renderChatMessagesListHtml(
 
       const statusIndicatorHtml = isUser
         ? msg.localStatus === 'sending'
-          ? `<span class="text-white/80 text-[11px]" title="بيتبعِت"><i class="fa-regular fa-clock"></i></span>`
-          : msg.localStatus === 'failed'
-            ? `<button ${retryIdAttr} type="button" data-retry-msg-id="${escapeAttr(msg.id)}" class="chat-retry-msg-btn inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black cursor-pointer hover:bg-red-700 transition" title="${escapeAttr(msg.localError || 'ما اتبعتش — دوس عشان تجرب تاني')}">
-                 <i class="fa-solid fa-circle-exclamation"></i>
-                 <span>إعادة الإرسال</span>
-               </button>`
-            : msg.status === 'read'
-              ? `<span class="text-sky-200 text-xs" title="تمت القراءة"><i class="fa-solid fa-check-double"></i></span>`
-              : msg.status === 'delivered'
-                ? `<span class="text-white/90 text-xs" title="تم التسليم"><i class="fa-solid fa-check-double"></i></span>`
-                : `<span class="text-white/80 text-xs" title="تم الإرسال"><i class="fa-solid fa-check"></i></span>`
+          ? `<span class="text-white/85 text-[11px]" title="بيتبعِت"><i class="fa-regular fa-clock"></i></span>`
+          : msg.localStatus === 'pending_offline'
+            ? `<span class="chat-msg-pending-offline inline-flex items-center gap-1 text-amber-100 text-[10px] font-bold" title="بانتظار الاتصال بالإنترنت"><i class="fa-solid fa-cloud-arrow-up text-[10px]"></i><span>بانتظار الاتصال</span></span>`
+            : msg.localStatus === 'failed'
+              ? `<button ${retryIdAttr} type="button" data-retry-msg-id="${escapeAttr(msg.id)}" class="chat-retry-msg-btn meow-btn-progress inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black cursor-pointer hover:bg-red-700 transition" title="${escapeAttr(msg.localError || 'ما اتبعتش — دوس عشان تجرب تاني')}">
+                   <i class="fa-solid fa-circle-exclamation"></i>
+                   <span>إعادة الإرسال</span>
+                 </button>`
+              : msg.status === 'read'
+                ? `<span class="text-sky-200 text-xs" title="تمت القراءة"><i class="fa-solid fa-check-double"></i></span>`
+                : msg.status === 'delivered'
+                  ? `<span class="text-white/90 text-xs" title="تم التسليم"><i class="fa-solid fa-check-double"></i></span>`
+                  : `<span class="text-white/80 text-xs" title="تم الإرسال"><i class="fa-solid fa-check"></i></span>`
         : '';
 
-      const menuTriggerBtnHtml = !isDeleted
-        ? `
-          <button
-            type="button"
-            data-msg-menu-id="${escapeAttr(msg.id)}"
-            class="chat-msg-menu-trigger w-6 h-6 rounded-full text-brand-subtleGray/70 dark:text-[#A89F91]/80 hover:text-brand-orange hover:bg-white/75 dark:hover:bg-[#27201B]/80 flex items-center justify-center transition cursor-pointer shrink-0 active:scale-90"
-            title="خيارات الرسالة"
-            aria-label="خيارات الرسالة"
-          >
-            <i class="fa-solid fa-chevron-down text-[10px]"></i>
-          </button>
-        `
-        : '';
+      const isSelected = !isDeleted && selectedMessageIds.has(msg.id);
+      const reactionsChipsHtml = !isDeleted ? renderMessageReactionsChipsHtml(msg, isUser) : '';
 
       const bubbleInnerHtml = `
         <div
-          ${!isDeleted ? `data-msg-bubble-id="${escapeAttr(msg.id)}"` : ''}
-          class="chat-msg-bubble relative min-w-0 px-4 py-2.5 shadow-sm text-right ${bubbleClass} ${
+          ${!isDeleted ? `data-msg-bubble-id="${escapeAttr(msg.id)}" tabindex="0" role="group"` : ''}
+          class="chat-msg-bubble relative min-w-0 px-4 py-2.5 shadow-sm text-right select-none ${bubbleClass} ${
+            isSelected ? 'is-selected' : ''
+          } ${
             isSearchHit ? 'meow-chat-search-hit ring-2 ring-amber-300' : ''
           }"
         >
@@ -1661,10 +1726,11 @@ function renderChatMessagesListHtml(
 
       return `
         ${unreadDividerHtml}
-        <div class="flex flex-col ${isUser ? 'items-end' : 'items-start'} ${isGrouped ? 'mt-0.5' : 'mt-2.5'} transition-all group" data-msg-id="${escapeAttr(msg.id)}">
+        <div class="chat-msg-row flex flex-col ${isUser ? 'items-end' : 'items-start'} ${isGrouped ? 'mt-0.5' : 'mt-2.5'} transition-all group px-1 ${isSelected ? 'is-selected' : ''}" data-msg-id="${escapeAttr(msg.id)}">
           <div class="flex items-center gap-1 max-w-[92%] sm:max-w-[84%]">
-            ${isUser ? `${menuTriggerBtnHtml}${bubbleInnerHtml}` : `${bubbleInnerHtml}${menuTriggerBtnHtml}`}
+            ${bubbleInnerHtml}
           </div>
+          ${reactionsChipsHtml}
         </div>
       `;
     })
@@ -2060,6 +2126,10 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
     userIsNearBottom = true;
     justSentMessageFlag = false;
     contextMenuState = null;
+    selectedMessageIds.clear();
+    reactionBarAnchor = null;
+    isReactionEmojiPickerOpen = false;
+    selectionDeleteConfirmArmed = false;
     loadingOlderConvId = null;
     pendingOlderScrollAnchor = null;
     knownConvMsgCountMap.set(conv.id, conv.messages.length);
@@ -2095,102 +2165,141 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
     <!-- WhatsApp-Style Chat Room (Meow Warm Theme) - Full Screen without Taskbar -->
     <div id="active-chat-room" data-conv-id="${escapeAttr(conv.id)}" class="fixed inset-0 z-50 bg-[#FAF4ED] dark:bg-[#1A1512] flex flex-col w-full max-w-md mx-auto shadow-2xl overflow-hidden" dir="rtl">
       
-      <!-- Top WhatsApp Header (Clean & Warm, Larger & Clear) -->
-      <header class="shrink-0 bg-[#FFF9E9] dark:bg-[#27201B] border-b-2 border-brand-peachBorder/70 dark:border-warm-darkBorder px-3.5 sm:px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between shadow-sm z-30">
-        <div class="flex items-center gap-2 min-w-0 flex-1">
-          <!-- Back button -->
-          <button 
-            id="back-to-chats-btn" 
-            class="w-10 h-10 rounded-full bg-black/5 dark:bg-white/10 hover:bg-brand-orange hover:text-white text-brand-dark dark:text-white flex items-center justify-center text-base cursor-pointer transition active:scale-90 shadow-sm shrink-0" 
-            type="button"
-            aria-label="الرجوع إلى المحادثات"
-            title="رجوع"
-          >
-            <i class="fa-solid fa-arrow-right text-lg"></i>
-          </button>
-
-          <!-- Clickable User + Pet Details Shortcut -->
-          <button
-            id="open-chat-pet-detail-btn"
-            type="button"
-            class="flex items-center gap-2.5 min-w-0 flex-1 text-right cursor-pointer hover:opacity-90 transition"
-            aria-label="عرض تفاصيل الأليف"
-          >
-            <div class="relative shrink-0">
-              <img
-                src="${escapeAttr(sanitizeImageSrc(conv.otherUserAvatar, SAFE_FALLBACK_AVATAR_SVG))}"
-                alt="${escapeAttr(conv.otherUserName)}"
-                referrerpolicy="no-referrer"
-                loading="lazy"
-                decoding="async"
-                data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
-                class="w-11 h-11 rounded-full object-cover border-2 border-brand-orange shadow-sm"
-              />
-              <span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white dark:border-[#27201B]"></span>
-            </div>
-
-            <div class="min-w-0 text-right flex-1">
-              <div class="flex items-center gap-1.5">
-                <h3 class="text-sm sm:text-base font-black text-brand-dark dark:text-white truncate font-baloo leading-tight m-0">
-                  ${escapeHtml(conv.otherUserName)}
-                </h3>
-                ${
-                  conv.isPinned
-                    ? `<span class="px-1.5 py-0.5 rounded-full bg-brand-orange/15 text-brand-orange text-[10px] font-black shrink-0"><i class="fa-solid fa-thumbtack text-[9px]"></i></span>`
-                    : ''
-                }
-                <span id="chat-header-muted-badge" class="${conv.isMuted ? 'inline-flex' : 'hidden'} px-1.5 py-0.5 rounded-full bg-black/10 dark:bg-white/10 text-brand-subtleGray text-[10px] shrink-0" title="مكتومة">
-                  <i class="fa-solid fa-bell-slash text-[9px]"></i>
-                </span>
-              </div>
-              <p id="chat-header-subtitle" class="text-[11px] sm:text-xs font-bold text-brand-orange truncate m-0 font-baloo mt-0.5">
-                ${renderChatHeaderSubtitle(conv, isGroupConv, groupCount)}
-              </p>
-            </div>
-          </button>
+      <!-- Top WhatsApp Header (Normal + Contextual Multi-Select Action Bar) -->
+      <header class="shrink-0 bg-[#FFF9E9] dark:bg-[#27201B] border-b-2 border-brand-peachBorder/70 dark:border-warm-darkBorder px-3.5 sm:px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] shadow-sm z-30">
+        <!-- Contextual Selection Action Bar (replaces header row when messages are selected) -->
+        <div id="chat-header-selection-bar" class="${selectedMessageIds.size > 0 ? 'flex' : 'hidden'} items-center justify-between gap-2 min-h-[44px]">
+          <div class="flex items-center gap-2 min-w-0">
+            <button
+              id="chat-selection-cancel-btn"
+              type="button"
+              aria-label="إلغاء التحديد"
+              title="إلغاء"
+              class="w-9 h-9 rounded-full bg-black/5 dark:bg-white/10 hover:bg-brand-orange hover:text-white text-brand-dark dark:text-white flex items-center justify-center transition cursor-pointer active:scale-90 shrink-0"
+            >
+              <i class="fa-solid fa-xmark text-base"></i>
+            </button>
+            <span id="chat-selection-count" class="text-sm sm:text-base font-black text-brand-dark dark:text-white font-baloo tabular-nums">
+              ${selectedMessageIds.size}
+            </span>
+          </div>
+          <div id="chat-selection-actions" class="flex items-center gap-1 shrink-0">
+            <button id="chat-selection-reply-btn" type="button" aria-label="رد" title="رد" class="w-9 h-9 rounded-full hover:bg-brand-orange/15 text-brand-dark dark:text-white hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90">
+              <i class="fa-solid fa-reply text-sm"></i>
+            </button>
+            <button id="chat-selection-copy-btn" type="button" aria-label="نسخ" title="نسخ" class="w-9 h-9 rounded-full hover:bg-brand-orange/15 text-brand-dark dark:text-white hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90">
+              <i class="fa-regular fa-copy text-sm"></i>
+            </button>
+            <button id="chat-selection-edit-btn" type="button" aria-label="تعديل" title="تعديل" class="w-9 h-9 rounded-full hover:bg-brand-orange/15 text-brand-dark dark:text-white hover:text-brand-orange flex items-center justify-center transition cursor-pointer active:scale-90">
+              <i class="fa-solid fa-pen text-sm"></i>
+            </button>
+            <button id="chat-selection-delete-btn" type="button" aria-label="حذف (اضغط مطوّلًا للتأكيد)" title="حذف (اضغط مطوّلًا للتأكيد)" class="meow-hold-confirm w-9 h-9 rounded-full hover:bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center transition cursor-pointer active:scale-90">
+              <i class="fa-solid fa-trash-can text-sm relative z-10"></i>
+            </button>
+            <button id="chat-selection-report-btn" type="button" aria-label="إبلاغ" title="إبلاغ" class="w-9 h-9 rounded-full hover:bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center transition cursor-pointer active:scale-90">
+              <i class="fa-solid fa-flag text-sm"></i>
+            </button>
+          </div>
         </div>
 
-        <div class="flex items-center gap-1 shrink-0">
-          <button
-            id="chat-mute-toggle-btn"
-            type="button"
-            aria-label="${conv.isMuted ? 'إلغاء كتم المحادثة' : 'كتم المحادثة'}"
-            title="${conv.isMuted ? 'إلغاء الكتم' : 'كتم الإشعارات'}"
-            class="w-9 h-9 rounded-full ${conv.isMuted ? 'bg-brand-orange/15 text-brand-orange' : 'bg-transparent hover:bg-black/5 dark:hover:bg-white/10 text-brand-dark dark:text-white'} flex items-center justify-center text-sm transition cursor-pointer active:scale-90"
-          >
-            <i class="fa-solid ${conv.isMuted ? 'fa-bell-slash' : 'fa-bell'}"></i>
-          </button>
-          ${
-            state.canRevealConversationPhone(conv) && conv.otherUserPhone
-              ? `
-              <a 
-                href="${escapeAttr(sanitizeTelUrl(conv.otherUserPhone))}" 
-                class="w-9 h-9 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center hover:bg-emerald-100 transition shadow-sm"
-                title="اتصال هاتفي"
-                aria-label="اتصال هاتفي"
-              >
-                <i class="fa-solid fa-phone text-sm"></i>
-              </a>
-              `
-              : ''
-          }
-          ${renderThreeDotsMenu({
-            userId: conv.otherUserId,
-            userName: conv.otherUserName,
-            userAvatar: conv.otherUserAvatar,
-            petId: conv.petId,
-            petName: conv.petName,
-            conversationId: conv.id,
-            isPinned: Boolean(conv.isPinned),
-            showPinActions: true,
-            showDeleteConversation: true,
-            reportTargetType: 'chat',
-            buttonClass:
-              'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-brand-dark dark:text-white hover:text-brand-orange inline-flex items-center justify-center transition cursor-pointer active:scale-90',
-            dropdownAlign: 'left',
-          })}
+        <!-- Normal Contact Header -->
+        <div id="chat-header-normal" class="${selectedMessageIds.size > 0 ? 'hidden' : 'flex'} items-center justify-between">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <!-- Back button -->
+            <button 
+              id="back-to-chats-btn" 
+              class="w-10 h-10 rounded-full bg-black/5 dark:bg-white/10 hover:bg-brand-orange hover:text-white text-brand-dark dark:text-white flex items-center justify-center text-base cursor-pointer transition active:scale-90 shadow-sm shrink-0" 
+              type="button"
+              aria-label="الرجوع إلى المحادثات"
+              title="رجوع"
+            >
+              <i class="fa-solid fa-arrow-right text-lg"></i>
+            </button>
+
+            <!-- Clickable User + Pet Details Shortcut -->
+            <button
+              id="open-chat-pet-detail-btn"
+              type="button"
+              class="flex items-center gap-2.5 min-w-0 flex-1 text-right cursor-pointer hover:opacity-90 transition"
+              aria-label="عرض تفاصيل الأليف"
+            >
+              <div class="relative shrink-0">
+                <img
+                  src="${escapeAttr(sanitizeImageSrc(conv.otherUserAvatar, SAFE_FALLBACK_AVATAR_SVG))}"
+                  alt="${escapeAttr(conv.otherUserName)}"
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  decoding="async"
+                  data-fallback-src="${escapeAttr(SAFE_FALLBACK_AVATAR_SVG)}"
+                  class="w-11 h-11 rounded-full object-cover border-2 border-brand-orange shadow-sm"
+                />
+                <span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white dark:border-[#27201B]"></span>
+              </div>
+
+              <div class="min-w-0 text-right flex-1">
+                <div class="flex items-center gap-1.5">
+                  <h3 class="text-sm sm:text-base font-black text-brand-dark dark:text-white truncate font-baloo leading-tight m-0">
+                    ${escapeHtml(conv.otherUserName)}
+                  </h3>
+                  ${
+                    conv.isPinned
+                      ? `<span class="px-1.5 py-0.5 rounded-full bg-brand-orange/15 text-brand-orange text-[10px] font-black shrink-0"><i class="fa-solid fa-thumbtack text-[9px]"></i></span>`
+                      : ''
+                  }
+                  <span id="chat-header-muted-badge" class="${conv.isMuted ? 'inline-flex' : 'hidden'} px-1.5 py-0.5 rounded-full bg-black/10 dark:bg-white/10 text-brand-subtleGray text-[10px] shrink-0" title="مكتومة">
+                    <i class="fa-solid fa-bell-slash text-[9px]"></i>
+                  </span>
+                </div>
+                <p id="chat-header-subtitle" class="text-[11px] sm:text-xs font-bold text-brand-orange truncate m-0 font-baloo mt-0.5">
+                  ${renderChatHeaderSubtitle(conv, isGroupConv, groupCount)}
+                </p>
+              </div>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-1 shrink-0">
+            <button
+              id="chat-mute-toggle-btn"
+              type="button"
+              aria-label="${conv.isMuted ? 'إلغاء كتم المحادثة' : 'كتم المحادثة'}"
+              title="${conv.isMuted ? 'إلغاء الكتم' : 'كتم الإشعارات'}"
+              class="w-9 h-9 rounded-full ${conv.isMuted ? 'bg-brand-orange/15 text-brand-orange' : 'bg-transparent hover:bg-black/5 dark:hover:bg-white/10 text-brand-dark dark:text-white'} flex items-center justify-center text-sm transition cursor-pointer active:scale-90"
+            >
+              <i class="fa-solid ${conv.isMuted ? 'fa-bell-slash' : 'fa-bell'}"></i>
+            </button>
+            ${
+              state.canRevealConversationPhone(conv) && conv.otherUserPhone
+                ? `
+                <a 
+                  href="${escapeAttr(sanitizeTelUrl(conv.otherUserPhone))}" 
+                  class="w-9 h-9 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center hover:bg-emerald-100 transition shadow-sm"
+                  title="اتصال هاتفي"
+                  aria-label="اتصال هاتفي"
+                >
+                  <i class="fa-solid fa-phone text-sm"></i>
+                </a>
+                `
+                : ''
+            }
+            ${renderThreeDotsMenu({
+              userId: conv.otherUserId,
+              userName: conv.otherUserName,
+              userAvatar: conv.otherUserAvatar,
+              petId: conv.petId,
+              petName: conv.petName,
+              conversationId: conv.id,
+              isPinned: Boolean(conv.isPinned),
+              showPinActions: true,
+              showDeleteConversation: true,
+              reportTargetType: 'chat',
+              buttonClass:
+                'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-brand-dark dark:text-white hover:text-brand-orange inline-flex items-center justify-center transition cursor-pointer active:scale-90',
+              dropdownAlign: 'left',
+            })}
+          </div>
         </div>
       </header>
+      ${renderChatOfflineBannerHtml(conv.id)}
 
       ${
         isGroupConv
@@ -2465,8 +2574,17 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
               id="chat-attachment-btn"
               type="button"
               class="w-10 h-10 min-[360px]:w-11 min-[360px]:h-11 rounded-full bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-brand-orange hover:bg-brand-orange hover:text-white flex items-center justify-center text-base sm:text-lg transition-all active:scale-90 cursor-pointer shadow-xs shrink-0"
-              title="الوسائط والملفات"
-              aria-label="الوسائط والملفات"
+              title="صور وفيديوهات"
+              aria-label="صور وفيديوهات"
+            >
+              <i class="fa-solid fa-image"></i>
+            </button>
+            <button
+              id="chat-file-btn"
+              type="button"
+              class="w-9 h-9 min-[360px]:w-10 min-[360px]:h-10 rounded-full bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-warm-textSec dark:text-[#D1C7BD] hover:border-brand-orange hover:text-brand-orange flex items-center justify-center text-sm transition-all active:scale-90 cursor-pointer shadow-xs shrink-0"
+              title="ملفات ومستندات"
+              aria-label="ملفات ومستندات"
             >
               <i class="fa-solid fa-paperclip"></i>
             </button>
@@ -2545,6 +2663,8 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
       <div id="chat-media-picker-slot">${renderMediaPickerSheetHtml()}</div>
       <div id="chat-media-preview-slot">${renderMediaPreviewModalHtml()}</div>
       <div id="chat-image-lightbox-slot">${renderImageLightboxHtml()}</div>
+      <div id="chat-reaction-bar-slot">${renderReactionBarOverlayHtml(conv)}</div>
+      <div id="chat-emoji-picker-slot">${renderReactionEmojiPickerHtml()}</div>
       <div id="chat-msg-context-slot">${renderMessageContextMenuHtml()}</div>
 
     </div>
@@ -2552,6 +2672,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
 }
 
 function bindChatCategoryButtons(): void {
+  const pillsContainer = document.getElementById('chat-category-pills-container');
   const chatFilterBtns = document.querySelectorAll<HTMLButtonElement>('.chat-category-btn');
   chatFilterBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2562,9 +2683,46 @@ function bindChatCategoryButtons(): void {
         | 'clinics'
         | null;
       if (!filter || filter === chatCategoryFilter) return;
+      triggerToggleSquash(btn);
       chatCategoryFilter = filter;
       refreshChatListInPlace();
+      const activeBtn = pillsContainer?.querySelector<HTMLElement>(`[data-chat-filter="${filter}"]`) || null;
+      updateSlidingPillTransform(pillsContainer, activeBtn);
     });
+  });
+
+  // Search expand toggle & live filtering on chat list
+  const searchToggleBtn = document.getElementById('chat-list-search-toggle-btn');
+  const searchPanel = document.getElementById('chat-list-search-panel');
+  const searchInput = document.getElementById('chat-list-search-input') as HTMLInputElement | null;
+  searchToggleBtn?.addEventListener('click', () => {
+    chatListSearchOpen = !chatListSearchOpen;
+    triggerToggleSquash(searchToggleBtn);
+    if (chatListSearchOpen) {
+      searchPanel?.classList.remove('hidden');
+      searchPanel?.classList.add('flex');
+      window.requestAnimationFrame(() => {
+        searchPanel?.classList.add('is-expanded');
+        searchInput?.focus();
+      });
+      searchToggleBtn.innerHTML = '<i class="fa-solid fa-xmark text-sm"></i>';
+    } else {
+      chatListSearchQuery = '';
+      if (searchInput) searchInput.value = '';
+      searchPanel?.classList.remove('is-expanded');
+      window.setTimeout(() => {
+        if (!chatListSearchOpen) {
+          searchPanel?.classList.add('hidden');
+          searchPanel?.classList.remove('flex');
+        }
+      }, 180);
+      searchToggleBtn.innerHTML = '<i class="fa-solid fa-magnifying-glass text-sm"></i>';
+      refreshChatListInPlace();
+    }
+  });
+  searchInput?.addEventListener('input', () => {
+    chatListSearchQuery = searchInput.value;
+    refreshChatListInPlace();
   });
 }
 
@@ -3269,15 +3427,82 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   };
 
-  // ONLY the subtle chevron menu button beside each message bubble opens #chat-msg-context-menu
-  scope.querySelectorAll<HTMLButtonElement>('.chat-msg-menu-trigger').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
+  // Long-press, contextmenu, keyboard, and multi-select toggle on each non-deleted message row
+  scope.querySelectorAll<HTMLElement>('#chat-messages-list > [data-msg-id]').forEach((row) => {
+    const msgId = row.getAttribute('data-msg-id');
+    if (!msgId) return;
+    const targetMsg = conv.messages.find((m) => m.id === msgId);
+    if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
+    const bubbleEl = row.querySelector<HTMLElement>('.chat-msg-bubble');
+
+    const enterOrToggleFromAnchor = (anchorEl: HTMLElement, x?: number, y?: number) => {
       if (isRecordingAudio) return;
-      const msgId = btn.getAttribute('data-msg-menu-id');
-      if (!msgId) return;
-      const rect = btn.getBoundingClientRect();
-      triggerMenuForMessageId(msgId, rect.left + rect.width / 2, rect.bottom + 4);
+      const rect = anchorEl.getBoundingClientRect();
+      const ax = x ?? rect.left + rect.width / 2;
+      const ay = y ?? rect.top;
+      if (selectedMessageIds.size > 0) {
+        toggleMessageInSelection(conv, msgId, ax, ay);
+      } else {
+        selectSingleMessageWithReactions(conv, msgId, ax, ay);
+      }
+    };
+
+    if (bubbleEl) {
+      attachLongPress(
+        bubbleEl,
+        () => {
+          bubbleEl.dataset.lpConsumed = '1';
+          window.setTimeout(() => {
+            delete bubbleEl.dataset.lpConsumed;
+          }, 420);
+          enterOrToggleFromAnchor(bubbleEl);
+        },
+        { delayMs: 420, moveTolerance: 10 }
+      );
+
+      bubbleEl.addEventListener('click', (e) => {
+        if (bubbleEl.dataset.lpConsumed === '1') {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button, a, video, audio, input, textarea, .chat-att-action-btn, .play-audio-msg-btn, .chat-reply-quote-jump, .chat-retry-msg-btn, .chat-reaction-chip')) {
+          return;
+        }
+        if (selectedMessageIds.size > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleMessageInSelection(conv, msgId);
+        }
+      });
+
+      bubbleEl.addEventListener('contextmenu', (e) => {
+        if (isRecordingAudio) return;
+        e.preventDefault();
+        e.stopPropagation();
+        enterOrToggleFromAnchor(bubbleEl, e.clientX, e.clientY);
+      });
+
+      bubbleEl.addEventListener('keydown', (e) => {
+        if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+          e.preventDefault();
+          enterOrToggleFromAnchor(bubbleEl);
+        }
+      });
+    }
+  });
+
+  // Reaction chip clicks directly toggle that reaction
+  scope.querySelectorAll<HTMLButtonElement>('.chat-reaction-chip').forEach((chip) => {
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const msgId = chip.getAttribute('data-reaction-msg-id');
+      const emoji = chip.getAttribute('data-reaction-emoji');
+      if (!msgId || !emoji || conv.isFrozen) return;
+      if (emoji === '🧡') triggerLiquidHeart(chip);
+      else triggerToggleSquash(chip);
+      void state.toggleMessageReaction(conv.id, msgId, emoji);
     });
   });
 
@@ -3287,7 +3512,7 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
   const SWIPE_REPLY_THRESHOLD_PX = 52;
   const SWIPE_MAX_DRAG_PX = 68;
   const SWIPE_INTERACTIVE_SELECTOR =
-    'button, a, video, audio, input, textarea, select, .chat-att-action-btn, .play-audio-msg-btn, .chat-msg-menu-trigger, .chat-reply-quote-jump, .chat-retry-msg-btn';
+    'button, a, video, audio, input, textarea, select, .chat-att-action-btn, .play-audio-msg-btn, .chat-reply-quote-jump, .chat-retry-msg-btn, .chat-reaction-chip';
 
   scope.querySelectorAll<HTMLElement>('#chat-messages-list > [data-msg-id]').forEach((row) => {
     const msgId = row.getAttribute('data-msg-id');
@@ -3418,8 +3643,12 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
 
         if (axisLocked !== 'horizontal') return;
         const clamped = Math.max(0, Math.min(SWIPE_MAX_DRAG_PX, dx));
+        const velTilt = getActiveMotionTier() === 'full'
+          ? Math.max(-2, Math.min(2, ((clamped - currentDx) * 0.25)))
+          : 0;
         currentDx = clamped;
-        bubbleWrap.style.transform = `translateX(${clamped}px)`;
+        bubbleWrap.classList.add('meow-velocity-tilt');
+        bubbleWrap.style.transform = `translate3d(${clamped}px, 0, 0)${velTilt ? ` rotate(${velTilt.toFixed(1)}deg)` : ''}`;
         if (indicatorEl) {
           const progress = Math.min(1, clamped / SWIPE_REPLY_THRESHOLD_PX);
           indicatorEl.style.opacity = String(progress.toFixed(2));
@@ -4250,9 +4479,35 @@ export function attachChatEvents(): void {
       loadingOlderConvId = null;
       pendingOlderScrollAnchor = null;
       dismissMessageContextMenu();
+      clearChatSelection(currentActiveConv);
+      state.registerChatRoomBackHandler(null);
+      if (activeMagneticCleanup) {
+        activeMagneticCleanup();
+        activeMagneticCleanup = null;
+      }
       state.setActiveConversationId(null);
     });
   }
+
+  // Register Android hardware back handler: Emoji Picker -> Selection/Reactions -> Exit Room
+  state.registerChatRoomBackHandler(() => {
+    if (isReactionEmojiPickerOpen) {
+      isReactionEmojiPickerOpen = false;
+      updateChatSelectionUiInPlace(currentActiveConv);
+      return true;
+    }
+    if (selectedMessageIds.size > 0 || reactionBarAnchor) {
+      clearChatSelection(currentActiveConv);
+      return true;
+    }
+    if (contextMenuState) {
+      dismissMessageContextMenu();
+      return true;
+    }
+    return false;
+  });
+  bindChatSelectionHeaderEvents(currentActiveConv);
+  updateChatSelectionUiInPlace(currentActiveConv);
 
   // Mute / unmute conversation toggle
   const muteToggleBtn = document.getElementById('chat-mute-toggle-btn');
@@ -4260,6 +4515,7 @@ export function attachChatEvents(): void {
     muteToggleBtn.addEventListener('click', () => {
       const conv = state.getActiveConversation();
       if (!conv) return;
+      triggerToggleSquash(muteToggleBtn);
       const prevMuted = Boolean(conv.isMuted);
       const nowMuted = state.toggleMuteConversation(conv.id);
       if (nowMuted !== prevMuted) {
@@ -4708,13 +4964,28 @@ export function attachChatEvents(): void {
     });
   };
 
+  // Direct Gallery Picker (images & videos open Photo Picker immediately, no intermediate sheet)
   if (attachmentBtn) {
     attachmentBtn.addEventListener('click', () => {
       if (state.getActiveConversation()?.isFrozen) return;
-      isMediaPickerSheetOpen = true;
-      updateMediaPickerSheetSlotInPlace();
+      triggerToggleSquash(attachmentBtn);
+      visualPicker?.click();
     });
   }
+
+  // Compact secondary button opens SAF directly for documents, audio, archives, and general files
+  const fileBtn = document.getElementById('chat-file-btn');
+  if (fileBtn) {
+    fileBtn.addEventListener('click', () => {
+      if (state.getActiveConversation()?.isFrozen) return;
+      triggerToggleSquash(fileBtn);
+      filePicker?.click();
+    });
+  }
+
+  // Attach desktop-only magnetic button feel to primary send/mic button
+  if (activeMagneticCleanup) activeMagneticCleanup();
+  activeMagneticCleanup = attachMagneticButton(actionBtn, 4);
 
   visualPicker?.addEventListener('change', () => {
     stagePickedFiles(visualPicker.files, visualPicker);
@@ -4762,6 +5033,7 @@ export function attachChatEvents(): void {
   const startAudioRecording = async () => {
     if (isRecordingAudio) return;
     dismissMessageContextMenu();
+    clearChatSelection(currentActiveConv);
     let acquiredStream: MediaStream | null = null;
     let micPromptStartedAt = 0;
     try {
@@ -5142,4 +5414,479 @@ export function attachDeleteConversationModalEvents(): void {
       state.confirmDeleteConversation();
     });
   }
+}
+
+function getRecentReactionEmojis(): string[] {
+  if (typeof localStorage === 'undefined') return [...QUICK_REACTION_EMOJIS];
+  try {
+    const raw = localStorage.getItem(RECENT_REACTIONS_STORAGE_KEY);
+    if (!raw) return [...QUICK_REACTION_EMOJIS];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const cleaned = parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 24);
+      if (cleaned.length > 0) return cleaned;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return [...QUICK_REACTION_EMOJIS];
+}
+
+function recordRecentReactionEmoji(emoji: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const prev = getRecentReactionEmojis().filter((e) => e !== emoji);
+    localStorage.setItem(RECENT_REACTIONS_STORAGE_KEY, JSON.stringify([emoji, ...prev].slice(0, 24)));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function renderMessageReactionsChipsHtml(msg: ChatMessage, isUser: boolean): string {
+  const list = Array.isArray(msg.reactions) ? msg.reactions : [];
+  if (list.length === 0) return '';
+  const currentUserId = state.getUser().id;
+  const counts = new Map<string, { count: number; isMine: boolean }>();
+  for (const r of list) {
+    if (!r?.emoji) continue;
+    const entry = counts.get(r.emoji) || { count: 0, isMine: false };
+    entry.count += 1;
+    if (r.userId === currentUserId) entry.isMine = true;
+    counts.set(r.emoji, entry);
+  }
+  if (counts.size === 0) return '';
+  const chips = Array.from(counts.entries())
+    .map(
+      ([emoji, info]) => `
+        <button
+          type="button"
+          data-reaction-msg-id="${escapeAttr(msg.id)}"
+          data-reaction-emoji="${escapeAttr(emoji)}"
+          class="chat-reaction-chip inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold border shadow-xs cursor-pointer transition active:scale-90 ${
+            info.isMine
+              ? 'bg-brand-orange/20 border-brand-orange text-brand-dark dark:text-white'
+              : 'bg-white/95 dark:bg-[#27201B] border-brand-peachBorder dark:border-warm-darkBorder text-brand-dark dark:text-white'
+          }"
+          aria-label="تفاعل ${escapeAttr(emoji)}"
+        >
+          <span>${escapeHtml(emoji)}</span>
+          ${info.count > 1 ? `<span class="text-[10px] font-black tabular-nums">${info.count}</span>` : ''}
+        </button>
+      `
+    )
+    .join('');
+  return `<div class="flex items-center flex-wrap gap-1 mt-1 ${isUser ? 'justify-end' : 'justify-start'}">${chips}</div>`;
+}
+
+function renderChatOfflineBannerHtml(convId: string): string {
+  const status = state.getOfflineStatus();
+  const pendingCount = state.getPendingOfflineMessageCount(convId);
+  if (!status.isOffline && pendingCount === 0) return '';
+  const text = status.isOffline
+    ? pendingCount > 0
+      ? `لا يوجد اتصال — ${pendingCount} رسالة بانتظار الإرسال التلقائي`
+      : 'لا يوجد اتصال — رسائلك تُحفظ وتُرسل عند عودة الإنترنت'
+    : `جاري إرسال ${pendingCount} رسالة معلّقة...`;
+  return `
+    <div id="chat-offline-banner" class="shrink-0 bg-amber-100 dark:bg-amber-950/60 border-b border-amber-300/70 dark:border-amber-800/60 px-3.5 py-1.5 flex items-center justify-center gap-2 text-[11px] font-black text-amber-900 dark:text-amber-200 font-baloo z-20">
+      <i class="fa-solid ${status.isOffline ? 'fa-wifi' : 'fa-cloud-arrow-up'} text-xs"></i>
+      <span>${escapeHtml(text)}</span>
+    </div>
+  `;
+}
+
+function renderReactionBarOverlayHtml(conv: Conversation): string {
+  if (selectedMessageIds.size !== 1 || !reactionBarAnchor || conv.isFrozen) return '';
+  const msg = conv.messages.find((m) => m.id === reactionBarAnchor!.msgId);
+  if (!msg || msg.deletedAt || msg.senderId === 'system') return '';
+  const currentUserId = state.getUser().id;
+  const myEmoji = msg.reactions?.find((r) => r.userId === currentUserId)?.emoji || null;
+  const vw = typeof window !== 'undefined' ? window.innerWidth || 420 : 420;
+  const vh = typeof window !== 'undefined' ? window.innerHeight || 760 : 760;
+  const barW = 264;
+  const left = Math.max(12, Math.min(reactionBarAnchor.x - barW / 2, vw - barW - 12));
+  const rawTop = reactionBarAnchor.y - 56;
+  const top = rawTop < 72 ? Math.min(reactionBarAnchor.y + 18, vh - 120) : rawTop;
+
+  return `
+    <div
+      id="chat-reaction-bar"
+      role="toolbar"
+      aria-label="تفاعلات سريعة"
+      dir="rtl"
+      style="left:${Math.round(left)}px;top:${Math.round(top)}px;width:${barW}px;"
+      class="meow-origin-menu fixed z-[88] h-11 px-2 rounded-full bg-[#FFF9E9]/98 dark:bg-[#27201B]/98 border-2 border-brand-peachBorder dark:border-warm-darkBorder shadow-xl flex items-center justify-between gap-1"
+    >
+      ${QUICK_REACTION_EMOJIS.map(
+        (emoji) => `
+          <button
+            type="button"
+            data-quick-reaction="${escapeAttr(emoji)}"
+            aria-label="تفاعل ${escapeAttr(emoji)}"
+            class="chat-quick-reaction-btn w-9 h-9 rounded-full flex items-center justify-center text-xl cursor-pointer transition active:scale-90 ${
+              myEmoji === emoji ? 'bg-brand-orange/25 ring-2 ring-brand-orange/50' : 'hover:bg-black/5 dark:hover:bg-white/10'
+            }"
+          >${emoji}</button>
+        `
+      ).join('')}
+      <button
+        id="chat-reaction-more-btn"
+        type="button"
+        aria-label="المزيد من الإيموجي"
+        title="المزيد"
+        class="w-9 h-9 rounded-full bg-black/5 dark:bg-white/10 hover:bg-brand-orange hover:text-white text-brand-dark dark:text-white flex items-center justify-center text-sm cursor-pointer transition active:scale-90"
+      >
+        <i class="fa-solid fa-plus"></i>
+      </button>
+    </div>
+  `;
+}
+
+function renderReactionEmojiPickerHtml(): string {
+  if (!isReactionEmojiPickerOpen || selectedMessageIds.size !== 1) return '';
+  const emojis =
+    reactionEmojiCategory === 'recent'
+      ? getRecentReactionEmojis()
+      : REACTION_EMOJI_CATEGORIES[reactionEmojiCategory];
+  const tabs: Array<{ id: 'recent' | 'faces' | 'cats' | 'hands'; icon: string; label: string }> = [
+    { id: 'recent', icon: 'fa-regular fa-clock', label: 'الأخيرة' },
+    { id: 'faces', icon: 'fa-regular fa-face-smile', label: 'وجوه' },
+    { id: 'cats', icon: 'fa-solid fa-cat', label: 'قطط وقلوب' },
+    { id: 'hands', icon: 'fa-regular fa-thumbs-up', label: 'إيماءات' },
+  ];
+  return `
+    <div id="chat-emoji-picker-backdrop" class="fixed inset-0 z-[92] bg-black/35 flex items-end justify-center animate-fade-in" dir="rtl">
+      <div class="w-full max-w-md rounded-t-[28px] bg-[#FFFDF8] dark:bg-[#27201B] border-t-2 border-x-2 border-brand-peachBorder dark:border-warm-darkBorder p-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl space-y-2.5 animate-slide-up">
+        <div class="flex items-center justify-between gap-2">
+          <div id="chat-emoji-picker-tabs" class="relative flex items-center gap-1 bg-black/5 dark:bg-white/5 p-1 rounded-full overflow-x-auto no-scrollbar">
+            ${tabs
+              .map(
+                (t) => `
+                  <button
+                    type="button"
+                    data-emoji-tab="${t.id}"
+                    class="relative z-10 px-3 h-8 rounded-full text-[11px] font-black flex items-center gap-1 cursor-pointer transition font-baloo whitespace-nowrap ${
+                      reactionEmojiCategory === t.id ? 'bg-brand-orange text-white' : 'text-brand-dark/80 dark:text-[#D1C7BD]'
+                    }"
+                  >
+                    <i class="${t.icon} text-xs"></i>
+                    <span>${t.label}</span>
+                  </button>
+                `
+              )
+              .join('')}
+          </div>
+          <button id="close-emoji-picker-btn" type="button" aria-label="إغلاق منتقي الإيموجي" class="w-8 h-8 rounded-full bg-black/5 dark:bg-white/10 text-brand-dark dark:text-white flex items-center justify-center cursor-pointer shrink-0">
+            <i class="fa-solid fa-xmark text-sm"></i>
+          </button>
+        </div>
+        <div class="grid grid-cols-6 gap-1.5 max-h-52 overflow-y-auto py-1">
+          ${emojis
+            .map(
+              (emoji) => `
+                <button
+                  type="button"
+                  data-picker-emoji="${escapeAttr(emoji)}"
+                  class="chat-emoji-picker-item h-10 rounded-xl hover:bg-brand-orange/15 flex items-center justify-center text-2xl cursor-pointer transition active:scale-90"
+                  aria-label="${escapeAttr(emoji)}"
+                >${emoji}</button>
+              `
+            )
+            .join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function clearChatSelection(conv?: Conversation | null): void {
+  selectedMessageIds.clear();
+  reactionBarAnchor = null;
+  isReactionEmojiPickerOpen = false;
+  selectionDeleteConfirmArmed = false;
+  if (activeSelectionKeyHandler && typeof document !== 'undefined') {
+    document.removeEventListener('keydown', activeSelectionKeyHandler);
+    activeSelectionKeyHandler = null;
+  }
+  if (conv) updateChatSelectionUiInPlace(conv);
+}
+
+function selectSingleMessageWithReactions(
+  conv: Conversation,
+  msgId: string,
+  anchorX?: number,
+  anchorY?: number
+): void {
+  selectedMessageIds = new Set([msgId]);
+  selectionDeleteConfirmArmed = false;
+  const row = document.querySelector<HTMLElement>(`#chat-messages-list [data-msg-id="${msgId}"]`);
+  const rect = row?.getBoundingClientRect();
+  reactionBarAnchor = {
+    msgId,
+    x: anchorX ?? (rect ? rect.left + rect.width / 2 : 180),
+    y: anchorY ?? (rect ? rect.top : 240),
+  };
+  isReactionEmojiPickerOpen = false;
+  updateChatSelectionUiInPlace(conv);
+}
+
+function toggleMessageInSelection(
+  conv: Conversation,
+  msgId: string,
+  anchorX?: number,
+  anchorY?: number
+): void {
+  if (selectedMessageIds.has(msgId)) {
+    selectedMessageIds.delete(msgId);
+  } else {
+    selectedMessageIds.add(msgId);
+  }
+  selectionDeleteConfirmArmed = false;
+  if (selectedMessageIds.size === 0) {
+    clearChatSelection(conv);
+    return;
+  }
+  if (selectedMessageIds.size === 1) {
+    const onlyId = Array.from(selectedMessageIds)[0];
+    const row = document.querySelector<HTMLElement>(`#chat-messages-list [data-msg-id="${onlyId}"]`);
+    const rect = row?.getBoundingClientRect();
+    reactionBarAnchor = {
+      msgId: onlyId,
+      x: anchorX ?? (rect ? rect.left + rect.width / 2 : 180),
+      y: anchorY ?? (rect ? rect.top : 240),
+    };
+  } else {
+    reactionBarAnchor = null;
+    isReactionEmojiPickerOpen = false;
+  }
+  updateChatSelectionUiInPlace(conv);
+}
+
+function updateChatSelectionUiInPlace(conv: Conversation): void {
+  const selectionBar = document.getElementById('chat-header-selection-bar');
+  const normalHeader = document.getElementById('chat-header-normal');
+  const countEl = document.getElementById('chat-selection-count');
+  const replyBtn = document.getElementById('chat-selection-reply-btn');
+  const copyBtn = document.getElementById('chat-selection-copy-btn');
+  const editBtn = document.getElementById('chat-selection-edit-btn');
+  const deleteBtn = document.getElementById('chat-selection-delete-btn');
+  const reportBtn = document.getElementById('chat-selection-report-btn');
+
+  const selectedMsgs = conv.messages.filter(
+    (m) => selectedMessageIds.has(m.id) && !m.deletedAt && m.senderId !== 'system'
+  );
+  const count = selectedMsgs.length;
+  const isActive = count > 0;
+
+  if (selectionBar) {
+    selectionBar.classList.toggle('hidden', !isActive);
+    selectionBar.classList.toggle('flex', isActive);
+  }
+  if (normalHeader) {
+    normalHeader.classList.toggle('hidden', isActive);
+    normalHeader.classList.toggle('flex', !isActive);
+  }
+  if (countEl) countEl.textContent = String(count);
+
+  const single = count === 1 ? selectedMsgs[0] : null;
+  const canReply = Boolean(single && !conv.isFrozen);
+  const canCopy = selectedMsgs.some((m) => Boolean(m.text?.trim()));
+  const canEdit = Boolean(single && !conv.isFrozen && canEditChatMessage(single));
+  const canDelete = selectedMsgs.length > 0 && selectedMsgs.every((m) => m.isFromUser);
+  const canReport = Boolean(single && !single.isFromUser);
+
+  replyBtn?.classList.toggle('hidden', !canReply);
+  copyBtn?.classList.toggle('hidden', !canCopy);
+  editBtn?.classList.toggle('hidden', !canEdit);
+  deleteBtn?.classList.toggle('hidden', !canDelete);
+  reportBtn?.classList.toggle('hidden', !canReport);
+
+  // Sync row/bubble selected visual highlight in place
+  document.querySelectorAll<HTMLElement>('#chat-messages-list > [data-msg-id]').forEach((row) => {
+    const id = row.getAttribute('data-msg-id') || '';
+    const sel = selectedMessageIds.has(id);
+    row.classList.toggle('is-selected', sel);
+    row.querySelector('.chat-msg-bubble')?.classList.toggle('is-selected', sel);
+  });
+
+  // Update floating Reactions Bar with origin-aware animation
+  const reactionSlot = document.getElementById('chat-reaction-bar-slot');
+  if (reactionSlot) {
+    reactionSlot.innerHTML = renderReactionBarOverlayHtml(conv);
+    const barEl = document.getElementById('chat-reaction-bar');
+    if (barEl && reactionBarAnchor) {
+      applyMenuTransformOrigin(barEl, reactionBarAnchor.x, reactionBarAnchor.y);
+      barEl.querySelectorAll<HTMLButtonElement>('[data-quick-reaction]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const emoji = btn.getAttribute('data-quick-reaction');
+          const msgId = reactionBarAnchor?.msgId;
+          if (!emoji || !msgId) return;
+          recordRecentReactionEmoji(emoji);
+          if (emoji === '🧡') triggerLiquidHeart(btn);
+          else triggerToggleSquash(btn);
+          void state.toggleMessageReaction(conv.id, msgId, emoji);
+          window.setTimeout(() => clearChatSelection(conv), emoji === '🧡' ? 220 : 80);
+        });
+      });
+      document.getElementById('chat-reaction-more-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        isReactionEmojiPickerOpen = true;
+        updateChatSelectionUiInPlace(conv);
+      });
+    }
+  }
+
+  // Update Emoji Picker overlay + sliding pill category tabs
+  const emojiSlot = document.getElementById('chat-emoji-picker-slot');
+  if (emojiSlot) {
+    emojiSlot.innerHTML = renderReactionEmojiPickerHtml();
+    const tabsWrap = document.getElementById('chat-emoji-picker-tabs');
+    const activeTabBtn = tabsWrap?.querySelector<HTMLElement>(`[data-emoji-tab="${reactionEmojiCategory}"]`) || null;
+    if (tabsWrap && activeTabBtn) updateSlidingPillTransform(tabsWrap, activeTabBtn);
+
+    document.getElementById('close-emoji-picker-btn')?.addEventListener('click', () => {
+      isReactionEmojiPickerOpen = false;
+      updateChatSelectionUiInPlace(conv);
+    });
+    document.getElementById('chat-emoji-picker-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) {
+        isReactionEmojiPickerOpen = false;
+        updateChatSelectionUiInPlace(conv);
+      }
+    });
+    emojiSlot.querySelectorAll<HTMLButtonElement>('[data-emoji-tab]').forEach((tabBtn) => {
+      tabBtn.addEventListener('click', () => {
+        const nextCat = tabBtn.getAttribute('data-emoji-tab') as 'recent' | 'faces' | 'cats' | 'hands' | null;
+        if (!nextCat) return;
+        reactionEmojiCategory = nextCat;
+        updateChatSelectionUiInPlace(conv);
+      });
+    });
+    emojiSlot.querySelectorAll<HTMLButtonElement>('[data-picker-emoji]').forEach((itemBtn) => {
+      itemBtn.addEventListener('click', () => {
+        const emoji = itemBtn.getAttribute('data-picker-emoji');
+        const msgId = reactionBarAnchor?.msgId || Array.from(selectedMessageIds)[0];
+        if (!emoji || !msgId) return;
+        recordRecentReactionEmoji(emoji);
+        if (emoji === '🧡') triggerLiquidHeart(itemBtn);
+        void state.toggleMessageReaction(conv.id, msgId, emoji);
+        clearChatSelection(conv);
+      });
+    });
+  }
+
+  // Keyboard Escape handler
+  if (activeSelectionKeyHandler && typeof document !== 'undefined') {
+    document.removeEventListener('keydown', activeSelectionKeyHandler);
+    activeSelectionKeyHandler = null;
+  }
+  if (isActive && typeof document !== 'undefined') {
+    activeSelectionKeyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isReactionEmojiPickerOpen) {
+          isReactionEmojiPickerOpen = false;
+          updateChatSelectionUiInPlace(conv);
+        } else {
+          clearChatSelection(conv);
+        }
+      }
+    };
+    document.addEventListener('keydown', activeSelectionKeyHandler);
+  }
+}
+
+function bindChatSelectionHeaderEvents(conv: Conversation): void {
+  document.getElementById('chat-selection-cancel-btn')?.addEventListener('click', () => {
+    clearChatSelection(conv);
+  });
+
+  document.getElementById('chat-selection-reply-btn')?.addEventListener('click', () => {
+    const onlyId = selectedMessageIds.size === 1 ? Array.from(selectedMessageIds)[0] : null;
+    const msg = onlyId ? conv.messages.find((m) => m.id === onlyId) : null;
+    clearChatSelection(conv);
+    if (!msg || conv.isFrozen || msg.deletedAt || msg.senderId === 'system') return;
+    activeReplyTarget = {
+      messageId: msg.id,
+      senderName: msg.isFromUser ? 'أنت' : conv.otherUserName,
+      text: getMessagePreviewSnippet(msg),
+      type: msg.type || 'text',
+    };
+    editingMessageState = null;
+    updateEditMessageBarInPlace(conv);
+    updateReplyPreviewBarInPlace();
+    document.getElementById('chat-message-input')?.focus();
+  });
+
+  document.getElementById('chat-selection-copy-btn')?.addEventListener('click', () => {
+    const selectedTexts = conv.messages
+      .filter((m) => selectedMessageIds.has(m.id) && !m.deletedAt && m.text?.trim())
+      .map((m) => m.text!.trim());
+    if (selectedTexts.length > 0) {
+      copyTextToClipboard(selectedTexts.join('\n'));
+    }
+    clearChatSelection(conv);
+  });
+
+  document.getElementById('chat-selection-edit-btn')?.addEventListener('click', () => {
+    const onlyId = selectedMessageIds.size === 1 ? Array.from(selectedMessageIds)[0] : null;
+    const msg = onlyId ? conv.messages.find((m) => m.id === onlyId) : null;
+    clearChatSelection(conv);
+    if (!msg || !canEditChatMessage(msg)) return;
+    editingMessageState = { msgId: msg.id, text: msg.text || '' };
+    activeReplyTarget = null;
+    updateReplyPreviewBarInPlace();
+    updateEditMessageBarInPlace(conv);
+    const editInput = document.getElementById('chat-edit-input') as HTMLInputElement | null;
+    editInput?.focus();
+  });
+
+  const deleteBtn = document.getElementById('chat-selection-delete-btn');
+  if (activeDeleteHoldCleanup) {
+    activeDeleteHoldCleanup();
+    activeDeleteHoldCleanup = null;
+  }
+  const executeBulkDelete = () => {
+    const ids = conv.messages
+      .filter((m) => selectedMessageIds.has(m.id) && m.isFromUser && !m.deletedAt && m.senderId !== 'system')
+      .map((m) => m.id);
+    clearChatSelection(conv);
+    for (const id of ids) {
+      void state.softDeleteMessage(conv.id, id);
+    }
+  };
+  if (deleteBtn) {
+    activeDeleteHoldCleanup = attachHoldToConfirm(deleteBtn, executeBulkDelete, {
+      holdMs: 650,
+      onFallbackTap: () => {
+        if (selectionDeleteConfirmArmed) {
+          selectionDeleteConfirmArmed = false;
+          executeBulkDelete();
+        } else {
+          selectionDeleteConfirmArmed = true;
+          showMobileToast('اضغط مطوّلًا على سلة الحذف أو اضغط تاني للتأكيد', 'danger', 2200);
+          window.setTimeout(() => {
+            selectionDeleteConfirmArmed = false;
+          }, 3000);
+        }
+      },
+    });
+  }
+
+  document.getElementById('chat-selection-report-btn')?.addEventListener('click', () => {
+    const onlyId = selectedMessageIds.size === 1 ? Array.from(selectedMessageIds)[0] : null;
+    const msg = onlyId ? conv.messages.find((m) => m.id === onlyId) : null;
+    clearChatSelection(conv);
+    if (!msg || msg.isFromUser || msg.senderId === 'system' || msg.deletedAt) return;
+    state.setPendingReportTarget({
+      targetUserId: conv.otherUserId,
+      targetUserName: conv.otherUserName,
+      targetUserAvatar: conv.otherUserAvatar || undefined,
+      targetType: 'message',
+      petId: conv.petId || undefined,
+      petName: conv.petName || undefined,
+      conversationId: conv.id,
+      reportedMessageId: msg.id,
+    });
+  });
 }
