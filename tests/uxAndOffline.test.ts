@@ -347,7 +347,7 @@ describe('UX, UI, and Offline resilience improvements', () => {
     expect(checkUpdatesBtn).not.toBeNull();
   });
 
-  it('8. OnboardingView keeps main step container (z-20) above @Meow2026 footer (z-0) and persists pet draft + photo across re-mount', async () => {
+  it('8. OnboardingView keeps main step container (z-20) above @Meow2027 footer (z-0) and persists pet draft + photo across re-mount', async () => {
     vi.doMock('../src/services/supabaseClient.ts', () => ({
       isSupabaseConfigured: () => false,
     }));
@@ -371,10 +371,10 @@ describe('UX, UI, and Offline resilience improvements', () => {
     document.body.innerHTML = renderOnboardingView();
     attachOnboardingEvents();
 
-    // Verify z-index hierarchy between main step container and @Meow2026 footer
+    // Verify z-index hierarchy between main step container and @Meow2027 footer
     const footer = document.querySelector('footer') as HTMLElement;
     const stepContainer = footer.previousElementSibling as HTMLElement;
-    expect(footer.textContent).toContain('@Meow2026');
+    expect(footer.textContent).toContain('@Meow2027');
     expect(footer.className).toContain('z-0');
     expect(stepContainer.className).toContain('z-20');
 

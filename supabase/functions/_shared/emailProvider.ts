@@ -28,6 +28,7 @@ export interface EmailSendParams {
   to: string;
   subject: string;
   html: string;
+  text?: string;
   replyTo?: string;
 }
 
@@ -35,6 +36,7 @@ export interface EmailSendResult {
   ok: boolean;
   status: number;
   provider: EmailProviderName;
+  messageId?: string;
   errorText?: string;
 }
 
@@ -127,6 +129,9 @@ export async function sendTransactionalEmail(
         subject: params.subject,
         htmlContent: params.html,
       };
+      if (params.text && params.text.trim()) {
+        brevoPayload.textContent = params.text.trim();
+      }
       if (hasReplyTo) {
         brevoPayload.replyTo = { email: cleanReplyTo };
       }
@@ -148,6 +153,9 @@ export async function sendTransactionalEmail(
         subject: params.subject,
         html: params.html,
       };
+      if (params.text && params.text.trim()) {
+        resendPayload.text = params.text.trim();
+      }
       if (hasReplyTo) {
         resendPayload.reply_to = cleanReplyTo;
       }
@@ -164,14 +172,42 @@ export async function sendTransactionalEmail(
     }
 
     if (res.ok) {
-      return { ok: true, status: res.status, provider: config.provider };
+      let messageId: string | undefined;
+      try {
+        const parsed = (await res.json()) as { messageId?: unknown; id?: unknown } | null;
+        const candidate = parsed?.messageId ?? parsed?.id;
+        if (typeof candidate === 'string' && candidate.trim()) {
+          messageId = sanitizeShortError(candidate.trim()).slice(0, 120);
+        }
+      } catch {
+        // Non-JSON or empty 2xx response
+      }
+      console.info('[Meow Email]', {
+        provider: config.provider,
+        status: res.status,
+        ok: true,
+        messageId: messageId || null,
+      });
+      return {
+        ok: true,
+        status: res.status,
+        provider: config.provider,
+        ...(messageId ? { messageId } : {}),
+      };
     }
     const rawErr = await res.text().catch(() => '');
+    const safeErrorText = sanitizeShortError(rawErr || `${config.provider} HTTP ${res.status}`);
+    console.warn('[Meow Email]', {
+      provider: config.provider,
+      status: res.status,
+      ok: false,
+      error: safeErrorText,
+    });
     return {
       ok: false,
       status: res.status,
       provider: config.provider,
-      errorText: sanitizeShortError(rawErr || `${config.provider} HTTP ${res.status}`),
+      errorText: safeErrorText,
     };
   } catch (err) {
     return {

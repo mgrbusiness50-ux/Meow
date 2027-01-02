@@ -1,5 +1,5 @@
 import { ChatMessage } from '../types.ts';
-import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient.ts';
+import { getSupabaseClient, getSupabaseConfig, isSupabaseConfigured } from './supabaseClient.ts';
 import {
   DbMessageAttachmentInsert,
   DbMessageAttachmentRow,
@@ -144,7 +144,15 @@ const CHAT_EXT_TO_MIME: Record<string, string> = {
   pdf: 'application/pdf',
   doc: 'application/msword',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   txt: 'text/plain',
+  csv: 'text/csv',
+  zip: 'application/zip',
+  rar: 'application/x-rar-compressed',
+  '7z': 'application/x-7z-compressed',
 };
 
 function inferAttachmentMimeFromPath(
@@ -381,8 +389,132 @@ export const CHAT_MIME_TO_EXT: Record<string, string> = {
   'application/pdf': 'pdf',
   'application/msword': 'doc',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.ms-excel': 'xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.ms-powerpoint': 'ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
   'text/plain': 'txt',
+  'text/csv': 'csv',
+  'application/zip': 'zip',
+  'application/x-zip-compressed': 'zip',
+  'application/x-rar-compressed': 'rar',
+  'application/vnd.rar': 'rar',
+  'application/x-7z-compressed': '7z',
 };
+
+export function invalidateChatMediaSignedUrl(storagePath?: string | null): void {
+  if (!storagePath) return;
+  const clean = extractChatStoragePath(storagePath) || storagePath.trim().replace(/^\/+/, '');
+  if (clean) signedUrlCache.delete(clean);
+}
+
+function encodeStoragePathSegments(filePath: string): string {
+  return filePath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
+async function uploadBlobViaXhrWithProgress(params: {
+  url: string;
+  anonKey: string;
+  accessToken: string;
+  filePath: string;
+  blob: Blob;
+  contentType: string;
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
+}): Promise<{ handled: boolean; error?: unknown; aborted?: boolean }> {
+  if (typeof XMLHttpRequest === 'undefined') {
+    return { handled: false };
+  }
+  const endpoint = `${params.url.replace(/\/+$/, '')}/storage/v1/object/${CHAT_MEDIA_BUCKET}/${encodeStoragePathSegments(params.filePath)}`;
+
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+
+    const cleanupAbort = () => {
+      if (params.signal && onAbort) {
+        params.signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    const finish = (result: { handled: boolean; error?: unknown; aborted?: boolean }) => {
+      if (settled) return;
+      settled = true;
+      cleanupAbort();
+      resolve(result);
+    };
+
+    const onAbort = params.signal
+      ? () => {
+          try {
+            xhr.abort();
+          } catch {
+            // Ignore abort errors
+          }
+          finish({ handled: true, aborted: true, error: new Error('UPLOAD_ABORTED') });
+        }
+      : null;
+
+    if (params.signal?.aborted) {
+      finish({ handled: true, aborted: true, error: new Error('UPLOAD_ABORTED') });
+      return;
+    }
+
+    if (params.signal && onAbort) {
+      params.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    xhr.open('POST', endpoint, true);
+    xhr.timeout = 120_000;
+    xhr.setRequestHeader('apikey', params.anonKey);
+    xhr.setRequestHeader('Authorization', `Bearer ${params.accessToken}`);
+    xhr.setRequestHeader('Content-Type', params.contentType);
+    xhr.setRequestHeader('cache-control', '3600');
+    xhr.setRequestHeader('x-upsert', 'false');
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(96, Math.max(1, Math.round((ev.loaded / ev.total) * 96)));
+        params.onProgress?.(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        params.onProgress?.(98);
+        finish({ handled: true });
+        return;
+      }
+      let message = `HTTP ${xhr.status}`;
+      try {
+        const parsed = JSON.parse(xhr.responseText || '{}') as { message?: string; error?: string };
+        message = parsed.message || parsed.error || message;
+      } catch {
+        // Keep HTTP status fallback
+      }
+      finish({ handled: true, error: { status: xhr.status, statusCode: xhr.status, message } });
+    };
+
+    xhr.onerror = () => {
+      finish({ handled: true, error: new Error('Failed to fetch') });
+    };
+    xhr.ontimeout = () => {
+      finish({ handled: true, error: new Error('Request timeout') });
+    };
+    xhr.onabort = () => {
+      finish({ handled: true, aborted: true, error: new Error('UPLOAD_ABORTED') });
+    };
+
+    try {
+      xhr.send(params.blob);
+    } catch (err) {
+      finish({ handled: false, error: err });
+    }
+  });
+}
 
 export async function uploadChatMediaInSupabase(params: {
   conversationId: string;
@@ -391,7 +523,16 @@ export async function uploadChatMediaInSupabase(params: {
   mimeType: string;
   extension?: string;
   fileName?: string;
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
 }): Promise<UploadChatMediaResult> {
+  if (params.signal?.aborted) {
+    return {
+      success: false,
+      errorMessage: 'تم إلغاء رفع الملف.',
+    };
+  }
+
   const client = getSupabaseClient();
   if (
     !client ||
@@ -441,17 +582,58 @@ export async function uploadChatMediaInSupabase(params: {
   const filePath = `${params.conversationId}/${params.senderId}/${Date.now()}-${generateUuid().slice(0, 8)}.${ext}`;
 
   try {
-    const { error } = await client.storage
-      .from(CHAT_MEDIA_BUCKET)
-      .upload(filePath, params.blob, {
-        contentType: resolvedMime,
-        upsert: false,
-        cacheControl: '3600',
-      });
+    params.onProgress?.(4);
+    let uploadError: unknown = null;
+    let usedXhr = false;
 
-    if (error) {
+    if (params.onProgress && typeof XMLHttpRequest !== 'undefined' && typeof client.auth?.getSession === 'function') {
+      const cfg = getSupabaseConfig();
+      if (cfg.url && cfg.anonKey) {
+        try {
+          const { data: sessionData } = await client.auth.getSession();
+          const accessToken = sessionData?.session?.access_token;
+          if (accessToken) {
+            const xhrRes = await uploadBlobViaXhrWithProgress({
+              url: cfg.url,
+              anonKey: cfg.anonKey,
+              accessToken,
+              filePath,
+              blob: params.blob,
+              contentType: resolvedMime,
+              onProgress: params.onProgress,
+              signal: params.signal,
+            });
+            if (xhrRes.aborted) {
+              return { success: false, errorMessage: 'تم إلغاء رفع الملف.' };
+            }
+            if (xhrRes.handled) {
+              usedXhr = true;
+              uploadError = xhrRes.error || null;
+            }
+          }
+        } catch {
+          // Fall back cleanly to Supabase SDK upload
+        }
+      }
+    }
+
+    if (!usedXhr) {
+      if (params.signal?.aborted) {
+        return { success: false, errorMessage: 'تم إلغاء رفع الملف.' };
+      }
+      const { error } = await client.storage
+        .from(CHAT_MEDIA_BUCKET)
+        .upload(filePath, params.blob, {
+          contentType: resolvedMime,
+          upsert: false,
+          cacheControl: '3600',
+        });
+      uploadError = error || null;
+    }
+
+    if (uploadError) {
       const classified = classifyStorageUploadError(
-        error,
+        uploadError,
         CHAT_MEDIA_BUCKET,
         'وسائط الشات',
         rule.maxSizeLabel
@@ -460,10 +642,11 @@ export async function uploadChatMediaInSupabase(params: {
         success: false,
         errorCategory: classified.category,
         errorMessage:
-          classified.errorMessage || getDbErrorMessage(error, 'فشل رفع الملف، جرب تاني.'),
+          classified.errorMessage || getDbErrorMessage(uploadError, 'فشل رفع الملف، جرب تاني.'),
       };
     }
 
+    params.onProgress?.(100);
     uploadedAttachmentMetaCache.set(filePath, {
       mimeType: resolvedMime,
       byteSize: Math.min(rule.maxBytes, Math.max(1, Math.round(params.blob.size))),

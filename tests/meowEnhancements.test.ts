@@ -593,12 +593,19 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     expect(pinnedNotice?.textContent).toContain('اتوافق على طلب التواصل');
     expect(document.querySelector('#chat-messages-list [data-msg-id="sys-privacy-1"]')).toBeNull();
 
-    // Reply to msg-2 via WhatsApp-style message menu and send new message
+    // Bubble click must NOT open message menu — ONLY chevron trigger opens it
     expect(document.querySelector('.chat-msg-reply-btn')).toBeNull();
     const bubbleTrigger = document.querySelector<HTMLElement>(
       '.chat-msg-bubble[data-msg-bubble-id="msg-2"]'
     )!;
     bubbleTrigger.click();
+    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+
+    // Reply to msg-2 via chevron menu trigger and send new message
+    const incomingMenuBtn = document.querySelector<HTMLButtonElement>(
+      '.chat-msg-menu-trigger[data-msg-menu-id="msg-2"]'
+    )!;
+    incomingMenuBtn.click();
     let ctxMenu = document.getElementById('chat-msg-context-menu');
     expect(ctxMenu).not.toBeNull();
     ctxMenu?.querySelector<HTMLButtonElement>('[data-context-action="reply"]')?.click();
@@ -615,11 +622,17 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     expect(sentMsg.replyTo?.messageId).toBe('msg-2');
     expect(state.getChatDraft(convId)).toBe('');
 
-    // Long-press / contextmenu on incoming msg-2 shows Reply & Copy only (never Edit or Delete)
+    // contextmenu on incoming msg-2 must NOT open the menu; chevron trigger shows Reply, Copy & Report (never Edit or Delete)
     const incomingRow = document.querySelector<HTMLElement>(
       '#chat-messages-list [data-msg-id="msg-2"]'
     )!;
     incomingRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+
+    const incomingMenuBtnAgain = document.querySelector<HTMLButtonElement>(
+      '.chat-msg-menu-trigger[data-msg-menu-id="msg-2"]'
+    )!;
+    incomingMenuBtnAgain.click();
     ctxMenu = document.getElementById('chat-msg-context-menu');
     expect(ctxMenu).not.toBeNull();
     expect(ctxMenu?.querySelector('[data-context-action="reply"]')).not.toBeNull();
@@ -629,11 +642,11 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     document.getElementById('chat-msg-context-backdrop')?.click();
     expect(document.getElementById('chat-msg-context-menu')).toBeNull();
 
-    // Context menu on own sent message requires confirmation before soft-delete
-    const sentRow = document.querySelector<HTMLElement>(
-      `#chat-messages-list [data-msg-id="${sentMsg.id}"]`
+    // Context menu on own sent message via chevron trigger requires confirmation before soft-delete
+    const sentMenuBtn = document.querySelector<HTMLButtonElement>(
+      `.chat-msg-menu-trigger[data-msg-menu-id="${sentMsg.id}"]`
     )!;
-    sentRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    sentMenuBtn.click();
     ctxMenu = document.getElementById('chat-msg-context-menu');
     expect(ctxMenu?.querySelector('[data-context-action="delete"]')).not.toBeNull();
     ctxMenu?.querySelector<HTMLButtonElement>('[data-context-action="delete"]')?.click();

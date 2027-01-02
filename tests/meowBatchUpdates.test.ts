@@ -659,16 +659,19 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     expect(recBar.querySelector('#cancel-recording-btn')).not.toBeNull();
     expect(recBar.querySelector('#send-recording-btn')).not.toBeNull();
 
-    // 6. Bubble click & Touch long-press open #chat-msg-context-menu and Escape dismisses it
+    // 6. Bubble click & Touch long-press must NOT open #chat-msg-context-menu (chevron arrow only)
     const msgBubble = document.querySelector<HTMLElement>('.chat-msg-bubble[data-msg-bubble-id="msg-own-1"]')!;
     msgBubble.click();
-    expect(document.getElementById('chat-msg-context-menu')).not.toBeNull();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(document.getElementById('chat-msg-context-menu')).toBeNull();
 
     const msgRow = document.querySelector<HTMLElement>('#chat-messages-list [data-msg-id="msg-own-1"]')!;
     msgRow.dispatchEvent(makeTouchEvent('touchstart', 180, 200));
     await vi.advanceTimersByTimeAsync(520);
+    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    msgRow.dispatchEvent(makeTouchEvent('touchend', 180, 200));
+
+    // Chevron trigger opens menu and Escape dismisses it
+    chevronTrigger.click();
     expect(document.getElementById('chat-msg-context-menu')).not.toBeNull();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(document.getElementById('chat-msg-context-menu')).toBeNull();

@@ -10,6 +10,8 @@ export interface AppVersionMetadata {
   minNativeVersion: string;
   channel: UpdateChannel;
   releaseNotes: string;
+  /** ISO-8601 build timestamp injected during CI/production builds to reject older OTA bundles. */
+  builtAt?: string;
 }
 
 const rawChannel =
@@ -43,6 +45,12 @@ export const APP_VERSION_INFO: AppVersionMetadata = {
         ? 'staging'
         : 'production',
   releaseNotes: versionMeta.releaseNotes || '',
+  builtAt:
+    (typeof import.meta !== 'undefined' && import.meta.env?.VITE_BUILD_TIMESTAMP
+      ? String(import.meta.env.VITE_BUILD_TIMESTAMP).trim()
+      : '') ||
+    (typeof __MEOW_BUILD_TIME__ !== 'undefined' ? String(__MEOW_BUILD_TIME__).trim() : '') ||
+    undefined,
 };
 
 export const APP_STORE_ID = 'com.meow.app';

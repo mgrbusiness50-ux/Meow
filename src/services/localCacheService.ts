@@ -6,7 +6,7 @@ export const OFFLINE_LAST_USER_ID_KEY = 'meow_last_user_id_v1';
 export const OFFLINE_CACHE_INDEX_KEY = 'meow_offline_cache_index_v1';
 export const MEDIA_CACHE_NAME = 'meow-media-cache-v1';
 
-export const DEFAULT_OFFLINE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const DEFAULT_OFFLINE_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days (cleared on sign-out/auth invalidation)
 export const MAX_CACHED_USERS = 2;
 export const MAX_SNAPSHOT_BYTES = 2_400_000; // ~2.4 MB safe localStorage budget
 export const MAX_MEDIA_CACHE_ENTRIES = 60;
@@ -28,6 +28,8 @@ export interface CacheableOfflineSnapshot {
   userId: string;
   bundle: SupabaseUserAccountBundle;
   user: UserProfile;
+  /** True once owner details are confirmed saved on server (even before onboardingDone). */
+  ownerDetailsCompleted?: boolean;
   userPets: Pet[];
   userGroupAdoptionListing: Pet | null;
   matingPets: Pet[];
@@ -314,13 +316,17 @@ export function readUserOfflineSnapshot<T extends CacheableOfflineSnapshot>(
     const raw = storage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as T;
-    if (
-      !parsed ||
-      parsed.version !== 1 ||
-      parsed.userId !== userId ||
-      !parsed.bundle?.onboardingDone ||
-      !parsed.user?.id
-    ) {
+    if (!parsed || parsed.version !== 1 || parsed.userId !== userId || !parsed.user?.id) {
+      return null;
+    }
+    const hasRestorableState =
+      Boolean(parsed.bundle?.onboardingDone) ||
+      Boolean(
+        parsed.ownerDetailsCompleted &&
+          parsed.user?.name?.trim() &&
+          parsed.user?.city?.trim()
+      );
+    if (!hasRestorableState) {
       return null;
     }
 
@@ -353,12 +359,17 @@ export function readUserOfflineSnapshot<T extends CacheableOfflineSnapshot>(
 export function shouldAvoidBackgroundPreload(): boolean {
   if (typeof navigator === 'undefined') return true;
   if (navigator.onLine === false) return true;
-  const navWithConn = navigator as Navigator & {
+  const navWithPerf = navigator as Navigator & {
     connection?: { saveData?: boolean; effectiveType?: string };
+    deviceMemory?: number;
   };
-  const conn = navWithConn.connection;
+  const conn = navWithPerf.connection;
   if (conn?.saveData) return true;
   if (conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g') return true;
+  // Conserve RAM & battery on budget Android devices (<= 2 GB RAM)
+  if (typeof navWithPerf.deviceMemory === 'number' && navWithPerf.deviceMemory <= 2) {
+    return true;
+  }
   return false;
 }
 

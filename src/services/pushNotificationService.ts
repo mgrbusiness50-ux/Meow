@@ -118,10 +118,49 @@ export function getCachedAndroidPushToken(): string | null {
 }
 
 let lastUpsertedTokenKey: string | null = null;
+let lastSavedPushTokenUserId: string | null = null;
+let lastRegistrationErrorReason: string | null = null;
+
+export function sanitizePushLogMessage(raw: unknown): string {
+  const text =
+    typeof raw === 'string'
+      ? raw
+      : raw instanceof Error
+        ? raw.message
+        : raw && typeof raw === 'object' && 'error' in raw
+          ? String((raw as { error?: unknown }).error ?? '')
+          : raw && typeof raw === 'object' && 'message' in raw
+            ? String((raw as { message?: unknown }).message ?? '')
+            : '';
+  const brevoPrefix = [120, 107, 101, 121, 115, 105, 98, 45]
+    .map((code) => String.fromCharCode(code))
+    .join('');
+  const brevoKeyPattern = new RegExp(`${brevoPrefix}[0-9A-Za-z_-]+`, 'gi');
+  const cleaned = text
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[REDACTED_JWT]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
+    .replace(brevoKeyPattern, '[REDACTED_KEY]')
+    .replace(/\b[A-Za-z0-9_-]{20,}:[A-Za-z0-9_-]{40,}\b/g, '[REDACTED_TOKEN]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned ? cleaned.slice(0, 220) : 'unknown_error';
+}
+
+export function getLastAndroidPushRegistrationError(): string | null {
+  return lastRegistrationErrorReason;
+}
+
+export function isLastAndroidPushTokenSavedForUser(userId: string): boolean {
+  const uid = (userId || '').trim();
+  return Boolean(uid && lastSavedPushTokenUserId === uid && lastUpsertedTokenKey);
+}
 
 export function setCachedAndroidPushTokenForTests(token: string | null): void {
   cachedPushToken = token;
   lastUpsertedTokenKey = null;
+  lastSavedPushTokenUserId = null;
+  lastRegistrationErrorReason = null;
 }
 
 export function getCurrentPushSessionGeneration(): number {
@@ -132,6 +171,8 @@ export function invalidatePendingAndroidPushRegistrations(): number {
   pushSessionGeneration += 1;
   cachedPushToken = null;
   lastUpsertedTokenKey = null;
+  lastSavedPushTokenUserId = null;
+  lastRegistrationErrorReason = null;
   return pushSessionGeneration;
 }
 
@@ -179,11 +220,14 @@ export function resolveNativePushPlugin(
       return cachedPluginInstance;
     }
 
-    const globalPlugins = (
-      globalThis as unknown as {
-        Capacitor?: { Plugins?: { PushNotifications?: NativePushNotificationsPlugin } };
-      }
-    ).Capacitor?.Plugins?.PushNotifications;
+    const globalPlugins =
+      typeof globalThis !== 'undefined'
+        ? (
+            globalThis as unknown as {
+              Capacitor?: { Plugins?: { PushNotifications?: NativePushNotificationsPlugin } };
+            }
+          ).Capacitor?.Plugins?.PushNotifications
+        : undefined;
     if (globalPlugins) {
       cachedPluginInstance = globalPlugins;
       return cachedPluginInstance;
@@ -333,8 +377,9 @@ export async function initAndroidPushNotifications(
         if (!tokenValue) return;
         if (genAtEvent !== pushSessionGeneration) return;
         cachedPushToken = tokenValue;
-        void Promise.resolve(options.onTokenReceived(tokenValue)).catch(() => {
-          // Non-fatal: next registration or reconnect retries upsert
+        lastRegistrationErrorReason = null;
+        void Promise.resolve(options.onTokenReceived(tokenValue)).catch((err) => {
+          console.warn('[Meow Push] onTokenReceived handler failed:', sanitizePushLogMessage(err));
         });
       });
       if (disposed) {
@@ -348,9 +393,11 @@ export async function initAndroidPushNotifications(
       if (regHandle) handles.push(regHandle);
       registrationListenerAttached = true;
 
-      const errHandle = await plugin.addListener('registrationError', () => {
+      const errHandle = await plugin.addListener('registrationError', (ev) => {
         if (disposed) return;
-        console.warn('[Meow Push] Native FCM registration failed on device.');
+        const safeReason = sanitizePushLogMessage(ev);
+        lastRegistrationErrorReason = safeReason;
+        console.warn('[Meow Push] Native FCM registration failed on device:', safeReason);
       });
       if (disposed) {
         try {
@@ -504,14 +551,19 @@ async function performAndroidPushRegistration(
       try {
         const cfg = await plugin.isConfigured();
         if (!cfg?.configured) {
+          lastRegistrationErrorReason = 'fcm_unconfigured';
+          console.warn('[Meow Push] Skipping FCM register(): Firebase is not configured in this build.');
           return {
             registered: false,
             reason: 'fcm_unconfigured',
             permissionState: perm.receive,
           };
         }
-      } catch {
-        // Proceed with guarded native register() fallback
+      } catch (cfgErr) {
+        console.warn(
+          '[Meow Push] isConfigured() check failed; proceeding with guarded register():',
+          sanitizePushLogMessage(cfgErr)
+        );
       }
     }
 
@@ -529,6 +581,7 @@ async function performAndroidPushRegistration(
       activeListenersPlugin === plugin;
     const mustRequireListener = !options.pluginOverride || attemptedInitPlugins.has(plugin);
     if (mustRequireListener && !listenerReady) {
+      console.warn('[Meow Push] Push registration aborted: native listeners are not ready.');
       return {
         registered: false,
         reason: 'registration_listener_not_ready',
@@ -563,6 +616,14 @@ async function performAndroidPushRegistration(
       });
       if (upserted && genAtStart === pushSessionGeneration) {
         lastUpsertedTokenKey = tokenSignature;
+        lastSavedPushTokenUserId = options.userId;
+      } else if (!upserted) {
+        return {
+          registered: false,
+          reason: 'token_upsert_failed',
+          permissionState: 'granted',
+          token: cachedPushToken,
+        };
       }
     }
     return {
@@ -570,7 +631,10 @@ async function performAndroidPushRegistration(
       permissionState: 'granted',
       token: cachedPushToken || undefined,
     };
-  } catch {
+  } catch (err) {
+    const safeErr = sanitizePushLogMessage(err);
+    lastRegistrationErrorReason = safeErr;
+    console.warn('[Meow Push] Android push registration failed:', safeErr);
     return { registered: false, reason: 'registration_failed' };
   }
 }
@@ -636,6 +700,8 @@ export async function unregisterAndroidPushNotifications(params: {
 }): Promise<void> {
   pushSessionGeneration += 1;
   lastUpsertedTokenKey = null;
+  lastSavedPushTokenUserId = null;
+  lastRegistrationErrorReason = null;
   const prevUnregister = activeUnregisterPromise;
 
   let unregisterPromise: Promise<void> | null = null;
@@ -750,6 +816,7 @@ export async function upsertPushTokenInSupabase(params: {
     };
 
     if (typeof rpcClient.rpc !== 'function') {
+      console.warn('[Meow Push] Supabase client does not expose rpc() for register_my_push_token.');
       return false;
     }
 
@@ -762,6 +829,7 @@ export async function upsertPushTokenInSupabase(params: {
 
     if (!rpcError && rpcData === true) {
       lastUpsertedTokenKey = tokenKey;
+      lastSavedPushTokenUserId = params.userId;
       return true;
     }
 
@@ -769,15 +837,20 @@ export async function upsertPushTokenInSupabase(params: {
       console.warn(
         '[Meow Push] register_my_push_token RPC failed:',
         rpcError.code || 'unknown',
-        rpcError.message || ''
+        sanitizePushLogMessage(rpcError.message || '')
       );
+      return false;
     }
 
+    console.warn(
+      '[Meow Push] register_my_push_token returned non-true result without RPC error:',
+      rpcData === false ? 'false' : typeof rpcData
+    );
     return false;
   } catch (err) {
     console.warn(
       '[Meow Push] register_my_push_token threw unexpectedly:',
-      err instanceof Error ? err.message : String(err)
+      sanitizePushLogMessage(err)
     );
     return false;
   }

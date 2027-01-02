@@ -22,29 +22,61 @@ import {
   validateUploadedFile,
 } from '../../utils/sanitize.ts';
 import {
+  MAX_CHAT_BATCH_FILES,
+  LOW_MEMORY_IMAGE_PREVIEW_THRESHOLD_BYTES,
+  classifyChatAttachment,
+  downloadChatAttachmentWithProgress,
+  formatFileSize,
+  openChatAttachmentSafely,
+  saveChatImageToDevice,
+  shareChatAttachmentSafely,
+  validateChatAttachmentContent,
+} from '../../services/mediaFileService.ts';
+import {
   attachLongPress,
   attachPullToRefresh,
   attachSheetDragToDismiss,
   showMobileToast,
 } from '../../utils/touchGestures.ts';
 
+interface PendingMediaQueueItem {
+  id: string;
+  type: 'image' | 'video' | 'audio' | 'file';
+  fileUrl: string;
+  fileName: string;
+  fileSize: string;
+  categoryLabel: string;
+  extensionLabel: string;
+  iconClass: string;
+  iconBgClass: string;
+  badgeClass: string;
+  pendingFile?: File;
+  caption?: string;
+  status: 'pending' | 'uploading' | 'sent' | 'failed';
+  progress: number;
+  errorMessage?: string;
+}
+
+interface DownloadTransferState {
+  status: 'downloading' | 'error';
+  percent: number;
+  controller?: AbortController;
+  errorMessage?: string;
+}
+
 let chatCategoryFilter: 'all' | 'mating' | 'adoption' | 'clinics' = 'all';
 let requestsDirectionFilter: 'incoming' | 'outgoing' = 'incoming';
 let isStickersOpen = false;
+let isMediaPickerSheetOpen = false;
 let isGroupDetailsExpanded = false;
 let lastRenderedChatRoomId: string | null = null;
 let previewChatImageUrl: string | null = null;
 let previewChatImageMsgId: string | null = null;
-let pendingChatAttachment: {
-  type: 'image' | 'video' | 'file';
-  fileUrl: string;
-  fileName: string;
-  fileSize: string;
-  pendingFile?: File;
-  caption?: string;
-  errorMessage?: string;
-  isSending?: boolean;
-} | null = null;
+let pendingAttachmentQueue: PendingMediaQueueItem[] = [];
+let activePendingAttachmentIndex = 0;
+let isQueueSending = false;
+let activeUploadAbortController: AbortController | null = null;
+const downloadTransferByMsgId = new Map<string, DownloadTransferState>();
 let isStickerSearchOpen = false;
 let stickerSearchQuery = '';
 let activeStickerTab: 'all' | 'recent' | 'favorites' | 'custom' = 'all';
@@ -159,6 +191,39 @@ export function disposeChatMediaResources(): void {
       }
     }
   }
+  if (activeUploadAbortController) {
+    try {
+      activeUploadAbortController.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    activeUploadAbortController = null;
+  }
+  downloadTransferByMsgId.forEach((entry) => {
+    try {
+      entry.controller?.abort();
+    } catch {
+      // Ignore abort errors
+    }
+  });
+  downloadTransferByMsgId.clear();
+}
+
+function clearPendingAttachmentQueue(): void {
+  if (activeUploadAbortController) {
+    try {
+      activeUploadAbortController.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    activeUploadAbortController = null;
+  }
+  for (const item of pendingAttachmentQueue) {
+    revokePreviewBlobUrl(item.fileUrl);
+  }
+  pendingAttachmentQueue = [];
+  activePendingAttachmentIndex = 0;
+  isQueueSending = false;
 }
 
 if (typeof window !== 'undefined' && !chatMediaCleanupListenerBound) {
@@ -1349,7 +1414,7 @@ function renderChatMessagesListHtml(
           ${!isDeleted ? `data-msg-bubble-id="${escapeAttr(msg.id)}"` : ''}
           class="chat-msg-bubble relative min-w-0 px-4 py-2.5 shadow-sm text-right ${bubbleClass} ${
             isSearchHit ? 'meow-chat-search-hit ring-2 ring-amber-300' : ''
-          } ${!isDeleted ? 'cursor-pointer' : ''}"
+          }"
         >
           ${
             !isDeleted && msg.replyTo
@@ -1421,6 +1486,22 @@ function renderChatMessagesListHtml(
                           class="chat-msg-video-player w-full max-h-64 bg-black rounded-xl"
                         ></video>
                       </div>
+                      <div class="flex items-center justify-between gap-2 mb-1">
+                        <div class="min-w-0 flex items-center gap-1.5 text-[10px] font-bold ${isUser ? 'text-white/85' : 'text-brand-subtleGray dark:text-[#A89F91]'}">
+                          <i class="fa-solid fa-video text-[10px]"></i>
+                          <span class="truncate max-w-[120px]">${escapeHtml(msg.fileName || 'فيديو')}</span>
+                          ${msg.fileSize ? `<span class="shrink-0">• ${escapeHtml(msg.fileSize)}</span>` : ''}
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">
+                          <button type="button" class="chat-att-action-btn w-7 h-7 rounded-full ${isUser ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-brand-orange/15 text-brand-orange hover:bg-brand-orange hover:text-white'} flex items-center justify-center text-[11px] transition cursor-pointer" data-att-action="download" data-msg-id="${escapeAttr(msg.id)}" title="تنزيل الفيديو" aria-label="تنزيل الفيديو">
+                            <i class="fa-solid fa-download"></i>
+                          </button>
+                          <button type="button" class="chat-att-action-btn w-7 h-7 rounded-full ${isUser ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-brand-orange/15 text-brand-orange hover:bg-brand-orange hover:text-white'} flex items-center justify-center text-[11px] transition cursor-pointer" data-att-action="share" data-msg-id="${escapeAttr(msg.id)}" title="مشاركة الفيديو" aria-label="مشاركة الفيديو">
+                            <i class="fa-solid fa-share-nodes"></i>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="chat-att-download-status hidden text-[10px] font-bold mb-1" data-att-status-msg-id="${escapeAttr(msg.id)}"></div>
                       ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
                     `
                     : ''
@@ -1428,33 +1509,90 @@ function renderChatMessagesListHtml(
 
                 ${
                   msg.type === 'file'
-                    ? `
-                      <div class="flex items-center gap-2.5 p-2 rounded-xl ${isUser ? 'bg-black/15 border border-white/20' : 'bg-black/5 dark:bg-white/5 border border-brand-peachBorder/40'} mb-1">
-                        <div class="w-9 h-9 rounded-lg ${isUser ? 'bg-white/20 text-white' : 'bg-brand-orange/20 text-brand-orange'} flex items-center justify-center shrink-0">
-                          <i class="fa-solid fa-file-lines text-base"></i>
-                        </div>
-                        <div class="min-w-0 flex-1 text-right">
-                          <p class="text-xs font-black truncate m-0 font-baloo">${escapeHtml(msg.fileName || 'ملف مرفق')}</p>
-                          <span class="text-[10px] ${isUser ? 'text-white/80' : 'text-brand-subtleGray'} font-bold">${escapeHtml(msg.fileSize || 'ملف')}</span>
+                    ? (() => {
+                        const attMeta = classifyChatAttachment({ name: msg.fileName });
+                        const dlState = downloadTransferByMsgId.get(msg.id);
+                        return `
+                      <div class="rounded-xl p-2.5 ${isUser ? 'bg-black/15 border border-white/20' : 'bg-black/5 dark:bg-white/5 border border-brand-peachBorder/40'} mb-1 space-y-2">
+                        <div class="flex items-center gap-2.5">
+                          <div class="w-10 h-10 rounded-xl ${isUser ? 'bg-white/20 text-white' : attMeta.iconBgClass} flex items-center justify-center shrink-0">
+                            <i class="${escapeAttr(attMeta.iconClass)} text-lg"></i>
+                          </div>
+                          <div class="min-w-0 flex-1 text-right">
+                            <p class="text-xs font-black truncate m-0 font-baloo">${escapeHtml(msg.fileName || 'ملف مرفق')}</p>
+                            <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                              <span class="text-[10px] font-black px-1.5 py-0.5 rounded-md ${isUser ? 'bg-white/20 text-white' : attMeta.badgeClass}">${escapeHtml(attMeta.labelAr)}</span>
+                              <span class="text-[10px] ${isUser ? 'text-white/80' : 'text-brand-subtleGray dark:text-[#A89F91]'} font-bold">${escapeHtml(msg.fileSize || 'ملف')}</span>
+                            </div>
+                          </div>
                         </div>
                         ${
-                          safeDownloadUrl
+                          dlState?.status === 'downloading'
                             ? `
-                              <a href="${escapeAttr(safeDownloadUrl)}" download="${escapeAttr(msg.fileName || 'meow_file')}" rel="noopener noreferrer" class="w-9 h-9 rounded-full ${isUser ? 'bg-white text-brand-orange' : 'bg-brand-orange text-white'} flex items-center justify-center text-xs shrink-0 active:scale-90 transition" title="تحميل">
-                                <i class="fa-solid fa-download"></i>
-                              </a>
-                            `
+                          <div class="space-y-1" data-att-status-msg-id="${escapeAttr(msg.id)}">
+                            <div class="w-full h-1.5 rounded-full ${isUser ? 'bg-white/25' : 'bg-brand-peachBorder/50'} overflow-hidden">
+                              <div class="h-full ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full transition-all duration-150" style="width:${dlState.percent}%"></div>
+                            </div>
+                            <div class="flex items-center justify-between text-[10px] font-bold">
+                              <span>جاري التنزيل... ${dlState.percent}%</span>
+                              <button type="button" class="chat-att-action-btn underline cursor-pointer" data-att-action="cancel-download" data-msg-id="${escapeAttr(msg.id)}">إلغاء</button>
+                            </div>
+                          </div>
+                        `
+                            : dlState?.status === 'error'
+                              ? `<div class="text-[10px] font-bold ${isUser ? 'text-amber-100' : 'text-rose-600 dark:text-rose-300'}" data-att-status-msg-id="${escapeAttr(msg.id)}">${escapeHtml(dlState.errorMessage || 'تعذر تنزيل الملف، حاول تاني.')}</div>`
+                              : `<div class="chat-att-download-status hidden text-[10px] font-bold" data-att-status-msg-id="${escapeAttr(msg.id)}"></div>`
+                        }
+                        ${
+                          safeDownloadUrl || msg.storagePath
+                            ? `
+                          <div class="flex items-center gap-1.5 pt-0.5">
+                            <button type="button" class="chat-att-action-btn flex-1 h-8 rounded-lg ${isUser ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-white dark:bg-[#2B221D] text-brand-dark dark:text-white border border-brand-peachBorder/60 dark:border-warm-darkBorder'} text-[11px] font-black font-baloo flex items-center justify-center gap-1 active:scale-95 transition cursor-pointer" data-att-action="open" data-msg-id="${escapeAttr(msg.id)}">
+                              <i class="fa-solid fa-up-right-from-square text-[10px]"></i>
+                              <span>فتح</span>
+                            </button>
+                            <button type="button" class="chat-att-action-btn flex-1 h-8 rounded-lg ${isUser ? 'bg-white text-brand-orange' : 'bg-brand-orange text-white'} text-[11px] font-black font-baloo flex items-center justify-center gap-1 active:scale-95 transition cursor-pointer" data-att-action="download" data-msg-id="${escapeAttr(msg.id)}">
+                              <i class="fa-solid ${dlState?.status === 'error' ? 'fa-rotate-right' : 'fa-download'} text-[10px]"></i>
+                              <span>${dlState?.status === 'error' ? 'إعادة' : 'تنزيل'}</span>
+                            </button>
+                            <button type="button" class="chat-att-action-btn w-8 h-8 rounded-lg ${isUser ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-white dark:bg-[#2B221D] text-brand-dark dark:text-white border border-brand-peachBorder/60 dark:border-warm-darkBorder'} text-[11px] flex items-center justify-center active:scale-95 transition cursor-pointer shrink-0" data-att-action="share" data-msg-id="${escapeAttr(msg.id)}" title="مشاركة" aria-label="مشاركة الملف">
+                              <i class="fa-solid fa-share-nodes text-[10px]"></i>
+                            </button>
+                          </div>
+                        `
                             : ''
                         }
                       </div>
                       ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
-                    `
+                    `;
+                      })()
                     : ''
                 }
 
                 ${
                   msg.type === 'audio'
                     ? `
+                      ${
+                        msg.fileName
+                          ? `
+                        <div class="flex items-center justify-between gap-2 pb-1 mb-1 border-b ${isUser ? 'border-white/20' : 'border-brand-peachBorder/40'}">
+                          <div class="min-w-0 flex items-center gap-1.5 text-[10px] font-bold">
+                            <i class="fa-solid fa-music text-[10px] ${isUser ? 'text-white' : 'text-purple-600 dark:text-purple-300'}"></i>
+                            <span class="truncate max-w-[130px] font-baloo">${escapeHtml(msg.fileName)}</span>
+                            ${msg.fileSize ? `<span class="shrink-0 opacity-80">• ${escapeHtml(msg.fileSize)}</span>` : ''}
+                          </div>
+                          <div class="flex items-center gap-1 shrink-0">
+                            <button type="button" class="chat-att-action-btn w-6 h-6 rounded-full ${isUser ? 'bg-white/20 text-white' : 'bg-purple-500/15 text-purple-600 dark:text-purple-300'} flex items-center justify-center text-[10px] cursor-pointer" data-att-action="download" data-msg-id="${escapeAttr(msg.id)}" title="تنزيل" aria-label="تنزيل الملف الصوتي">
+                              <i class="fa-solid fa-download"></i>
+                            </button>
+                            <button type="button" class="chat-att-action-btn w-6 h-6 rounded-full ${isUser ? 'bg-white/20 text-white' : 'bg-purple-500/15 text-purple-600 dark:text-purple-300'} flex items-center justify-center text-[10px] cursor-pointer" data-att-action="share" data-msg-id="${escapeAttr(msg.id)}" title="مشاركة" aria-label="مشاركة الملف الصوتي">
+                              <i class="fa-solid fa-share-nodes"></i>
+                            </button>
+                          </div>
+                        </div>
+                      `
+                          : ''
+                      }
                       <div class="flex items-center gap-3 py-1 min-w-[200px]" data-audio-msg="${escapeAttr(msg.id)}">
                         <button
                           type="button"
@@ -1480,10 +1618,11 @@ function renderChatMessagesListHtml(
                             <span class="w-1 h-3 ${isUser ? 'bg-white' : 'bg-brand-orange'} rounded-full"></span>
                           </div>
                           <span class="text-[10px] font-mono font-bold ${isUser ? 'text-white/85' : 'text-brand-subtleGray dark:text-[#A89F91]'}">
-                            ${msg.audioDuration ? `0:${msg.audioDuration.toString().padStart(2, '0')}` : '0:07'}
+                            ${msg.audioDuration ? `0:${msg.audioDuration.toString().padStart(2, '0')}` : msg.fileName ? escapeHtml(msg.fileSize || 'صوت') : '0:07'}
                           </span>
                         </div>
                       </div>
+                      ${msg.text ? `<p class="text-sm font-bold mt-1.5 mb-0 leading-relaxed">${formatMessageTextWithLinks(msg.text, isUser)}</p>` : ''}
                     `
                     : ''
                 }
@@ -1607,69 +1746,229 @@ function renderStickersDrawerInnerHtml(): string {
   `;
 }
 
-function renderMediaPreviewModalHtml(): string {
-  if (!pendingChatAttachment) return '';
+function renderMediaPickerSheetHtml(): string {
+  if (!isMediaPickerSheetOpen) return '';
   return `
-    <div id="chat-media-preview-modal" class="fixed inset-0 z-[92] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in" dir="rtl">
-      <div class="bg-[#FFFDF8] dark:bg-[#27201B] w-full max-w-md rounded-t-[30px] sm:rounded-[28px] border-2 border-brand-peachBorder dark:border-warm-darkBorder p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3.5 animate-slide-up">
-        <div class="flex items-center justify-between gap-2 pb-2 border-b border-brand-peachBorder/60 dark:border-warm-darkBorder">
-          <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">معاينة المرفق قبل ما تبعته</h3>
+    <div id="chat-media-picker-sheet" class="fixed inset-0 z-[91] bg-black/50 backdrop-blur-[2px] flex items-end justify-center animate-fade-in" dir="rtl">
+      <div class="bg-[#FFFDF8] dark:bg-[#27201B] w-full max-w-md rounded-t-[30px] border-t-2 border-x-2 border-brand-peachBorder dark:border-warm-darkBorder p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3 animate-slide-up">
+        <div class="w-10 h-1 rounded-full bg-brand-peachBorder/80 dark:bg-warm-darkBorder mx-auto mb-1"></div>
+        <div class="flex items-center justify-between gap-2 pb-1">
+          <div>
+            <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">الوسائط والملفات</h3>
+            <p class="text-[11px] font-bold text-brand-subtleGray dark:text-[#A89F91] m-0">اختر ملفًا واحدًا أو عدة ملفات (حتى ${MAX_CHAT_BATCH_FILES} ملفات)</p>
+          </div>
           <button
-            id="cancel-chat-media-preview-btn"
+            id="close-media-picker-sheet-btn"
             type="button"
-            aria-label="إلغاء إرسال المرفق"
-            ${pendingChatAttachment.isSending ? 'disabled' : ''}
+            aria-label="إغلاق قائمة الوسائط والملفات"
             class="w-9 h-9 rounded-full bg-black/5 dark:bg-white/10 text-brand-dark dark:text-white hover:bg-red-500 hover:text-white flex items-center justify-center transition cursor-pointer"
           >
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
 
+        <div class="grid grid-cols-2 gap-2.5">
+          <button
+            id="pick-visual-media-btn"
+            type="button"
+            class="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder/80 dark:border-warm-darkBorder hover:border-brand-orange active:scale-95 transition cursor-pointer text-center"
+          >
+            <div class="w-12 h-12 rounded-2xl bg-sky-500/15 text-sky-600 dark:text-sky-300 flex items-center justify-center text-xl">
+              <i class="fa-solid fa-photo-film"></i>
+            </div>
+            <span class="text-xs font-black text-brand-dark dark:text-white font-baloo">صور وفيديوهات</span>
+            <span class="text-[10px] font-bold text-brand-subtleGray dark:text-[#A89F91]">JPG • PNG • WEBP • MP4</span>
+          </button>
+
+          <button
+            id="pick-general-files-btn"
+            type="button"
+            class="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder/80 dark:border-warm-darkBorder hover:border-brand-orange active:scale-95 transition cursor-pointer text-center"
+          >
+            <div class="w-12 h-12 rounded-2xl bg-brand-orange/15 text-brand-orange flex items-center justify-center text-xl">
+              <i class="fa-solid fa-folder-open"></i>
+            </div>
+            <span class="text-xs font-black text-brand-dark dark:text-white font-baloo">ملفات ومستندات</span>
+            <span class="text-[10px] font-bold text-brand-subtleGray dark:text-[#A89F91]">PDF • Office • صوت • ZIP</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderMediaPreviewModalHtml(): string {
+  if (pendingAttachmentQueue.length === 0) return '';
+  if (activePendingAttachmentIndex >= pendingAttachmentQueue.length) {
+    activePendingAttachmentIndex = Math.max(0, pendingAttachmentQueue.length - 1);
+  }
+  const activeItem = pendingAttachmentQueue[activePendingAttachmentIndex];
+  const unsentItems = pendingAttachmentQueue.filter((i) => i.status !== 'sent');
+  const failedItems = pendingAttachmentQueue.filter((i) => i.status === 'failed');
+  const pendingCount = unsentItems.length;
+
+  return `
+    <div id="chat-media-preview-modal" class="fixed inset-0 z-[92] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in" dir="rtl">
+      <div class="bg-[#FFFDF8] dark:bg-[#27201B] w-full max-w-md rounded-t-[30px] sm:rounded-[28px] border-2 border-brand-peachBorder dark:border-warm-darkBorder p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3 animate-slide-up max-h-[92dvh] overflow-y-auto">
+        <div class="flex items-center justify-between gap-2 pb-2 border-b border-brand-peachBorder/60 dark:border-warm-darkBorder">
+          <div class="min-w-0">
+            <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">الوسائط والملفات</h3>
+            <p class="text-[11px] font-bold text-brand-subtleGray dark:text-[#A89F91] m-0">
+              ${pendingAttachmentQueue.length > 1 ? `ملف ${activePendingAttachmentIndex + 1} من ${pendingAttachmentQueue.length}` : 'معاينة قبل الإرسال'}
+            </p>
+          </div>
+          <button
+            id="cancel-chat-media-preview-btn"
+            type="button"
+            aria-label="إلغاء إرسال المرفق"
+            ${isQueueSending ? 'disabled' : ''}
+            class="w-9 h-9 rounded-full bg-black/5 dark:bg-white/10 text-brand-dark dark:text-white hover:bg-red-500 hover:text-white flex items-center justify-center transition cursor-pointer disabled:opacity-40"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
         ${
-          pendingChatAttachment.type === 'image'
+          activeItem.type === 'image'
             ? `
-              <div class="rounded-2xl overflow-hidden bg-black/5 dark:bg-black/30 border border-brand-peachBorder/60 dark:border-warm-darkBorder flex items-center justify-center max-h-[46dvh]">
-                <img src="${escapeAttr(sanitizeImageSrc(pendingChatAttachment.fileUrl, SAFE_FALLBACK_PET_SVG))}" alt="${escapeAttr(pendingChatAttachment.fileName)}" class="max-w-full max-h-[46dvh] object-contain" />
+              <div class="rounded-2xl overflow-hidden bg-black/5 dark:bg-black/30 border border-brand-peachBorder/60 dark:border-warm-darkBorder flex items-center justify-center max-h-[40dvh]">
+                <img src="${escapeAttr(sanitizeImageSrc(activeItem.fileUrl, SAFE_FALLBACK_PET_SVG))}" alt="${escapeAttr(activeItem.fileName)}" class="max-w-full max-h-[40dvh] object-contain" />
               </div>
             `
-            : pendingChatAttachment.type === 'video'
+            : activeItem.type === 'video'
               ? `
-                <div class="rounded-2xl overflow-hidden bg-black border border-brand-peachBorder/60 dark:border-warm-darkBorder flex items-center justify-center max-h-[46dvh]">
-                  <video controls playsinline class="max-w-full max-h-[46dvh] bg-black" src="${escapeAttr(sanitizeVideoSrc(pendingChatAttachment.fileUrl))}"></video>
-                </div>
-                <div class="flex items-center justify-between gap-2 px-1 text-xs font-bold text-brand-subtleGray">
-                  <span class="truncate font-baloo text-brand-dark dark:text-white">${escapeHtml(pendingChatAttachment.fileName)}</span>
-                  <span class="shrink-0">${escapeHtml(pendingChatAttachment.fileSize)}</span>
+                <div class="rounded-2xl overflow-hidden bg-black border border-brand-peachBorder/60 dark:border-warm-darkBorder flex items-center justify-center max-h-[40dvh]">
+                  <video controls playsinline preload="metadata" class="max-w-full max-h-[40dvh] bg-black" src="${escapeAttr(sanitizeVideoSrc(activeItem.fileUrl))}"></video>
                 </div>
               `
-              : `
-                <div class="flex items-center gap-3 p-3.5 rounded-2xl bg-white dark:bg-[#1E1713] border border-brand-peachBorder dark:border-warm-darkBorder">
-                  <div class="w-11 h-11 rounded-xl bg-brand-orange/15 text-brand-orange flex items-center justify-center shrink-0">
-                    <i class="fa-solid fa-file-lines text-xl"></i>
+              : activeItem.type === 'audio'
+                ? `
+                  <div class="p-3.5 rounded-2xl bg-white dark:bg-[#1E1713] border border-brand-peachBorder dark:border-warm-darkBorder space-y-2.5">
+                    <div class="flex items-center gap-3">
+                      <div class="w-11 h-11 rounded-xl ${escapeAttr(activeItem.iconBgClass)} flex items-center justify-center shrink-0">
+                        <i class="${escapeAttr(activeItem.iconClass)} text-xl"></i>
+                      </div>
+                      <div class="min-w-0 flex-1 text-right">
+                        <p class="text-sm font-black text-brand-dark dark:text-white truncate m-0 font-baloo">${escapeHtml(activeItem.fileName)}</p>
+                        <div class="flex items-center gap-1.5 mt-0.5">
+                          <span class="text-[10px] font-black px-1.5 py-0.5 rounded-md ${escapeAttr(activeItem.badgeClass)}">${escapeHtml(activeItem.categoryLabel)}</span>
+                          <span class="text-xs font-bold text-brand-subtleGray dark:text-[#A89F91]">${escapeHtml(activeItem.fileSize)}</span>
+                        </div>
+                      </div>
+                    </div>
+                    ${activeItem.fileUrl ? `<audio controls preload="metadata" class="w-full h-10" src="${escapeAttr(sanitizeAudioSrc(activeItem.fileUrl))}"></audio>` : ''}
                   </div>
-                  <div class="min-w-0 flex-1 text-right">
-                    <p class="text-sm font-black text-brand-dark dark:text-white truncate m-0 font-baloo">${escapeHtml(pendingChatAttachment.fileName)}</p>
-                    <span class="text-xs font-bold text-brand-subtleGray dark:text-[#A89F91]">${escapeHtml(pendingChatAttachment.fileSize)}</span>
+                `
+                : `
+                  <div class="flex items-center gap-3 p-3.5 rounded-2xl bg-white dark:bg-[#1E1713] border border-brand-peachBorder dark:border-warm-darkBorder">
+                    <div class="w-12 h-12 rounded-xl ${escapeAttr(activeItem.iconBgClass)} flex items-center justify-center shrink-0">
+                      <i class="${escapeAttr(activeItem.iconClass)} text-2xl"></i>
+                    </div>
+                    <div class="min-w-0 flex-1 text-right">
+                      <p class="text-sm font-black text-brand-dark dark:text-white truncate m-0 font-baloo">${escapeHtml(activeItem.fileName)}</p>
+                      <div class="flex items-center gap-1.5 mt-1 flex-wrap">
+                        <span class="text-[10px] font-black px-2 py-0.5 rounded-md ${escapeAttr(activeItem.badgeClass)}">${escapeHtml(activeItem.categoryLabel)}</span>
+                        <span class="text-xs font-bold text-brand-subtleGray dark:text-[#A89F91]">${escapeHtml(activeItem.fileSize)}</span>
+                      </div>
+                    </div>
                   </div>
+                `
+        }
+
+        ${
+          activeItem.type === 'image' || activeItem.type === 'video'
+            ? `
+              <div class="flex items-center justify-between gap-2 px-1 text-xs font-bold">
+                <div class="min-w-0 flex items-center gap-1.5">
+                  <span class="text-[10px] font-black px-1.5 py-0.5 rounded-md ${escapeAttr(activeItem.badgeClass)} shrink-0">${escapeHtml(activeItem.categoryLabel)}</span>
+                  <span class="truncate font-baloo text-brand-dark dark:text-white">${escapeHtml(activeItem.fileName)}</span>
                 </div>
-              `
+                <span class="shrink-0 text-brand-subtleGray dark:text-[#A89F91]">${escapeHtml(activeItem.fileSize)}</span>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          pendingAttachmentQueue.length > 1
+            ? `
+              <div class="flex items-center gap-2 overflow-x-auto pb-1">
+                ${pendingAttachmentQueue
+                  .map(
+                    (item, idx) => `
+                  <div class="relative shrink-0">
+                    <button
+                      type="button"
+                      data-preview-queue-idx="${idx}"
+                      class="w-14 h-14 rounded-xl border-2 ${
+                        idx === activePendingAttachmentIndex
+                          ? 'border-brand-orange ring-2 ring-brand-orange/25'
+                          : 'border-brand-peachBorder/70 dark:border-warm-darkBorder'
+                      } overflow-hidden bg-white dark:bg-[#1E1713] flex flex-col items-center justify-center cursor-pointer"
+                      title="${escapeAttr(item.fileName)}"
+                    >
+                      ${
+                        item.type === 'image' && item.fileUrl
+                          ? `<img src="${escapeAttr(sanitizeImageSrc(item.fileUrl, SAFE_FALLBACK_PET_SVG))}" alt="" class="w-full h-full object-cover" />`
+                          : `<i class="${escapeAttr(item.iconClass)} text-base ${item.status === 'sent' ? 'text-emerald-500' : item.status === 'failed' ? 'text-rose-500' : 'text-brand-orange'}"></i>
+                             <span class="text-[9px] font-black mt-0.5 text-brand-dark dark:text-white">${escapeHtml(item.extensionLabel.slice(0, 5))}</span>`
+                      }
+                      ${
+                        item.status === 'sent'
+                          ? '<span class="absolute inset-0 bg-emerald-600/55 text-white flex items-center justify-center text-sm"><i class="fa-solid fa-check"></i></span>'
+                          : item.status === 'failed'
+                            ? '<span class="absolute inset-0 bg-rose-600/50 text-white flex items-center justify-center text-sm"><i class="fa-solid fa-exclamation"></i></span>'
+                            : item.status === 'uploading'
+                              ? `<span class="absolute inset-0 bg-black/55 text-white flex items-center justify-center text-[10px] font-black">${item.progress}%</span>`
+                              : ''
+                      }
+                    </button>
+                    ${
+                      !isQueueSending && item.status !== 'sent'
+                        ? `<button type="button" data-remove-queue-idx="${idx}" aria-label="إزالة الملف" class="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-rose-500 text-white text-[9px] flex items-center justify-center shadow cursor-pointer"><i class="fa-solid fa-xmark"></i></button>`
+                        : ''
+                    }
+                  </div>
+                `
+                  )
+                  .join('')}
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          activeItem.status === 'uploading' || isQueueSending
+            ? `
+              <div id="chat-media-upload-progress-wrap" class="space-y-1.5">
+                <div class="w-full h-2 rounded-full bg-brand-peachBorder/50 dark:bg-warm-darkBorder overflow-hidden">
+                  <div id="chat-media-upload-progress-bar" class="h-full bg-brand-orange rounded-full transition-all duration-150" style="width:${activeItem.progress}%"></div>
+                </div>
+                <div class="flex items-center justify-between text-[11px] font-bold text-brand-subtleGray dark:text-[#A89F91]">
+                  <span id="chat-media-upload-progress-label">جاري رفع ${escapeHtml(activeItem.fileName)}...</span>
+                  <span id="chat-media-upload-progress-pct" class="font-black text-brand-orange">${activeItem.progress}%</span>
+                </div>
+              </div>
+            `
+            : ''
         }
 
         <div
           id="chat-media-preview-error"
           class="${
-            pendingChatAttachment.errorMessage ? 'block' : 'hidden'
+            activeItem.errorMessage ? 'block' : 'hidden'
           } p-2.5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-xs font-bold text-right"
         >
-          ${escapeHtml(pendingChatAttachment.errorMessage || '')}
+          ${escapeHtml(activeItem.errorMessage || '')}
         </div>
 
         <input
           id="chat-media-caption-input"
           type="text"
-          value="${escapeAttr(pendingChatAttachment.caption || '')}"
+          value="${escapeAttr(activeItem.caption || '')}"
           placeholder="أضف تعليق لو حابب..."
-          class="w-full h-11 px-4 rounded-2xl bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-sm font-bold text-brand-dark dark:text-white placeholder-brand-subtleGray focus:outline-none focus:border-brand-orange font-baloo"
+          ${isQueueSending ? 'disabled' : ''}
+          class="w-full h-11 px-4 rounded-2xl bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-sm font-bold text-brand-dark dark:text-white placeholder-brand-subtleGray focus:outline-none focus:border-brand-orange font-baloo disabled:opacity-60"
           autocomplete="off"
         />
 
@@ -1677,21 +1976,30 @@ function renderMediaPreviewModalHtml(): string {
           <button
             id="cancel-chat-media-secondary-btn"
             type="button"
-            ${pendingChatAttachment.isSending ? 'disabled' : ''}
             class="h-11 rounded-full bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-brand-dark dark:text-white font-black text-sm hover:bg-brand-peachBorder/20 transition active:scale-95 cursor-pointer font-baloo"
           >
-            إلغاء
+            ${isQueueSending ? 'إيقاف الرفع' : 'إلغاء'}
           </button>
           <button
             id="confirm-send-chat-media-btn"
             type="button"
-            ${pendingChatAttachment.isSending ? 'disabled' : ''}
+            ${isQueueSending || pendingCount === 0 ? 'disabled' : ''}
             class="h-11 rounded-full bg-brand-orange hover:bg-brand-orangeHover text-white font-black text-sm shadow-soft flex items-center justify-center gap-2 transition active:scale-95 ${
-              pendingChatAttachment.isSending ? 'opacity-75 cursor-wait' : 'cursor-pointer'
+              isQueueSending ? 'opacity-75 cursor-wait' : 'cursor-pointer'
             } font-baloo"
           >
-            <span>${pendingChatAttachment.isSending ? 'بنبعت...' : 'إرسال'}</span>
-            <i class="fa-solid ${pendingChatAttachment.isSending ? 'fa-spinner fa-spin' : 'fa-paper-plane'} text-xs"></i>
+            <span>${
+              isQueueSending
+                ? 'جاري الإرسال...'
+                : failedItems.length > 0
+                  ? failedItems.length > 1
+                    ? `إعادة المحاولة (${failedItems.length})`
+                    : 'إعادة المحاولة'
+                  : pendingCount > 1
+                    ? `إرسال الكل (${pendingCount})`
+                    : 'إرسال'
+            }</span>
+            <i class="fa-solid ${isQueueSending ? 'fa-spinner fa-spin' : failedItems.length > 0 ? 'fa-rotate-right' : 'fa-paper-plane'} text-xs"></i>
           </button>
         </div>
       </div>
@@ -1742,8 +2050,8 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
     isGroupDetailsExpanded = false;
     previewChatImageUrl = null;
     previewChatImageMsgId = null;
-    revokePreviewBlobUrl(pendingChatAttachment?.fileUrl);
-    pendingChatAttachment = null;
+    isMediaPickerSheetOpen = false;
+    clearPendingAttachmentQueue();
     activeReplyTarget = null;
     editingMessageState = null;
     inRoomSearchOpen = false;
@@ -2157,8 +2465,8 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
               id="chat-attachment-btn"
               type="button"
               class="w-10 h-10 min-[360px]:w-11 min-[360px]:h-11 rounded-full bg-white dark:bg-[#342A24] border-2 border-brand-peachBorder dark:border-warm-darkBorder text-brand-orange hover:bg-brand-orange hover:text-white flex items-center justify-center text-base sm:text-lg transition-all active:scale-90 cursor-pointer shadow-xs shrink-0"
-              title="إرفاق صورة أو ملف"
-              aria-label="إرفاق ملف"
+              title="الوسائط والملفات"
+              aria-label="الوسائط والملفات"
             >
               <i class="fa-solid fa-paperclip"></i>
             </button>
@@ -2207,12 +2515,22 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
         </div>
       </div>
 
-      <!-- Hidden Real File Picker for Attachments -->
-      <input 
-        type="file" 
-        id="chat-file-picker" 
-        class="hidden" 
-        accept="image/*,video/mp4,video/webm,video/quicktime,video/3gpp,application/pdf,.doc,.docx,.txt"
+      <!-- Hidden Official Android Photo Picker Input for Visual Media (Images & Videos) -->
+      <input
+        type="file"
+        id="chat-visual-picker"
+        class="hidden"
+        accept="image/*,video/mp4,video/webm,video/quicktime,video/3gpp,video/x-m4v"
+        multiple
+      />
+
+      <!-- Hidden System Document Picker (SAF) for Documents, Audio, Archives & General Files -->
+      <input
+        type="file"
+        id="chat-file-picker"
+        class="hidden"
+        accept="image/*,video/mp4,video/webm,video/quicktime,video/3gpp,video/x-m4v,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.7z"
+        multiple
       />
 
       <!-- Hidden File Input for Custom Sticker Creation (kept dormant while Coming Soon) -->
@@ -2224,6 +2542,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
         multiple
       />
 
+      <div id="chat-media-picker-slot">${renderMediaPickerSheetHtml()}</div>
       <div id="chat-media-preview-slot">${renderMediaPreviewModalHtml()}</div>
       <div id="chat-image-lightbox-slot">${renderImageLightboxHtml()}</div>
       <div id="chat-msg-context-slot">${renderMessageContextMenuHtml()}</div>
@@ -2644,11 +2963,27 @@ function updateEditMessageBarInPlace(conv?: Conversation | null): void {
   });
 }
 
+function updateMediaPickerSheetSlotInPlace(): void {
+  const slot = document.getElementById('chat-media-picker-slot');
+  if (!slot) return;
+  slot.innerHTML = renderMediaPickerSheetHtml();
+  attachMediaPickerSheetEvents();
+}
+
 function updateMediaPreviewSlotInPlace(): void {
   const slot = document.getElementById('chat-media-preview-slot');
   if (!slot) return;
   slot.innerHTML = renderMediaPreviewModalHtml();
   attachMediaPreviewModalEvents();
+}
+
+function patchUploadProgressInPlace(item: PendingMediaQueueItem): void {
+  const bar = document.getElementById('chat-media-upload-progress-bar');
+  const pct = document.getElementById('chat-media-upload-progress-pct');
+  const label = document.getElementById('chat-media-upload-progress-label');
+  if (bar) bar.style.width = `${item.progress}%`;
+  if (pct) pct.textContent = `${item.progress}%`;
+  if (label) label.textContent = `جاري رفع ${item.fileName}...`;
 }
 
 function updateImageLightboxSlotInPlace(): void {
@@ -2885,8 +3220,24 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   });
 
-  // Helper: open WhatsApp-style Reply / Copy / Edit / Delete options menu for a message
+  // Helper: activate Reply composer bar for a given message (shared by menu & swipe-to-reply)
+  const activateReplyForMessage = (targetMsg: ChatMessage) => {
+    if (isRecordingAudio || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
+    activeReplyTarget = {
+      messageId: targetMsg.id,
+      senderName: targetMsg.isFromUser ? 'أنت' : conv.otherUserName,
+      text: getMessagePreviewSnippet(targetMsg),
+      type: targetMsg.type || 'text',
+    };
+    editingMessageState = null;
+    updateEditMessageBarInPlace(conv);
+    updateReplyPreviewBarInPlace();
+    document.getElementById('chat-message-input')?.focus();
+  };
+
+  // Helper: open WhatsApp-style Reply / Copy / Edit / Delete / Report options menu for a message
   const triggerMenuForMessageId = (msgId: string, anchorX?: number, anchorY?: number) => {
+    if (isRecordingAudio) return;
     const targetMsg = conv.messages.find((m) => m.id === msgId);
     if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
     const canReply = true;
@@ -2918,10 +3269,11 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   };
 
-  // Subtle chevron menu button beside each message bubble
+  // ONLY the subtle chevron menu button beside each message bubble opens #chat-msg-context-menu
   scope.querySelectorAll<HTMLButtonElement>('.chat-msg-menu-trigger').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (isRecordingAudio) return;
       const msgId = btn.getAttribute('data-msg-menu-id');
       if (!msgId) return;
       const rect = btn.getBoundingClientRect();
@@ -2929,55 +3281,182 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   });
 
-  // Tapping the message bubble itself (except links/media/buttons/text selection) opens the menu
-  scope.querySelectorAll<HTMLElement>('.chat-msg-bubble[data-msg-bubble-id]').forEach((bubble) => {
-    bubble.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target?.closest(
-          'a, button, .chat-msg-image-preview, .chat-msg-video-player, .play-audio-msg-btn, .chat-reply-quote-jump, .chat-retry-msg-btn'
-        )
-      ) {
-        return;
-      }
-      if (typeof window !== 'undefined' && window.getSelection?.()?.toString().trim()) {
-        return;
-      }
-      const row = bubble.closest<HTMLElement>('[data-msg-id]');
-      if (row?.dataset.longPressConsumed === '1') {
-        delete row.dataset.longPressConsumed;
-        return;
-      }
-      e.stopPropagation();
-      const msgId = bubble.getAttribute('data-msg-bubble-id');
-      if (!msgId) return;
-      const rect = bubble.getBoundingClientRect();
-      const clickX = e.clientX || rect.left + rect.width / 2;
-      const clickY = e.clientY || rect.top + Math.min(rect.height / 2, 36);
-      triggerMenuForMessageId(msgId, clickX, clickY);
-    });
-  });
+  // WhatsApp-style RTL Swipe-to-Reply (pull right: dx > 0) for text, image, video, audio, and file messages
+  const SWIPE_LOCK_DX = 14;
+  const SWIPE_VERTICAL_CANCEL_DY = 12;
+  const SWIPE_REPLY_THRESHOLD_PX = 52;
+  const SWIPE_MAX_DRAG_PX = 68;
+  const SWIPE_INTERACTIVE_SELECTOR =
+    'button, a, video, audio, input, textarea, select, .chat-att-action-btn, .play-audio-msg-btn, .chat-msg-menu-trigger, .chat-reply-quote-jump, .chat-retry-msg-btn';
 
-  // Long-press & right-click on message also open WhatsApp-style context menu
   scope.querySelectorAll<HTMLElement>('#chat-messages-list > [data-msg-id]').forEach((row) => {
-    attachLongPress(row, () => {
-      const msgId = row.getAttribute('data-msg-id');
-      if (!msgId) return;
-      row.dataset.longPressConsumed = '1';
-      window.setTimeout(() => {
-        delete row.dataset.longPressConsumed;
-      }, 400);
-      triggerMenuForMessageId(msgId);
-    });
+    const msgId = row.getAttribute('data-msg-id');
+    if (!msgId) return;
+    const targetMsg = conv.messages.find((m) => m.id === msgId);
+    if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
 
-    row.addEventListener('contextmenu', (e) => {
-      const msgId = row.getAttribute('data-msg-id');
-      if (!msgId) return;
-      const targetMsg = conv.messages.find((m) => m.id === msgId);
-      if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
-      e.preventDefault();
-      triggerMenuForMessageId(msgId, e.clientX, e.clientY);
-    });
+    const bubbleWrap =
+      row.querySelector<HTMLElement>(':scope > div') ||
+      row.querySelector<HTMLElement>('.chat-msg-bubble');
+    if (!bubbleWrap) return;
+
+    let startX = 0;
+    let startY = 0;
+    let currentDx = 0;
+    let tracking = false;
+    let axisLocked: 'none' | 'horizontal' | 'vertical' = 'none';
+    let thresholdReached = false;
+    let indicatorEl: HTMLElement | null = null;
+
+    const removeIndicator = () => {
+      if (indicatorEl) {
+        indicatorEl.remove();
+        indicatorEl = null;
+      }
+    };
+
+    const resetSwipeVisual = (animate: boolean) => {
+      if (animate) {
+        bubbleWrap.style.transition = 'transform 180ms ease-out';
+        window.setTimeout(() => {
+          if (axisLocked === 'none') {
+            bubbleWrap.style.transition = '';
+          }
+        }, 200);
+      } else {
+        bubbleWrap.style.transition = '';
+      }
+      bubbleWrap.style.transform = '';
+      removeIndicator();
+    };
+
+    const triggerLightHaptic = () => {
+      try {
+        const cap = (
+          globalThis as unknown as {
+            Capacitor?: {
+              Plugins?: {
+                Haptics?: { impact?: (opts: { style: string }) => Promise<void> | void };
+              };
+            };
+          }
+        ).Capacitor;
+        void cap?.Plugins?.Haptics?.impact?.({ style: 'LIGHT' });
+      } catch {
+        // Optional haptic feedback; ignore when unavailable
+      }
+    };
+
+    row.addEventListener(
+      'touchstart',
+      (e: TouchEvent) => {
+        if (isRecordingAudio || conv.isFrozen || e.touches.length !== 1) {
+          tracking = false;
+          axisLocked = 'none';
+          return;
+        }
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(SWIPE_INTERACTIVE_SELECTOR)) {
+          tracking = false;
+          axisLocked = 'none';
+          return;
+        }
+        const touch = e.touches[0];
+        startX = touch.clientX;
+        startY = touch.clientY;
+        currentDx = 0;
+        tracking = true;
+        axisLocked = 'none';
+        thresholdReached = false;
+        bubbleWrap.style.transition = '';
+      },
+      { passive: true }
+    );
+
+    row.addEventListener(
+      'touchmove',
+      (e: TouchEvent) => {
+        if (!tracking || isRecordingAudio || e.touches.length !== 1) {
+          if (tracking) {
+            tracking = false;
+            axisLocked = 'none';
+            resetSwipeVisual(true);
+          }
+          return;
+        }
+        const touch = e.touches[0];
+        const dx = touch.clientX - startX;
+        const dy = touch.clientY - startY;
+
+        if (axisLocked === 'none') {
+          if (Math.abs(dy) > SWIPE_VERTICAL_CANCEL_DY && Math.abs(dy) >= Math.abs(dx)) {
+            axisLocked = 'vertical';
+            tracking = false;
+            return;
+          }
+          if (dx < -SWIPE_LOCK_DX) {
+            // RTL WhatsApp swipe-to-reply pulls right (dx > 0); ignore left swipes
+            axisLocked = 'vertical';
+            tracking = false;
+            return;
+          }
+          if (dx > SWIPE_LOCK_DX && dx > Math.abs(dy) * 1.5) {
+            axisLocked = 'horizontal';
+            row.classList.add('relative');
+            if (!indicatorEl) {
+              indicatorEl = document.createElement('span');
+              indicatorEl.className =
+                'chat-swipe-reply-indicator pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 w-7 h-7 rounded-full bg-brand-orange/15 text-brand-orange flex items-center justify-center text-xs transition-opacity';
+              indicatorEl.setAttribute('aria-hidden', 'true');
+              indicatorEl.innerHTML = '<i class="fa-solid fa-reply"></i>';
+              row.appendChild(indicatorEl);
+            }
+          } else {
+            return;
+          }
+        }
+
+        if (axisLocked !== 'horizontal') return;
+        const clamped = Math.max(0, Math.min(SWIPE_MAX_DRAG_PX, dx));
+        currentDx = clamped;
+        bubbleWrap.style.transform = `translateX(${clamped}px)`;
+        if (indicatorEl) {
+          const progress = Math.min(1, clamped / SWIPE_REPLY_THRESHOLD_PX);
+          indicatorEl.style.opacity = String(progress.toFixed(2));
+          indicatorEl.style.transform = `translateY(-50%) scale(${(0.75 + 0.25 * progress).toFixed(2)})`;
+        }
+        if (clamped >= SWIPE_REPLY_THRESHOLD_PX && !thresholdReached) {
+          thresholdReached = true;
+          triggerLightHaptic();
+        } else if (clamped < SWIPE_REPLY_THRESHOLD_PX && thresholdReached) {
+          thresholdReached = false;
+        }
+      },
+      { passive: true }
+    );
+
+    const finishSwipe = () => {
+      if (!tracking && axisLocked !== 'horizontal') return;
+      const shouldReply = axisLocked === 'horizontal' && currentDx >= SWIPE_REPLY_THRESHOLD_PX;
+      tracking = false;
+      axisLocked = 'none';
+      currentDx = 0;
+      thresholdReached = false;
+      resetSwipeVisual(true);
+      if (shouldReply && !isRecordingAudio && !conv.isFrozen) {
+        dismissMessageContextMenu();
+        activateReplyForMessage(targetMsg);
+      }
+    };
+
+    row.addEventListener('touchend', finishSwipe, { passive: true });
+    row.addEventListener('touchcancel', () => {
+      tracking = false;
+      axisLocked = 'none';
+      currentDx = 0;
+      thresholdReached = false;
+      resetSwipeVisual(true);
+    }, { passive: true });
   });
 }
 
@@ -3236,6 +3715,37 @@ function updateMessageContextMenuInPlace(conv: Conversation): void {
   });
 }
 
+function attachMediaPickerSheetEvents(): void {
+  const sheet = document.getElementById('chat-media-picker-sheet');
+  const closeBtn = document.getElementById('close-media-picker-sheet-btn');
+  const visualBtn = document.getElementById('pick-visual-media-btn');
+  const generalBtn = document.getElementById('pick-general-files-btn');
+  const visualPicker = document.getElementById('chat-visual-picker') as HTMLInputElement | null;
+  const filePicker = document.getElementById('chat-file-picker') as HTMLInputElement | null;
+
+  const closeSheet = () => {
+    isMediaPickerSheetOpen = false;
+    updateMediaPickerSheetSlotInPlace();
+  };
+
+  closeBtn?.addEventListener('click', closeSheet);
+  sheet?.addEventListener('click', (e) => {
+    if (e.target === sheet) closeSheet();
+  });
+
+  visualBtn?.addEventListener('click', () => {
+    isMediaPickerSheetOpen = false;
+    updateMediaPickerSheetSlotInPlace();
+    visualPicker?.click();
+  });
+
+  generalBtn?.addEventListener('click', () => {
+    isMediaPickerSheetOpen = false;
+    updateMediaPickerSheetSlotInPlace();
+    filePicker?.click();
+  });
+}
+
 function attachMediaPreviewModalEvents(): void {
   const previewModal = document.getElementById('chat-media-preview-modal');
   const cancelMediaBtn = document.getElementById('cancel-chat-media-preview-btn');
@@ -3243,132 +3753,174 @@ function attachMediaPreviewModalEvents(): void {
   const confirmSendMediaBtn = document.getElementById('confirm-send-chat-media-btn');
   const mediaCaptionInput = document.getElementById('chat-media-caption-input') as HTMLInputElement | null;
   const filePicker = document.getElementById('chat-file-picker') as HTMLInputElement | null;
+  const visualPicker = document.getElementById('chat-visual-picker') as HTMLInputElement | null;
 
   const dismissPendingMedia = () => {
-    if (pendingChatAttachment?.isSending) return;
-    revokePreviewBlobUrl(pendingChatAttachment?.fileUrl);
-    pendingChatAttachment = null;
+    if (isQueueSending) {
+      activeUploadAbortController?.abort();
+      return;
+    }
+    clearPendingAttachmentQueue();
     if (filePicker) filePicker.value = '';
+    if (visualPicker) visualPicker.value = '';
     updateMediaPreviewSlotInPlace();
   };
 
   mediaCaptionInput?.addEventListener('input', () => {
-    if (pendingChatAttachment) {
-      pendingChatAttachment.caption = mediaCaptionInput.value;
-    }
+    const active = pendingAttachmentQueue[activePendingAttachmentIndex];
+    if (active) active.caption = mediaCaptionInput.value;
+  });
+
+  previewModal?.querySelectorAll<HTMLButtonElement>('[data-preview-queue-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-preview-queue-idx'));
+      if (Number.isInteger(idx) && idx >= 0 && idx < pendingAttachmentQueue.length) {
+        activePendingAttachmentIndex = idx;
+        updateMediaPreviewSlotInPlace();
+      }
+    });
+  });
+
+  previewModal?.querySelectorAll<HTMLButtonElement>('[data-remove-queue-idx]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (isQueueSending) return;
+      const idx = Number(btn.getAttribute('data-remove-queue-idx'));
+      if (!Number.isInteger(idx) || idx < 0 || idx >= pendingAttachmentQueue.length) return;
+      const [removed] = pendingAttachmentQueue.splice(idx, 1);
+      revokePreviewBlobUrl(removed?.fileUrl);
+      if (activePendingAttachmentIndex >= pendingAttachmentQueue.length) {
+        activePendingAttachmentIndex = Math.max(0, pendingAttachmentQueue.length - 1);
+      }
+      updateMediaPreviewSlotInPlace();
+    });
   });
 
   cancelMediaBtn?.addEventListener('click', dismissPendingMedia);
   cancelMediaSecondaryBtn?.addEventListener('click', dismissPendingMedia);
   previewModal?.addEventListener('click', (e) => {
-    if (e.target === previewModal) {
+    if (e.target === previewModal && !isQueueSending) {
       dismissPendingMedia();
     }
   });
 
   if (confirmSendMediaBtn) {
-    const sendPendingMedia = async () => {
-      if (!pendingChatAttachment || pendingChatAttachment.isSending) return;
+    const sendPendingQueue = async () => {
+      if (pendingAttachmentQueue.length === 0 || isQueueSending) return;
       const conv = state.getActiveConversation();
       if (!conv) return;
 
-      const caption = mediaCaptionInput?.value.trim() || '';
-      pendingChatAttachment.caption = mediaCaptionInput?.value || '';
+      const activeNow = pendingAttachmentQueue[activePendingAttachmentIndex];
+      if (activeNow && mediaCaptionInput) {
+        activeNow.caption = mediaCaptionInput.value;
+      }
 
-      if (pendingChatAttachment.type === 'image' && pendingChatAttachment.pendingFile) {
-        pendingChatAttachment.isSending = true;
-        pendingChatAttachment.errorMessage = undefined;
-        updateMediaPreviewSlotInPlace();
+      isQueueSending = true;
+      let anySucceeded = false;
+      let anyFailed = false;
 
-        const res = await state.sendChatImageAttachmentAsync({
-          conversationId: conv.id,
-          file: pendingChatAttachment.pendingFile,
-          caption,
-          replyTo: activeReplyTarget ?? undefined,
-        });
+      try {
+        for (let i = 0; i < pendingAttachmentQueue.length; i++) {
+          const item = pendingAttachmentQueue[i];
+          if (item.status === 'sent') continue;
 
-        if (!res.success) {
-          if (pendingChatAttachment) {
-            pendingChatAttachment.isSending = false;
-            pendingChatAttachment.errorMessage =
-              res.errorMessage || 'ماقدرناش نرفع ونبعت الصورة، جرب تاني.';
-          }
+          activePendingAttachmentIndex = i;
+          item.status = 'uploading';
+          item.progress = 3;
+          item.errorMessage = undefined;
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          activeUploadAbortController = controller;
           updateMediaPreviewSlotInPlace();
-          return;
-        }
 
-        pendingChatAttachment = null;
+          const caption = (item.caption || '').trim();
+          const onProgress = (pct: number) => {
+            item.progress = Math.max(0, Math.min(100, Math.round(pct)));
+            patchUploadProgressInPlace(item);
+          };
+
+          let res: { success: boolean; errorMessage?: string };
+          if (item.type === 'image' && item.pendingFile) {
+            res = await state.sendChatImageAttachmentAsync({
+              conversationId: conv.id,
+              file: item.pendingFile,
+              caption,
+              replyTo: i === 0 ? (activeReplyTarget ?? undefined) : undefined,
+              onProgress,
+              signal: controller?.signal,
+            });
+          } else if (item.pendingFile) {
+            res = await state.sendChatFileAttachmentAsync({
+              conversationId: conv.id,
+              file: item.pendingFile,
+              kind: item.type === 'video' ? 'video' : item.type === 'audio' ? 'audio' : 'file',
+              caption,
+              replyTo: i === 0 ? (activeReplyTarget ?? undefined) : undefined,
+              onProgress,
+              signal: controller?.signal,
+            });
+          } else {
+            state.sendMessage(
+              {
+                type: item.type,
+                fileUrl: item.fileUrl,
+                fileName: item.fileName,
+                fileSize: item.fileSize,
+                text: caption || undefined,
+              },
+              i === 0 ? (activeReplyTarget ?? undefined) : undefined
+            );
+            res = { success: true };
+          }
+
+          activeUploadAbortController = null;
+
+          if (!res.success) {
+            item.status = 'failed';
+            item.errorMessage = res.errorMessage || 'ماقدرناش نرفع ونبعت المرفق، جرب تاني.';
+            anyFailed = true;
+            if (controller?.signal.aborted) {
+              break;
+            }
+          } else {
+            item.status = 'sent';
+            item.progress = 100;
+            item.errorMessage = undefined;
+            anySucceeded = true;
+          }
+        }
+      } finally {
+        activeUploadAbortController = null;
+        isQueueSending = false;
+      }
+
+      if (anySucceeded) {
         activeReplyTarget = null;
         justSentMessageFlag = true;
         updateReplyPreviewBarInPlace();
-        updateMediaPreviewSlotInPlace();
         setTimeout(() => scrollChatToBottom(), 60);
-        return;
       }
 
-      if (
-        (pendingChatAttachment.type === 'video' || pendingChatAttachment.type === 'file') &&
-        pendingChatAttachment.pendingFile
-      ) {
-        const attachmentUrlToRevoke = pendingChatAttachment.fileUrl;
-        pendingChatAttachment.isSending = true;
-        pendingChatAttachment.errorMessage = undefined;
-        updateMediaPreviewSlotInPlace();
-
-        const res = await state.sendChatFileAttachmentAsync({
-          conversationId: conv.id,
-          file: pendingChatAttachment.pendingFile,
-          kind: pendingChatAttachment.type,
-          caption,
-          replyTo: activeReplyTarget ?? undefined,
-        });
-
-        if (!res.success) {
-          if (pendingChatAttachment) {
-            pendingChatAttachment.isSending = false;
-            pendingChatAttachment.errorMessage =
-              res.errorMessage || 'ماقدرناش نرفع ونبعت المرفق، جرب تاني.';
-          }
-          updateMediaPreviewSlotInPlace();
-          return;
+      const remaining = pendingAttachmentQueue.filter((i) => i.status !== 'sent');
+      if (remaining.length === 0 && !anyFailed) {
+        clearPendingAttachmentQueue();
+        if (filePicker) filePicker.value = '';
+        if (visualPicker) visualPicker.value = '';
+      } else {
+        const firstFailedIdx = pendingAttachmentQueue.findIndex((i) => i.status === 'failed');
+        if (firstFailedIdx >= 0) {
+          activePendingAttachmentIndex = firstFailedIdx;
         }
-
-        revokePreviewBlobUrl(attachmentUrlToRevoke);
-        pendingChatAttachment = null;
-        activeReplyTarget = null;
-        justSentMessageFlag = true;
-        updateReplyPreviewBarInPlace();
-        updateMediaPreviewSlotInPlace();
-        setTimeout(() => scrollChatToBottom(), 60);
-        return;
       }
-
-      const attachment = pendingChatAttachment;
-      pendingChatAttachment = null;
-      state.sendMessage(
-        {
-          type: attachment.type,
-          fileUrl: attachment.fileUrl,
-          fileName: attachment.fileName,
-          fileSize: attachment.fileSize,
-          text: caption || undefined,
-        },
-        activeReplyTarget ?? undefined
-      );
-      activeReplyTarget = null;
-      justSentMessageFlag = true;
-      updateReplyPreviewBarInPlace();
       updateMediaPreviewSlotInPlace();
-      setTimeout(() => scrollChatToBottom(), 60);
     };
 
     confirmSendMediaBtn.addEventListener('click', () => {
-      void sendPendingMedia();
+      void sendPendingQueue();
     });
     mediaCaptionInput?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        void sendPendingMedia();
+        void sendPendingQueue();
       }
     });
   }
@@ -3409,38 +3961,46 @@ function attachImageLightboxEvents(): void {
   }
 
   downloadBtn?.addEventListener('click', async () => {
-    const url = previewChatImageUrl;
+    let url = previewChatImageUrl;
     if (!url) return;
+    if (downloadBtn.getAttribute('data-saving') === '1') return;
+
+    const conv = state.getActiveConversation();
+    const targetMsg =
+      conv && previewChatImageMsgId
+        ? conv.messages.find((m) => m.id === previewChatImageMsgId)
+        : undefined;
+    const fileName = targetMsg?.fileName || `meow-chat-${Date.now()}.jpg`;
+
+    downloadBtn.setAttribute('data-saving', '1');
     try {
-      const a = document.createElement('a');
-      if (url.startsWith('data:') || url.startsWith('blob:')) {
-        a.href = url;
-        a.download = `meow-chat-${Date.now()}.jpg`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        showMobileToast('تم حفظ الصورة', 'success');
-        return;
+      let result = await saveChatImageToDevice({ url, fileName });
+
+      // Refresh expired signed URL once automatically on failure
+      if (!result.success && conv && previewChatImageMsgId) {
+        const refreshed = await state.ensureMessageMediaUrl(conv.id, previewChatImageMsgId);
+        if (refreshed && refreshed !== url) {
+          url = refreshed;
+          previewChatImageUrl = refreshed;
+          if (lightboxImg) {
+            lightboxImg.src = sanitizeImageSrc(refreshed, SAFE_FALLBACK_PET_SVG);
+          }
+          result = await saveChatImageToDevice({ url: refreshed, fileName });
+        }
       }
-      const res = await fetch(url);
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      a.href = objUrl;
-      a.download = `meow-chat-${Date.now()}.jpg`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
-      showMobileToast('تم حفظ الصورة', 'success');
-    } catch {
-      const a = document.createElement('a');
-      a.href = sanitizeUrl(url, '');
-      a.download = `meow-chat-${Date.now()}.jpg`;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+
+      if (result.success) {
+        showMobileToast(
+          result.savedToGallery
+            ? 'تم حفظ الصورة في المعرض (Pictures/Meow)'
+            : 'تم حفظ الصورة',
+          'success'
+        );
+      } else {
+        showMobileToast(result.errorMessage || 'تعذر حفظ الصورة على الجهاز.', 'danger');
+      }
+    } finally {
+      downloadBtn.removeAttribute('data-saving');
     }
   });
 }
@@ -3680,8 +4240,8 @@ export function attachChatEvents(): void {
       isGroupDetailsExpanded = false;
       previewChatImageUrl = null;
       previewChatImageMsgId = null;
-      revokePreviewBlobUrl(pendingChatAttachment?.fileUrl);
-      pendingChatAttachment = null;
+      isMediaPickerSheetOpen = false;
+      clearPendingAttachmentQueue();
       activeReplyTarget = null;
       editingMessageState = null;
       inRoomSearchOpen = false;
@@ -3752,13 +4312,15 @@ export function attachChatEvents(): void {
   });
 
   attachImageLightboxEvents();
+  attachMediaPickerSheetEvents();
   attachMediaPreviewModalEvents();
   updateMessageContextMenuInPlace(currentActiveConv);
 
-  // --- WHATSAPP-LIKE TOOLS: Text, File Picker, Voice Notes ---
+  // --- WHATSAPP-LIKE TOOLS: Text, Unified Media & File Picker, Voice Notes ---
   const input = document.getElementById('chat-message-input') as HTMLInputElement | null;
   const actionBtn = document.getElementById('chat-action-btn');
   const actionIcon = document.getElementById('chat-action-icon');
+  const visualPicker = document.getElementById('chat-visual-picker') as HTMLInputElement | null;
   const filePicker = document.getElementById('chat-file-picker') as HTMLInputElement | null;
   const attachmentBtn = document.getElementById('chat-attachment-btn');
   const recordingUiBar = document.getElementById('recording-ui-bar');
@@ -3867,17 +4429,195 @@ export function attachChatEvents(): void {
     });
   }
 
-  // File Attachment click (stages preview confirmation modal before sending)
-  if (attachmentBtn && filePicker) {
-    attachmentBtn.addEventListener('click', () => {
-      if (state.getActiveConversation()?.isFrozen) return;
-      filePicker.click();
+  // Bind Open / Download (with live progress & retry) / Share actions on sent message bubbles
+  const messagesScope = document.getElementById('chat-messages-list');
+  if (messagesScope) {
+    messagesScope.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.chat-att-action-btn[data-att-action]');
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const action = btn.getAttribute('data-att-action');
+      const msgId = btn.getAttribute('data-msg-id');
+      if (!action || !msgId) return;
+
+      if (action === 'cancel-download') {
+        const entry = downloadTransferByMsgId.get(msgId);
+        entry?.controller?.abort();
+        downloadTransferByMsgId.delete(msgId);
+        const statusEl = messagesScope.querySelector<HTMLElement>(`[data-att-status-msg-id="${msgId}"]`);
+        if (statusEl) {
+          statusEl.textContent = 'تم إلغاء التنزيل.';
+          statusEl.classList.remove('hidden');
+        }
+        return;
+      }
+
+      const conv = state.getActiveConversation();
+      const targetMsg = conv?.messages.find((m) => m.id === msgId);
+      if (!conv || !targetMsg) return;
+
+      const resolveUrl = async (): Promise<string> => {
+        const currentUrl =
+          targetMsg.type === 'audio'
+            ? targetMsg.fileUrl || targetMsg.audioBlobUrl || ''
+            : targetMsg.fileUrl || '';
+        if (currentUrl && !currentUrl.startsWith('sb-storage://')) {
+          return currentUrl;
+        }
+        if (targetMsg.storagePath) {
+          const refreshed = await state.ensureMessageMediaUrl(conv.id, targetMsg.id);
+          if (refreshed) return refreshed;
+        }
+        return '';
+      };
+
+      const updateStatusEl = (text: string, isErr = false) => {
+        const statusEl = messagesScope.querySelector<HTMLElement>(`[data-att-status-msg-id="${msgId}"]`);
+        if (!statusEl) return;
+        statusEl.textContent = text;
+        statusEl.classList.remove('hidden');
+        statusEl.classList.toggle('text-rose-500', isErr);
+      };
+
+      if (action === 'open') {
+        void resolveUrl().then(async (url) => {
+          if (!url) {
+            showMobileToast('تعذر تجهيز رابط الملف، تأكد من الاتصال وحاول تاني.', 'danger');
+            return;
+          }
+          const res = await openChatAttachmentSafely({ url, fileName: targetMsg.fileName });
+          if (!res.success && res.errorMessage) {
+            showMobileToast(res.errorMessage, 'danger');
+          }
+        });
+        return;
+      }
+
+      if (action === 'share') {
+        void resolveUrl().then(async (url) => {
+          if (!url) {
+            showMobileToast('تعذر تجهيز رابط المشاركة، تأكد من الاتصال وحاول تاني.', 'danger');
+            return;
+          }
+          const res = await shareChatAttachmentSafely({
+            url,
+            fileName: targetMsg.fileName,
+          });
+          if (res.success && res.mode === 'clipboard') {
+            showMobileToast('تم نسخ رابط الملف للمشاركة.', 'success');
+          } else if (!res.success && res.errorMessage) {
+            showMobileToast(res.errorMessage, 'danger');
+          }
+        });
+        return;
+      }
+
+      if (action === 'download') {
+        void resolveUrl().then(async (url) => {
+          if (!url) {
+            showMobileToast('تعذر تنزيل الملف، تأكد من الاتصال وحاول تاني.', 'danger');
+            return;
+          }
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+          downloadTransferByMsgId.set(msgId, {
+            status: 'downloading',
+            percent: 5,
+            controller,
+          });
+          updateStatusEl('جاري التنزيل... 5%');
+
+          const res = await downloadChatAttachmentWithProgress({
+            url,
+            fileName: targetMsg.fileName || `meow_${targetMsg.id}`,
+            signal: controller?.signal,
+            onProgress: (percent) => {
+              downloadTransferByMsgId.set(msgId, {
+                status: 'downloading',
+                percent,
+                controller,
+              });
+              updateStatusEl(`جاري التنزيل... ${percent}%`);
+            },
+          });
+
+          if (res.success) {
+            downloadTransferByMsgId.delete(msgId);
+            const statusEl = messagesScope.querySelector<HTMLElement>(`[data-att-status-msg-id="${msgId}"]`);
+            if (statusEl) {
+              statusEl.textContent = 'تم التنزيل بنجاح.';
+              statusEl.classList.remove('hidden');
+            }
+            showMobileToast('تم تنزيل الملف بنجاح.', 'success');
+          } else {
+            downloadTransferByMsgId.set(msgId, {
+              status: 'error',
+              percent: 0,
+              errorMessage: res.errorMessage || 'تعذر تنزيل الملف، حاول تاني.',
+            });
+            updateStatusEl(res.errorMessage || 'تعذر تنزيل الملف، حاول تاني.', true);
+            showMobileToast(res.errorMessage || 'تعذر تنزيل الملف، حاول تاني.', 'danger');
+          }
+        });
+      }
     });
+  }
 
-    filePicker.addEventListener('change', () => {
-      const file = filePicker.files?.[0];
-      if (!file) return;
+  // Unified "الوسائط والملفات" picker handling (supports single & multi-file + low-memory preview)
+  const stagePickedFiles = (fileList: FileList | null, sourceInput: HTMLInputElement | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList).slice(0, MAX_CHAT_BATCH_FILES);
+    if (fileList.length > MAX_CHAT_BATCH_FILES) {
+      showMobileToast(`تم اختيار أول ${MAX_CHAT_BATCH_FILES} ملفات فقط.`, 'danger');
+    }
 
+    const rejectedMessages: string[] = [];
+    const acceptedItems: PendingMediaQueueItem[] = [];
+
+    const stageSingleImageWithReader = (file: File, meta: ReturnType<typeof classifyChatAttachment>, sizeLabel: string) => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const result = typeof e.target?.result === 'string' ? e.target.result : '';
+        const safeUrl = result ? sanitizeImageSrc(result, '') : '';
+        if (!safeUrl) {
+          showMobileToast('ماقدرناش نقرا الصورة دي.', 'danger');
+          if (sourceInput) sourceInput.value = '';
+          return;
+        }
+        clearPendingAttachmentQueue();
+        pendingAttachmentQueue = [
+          {
+            id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            type: 'image',
+            fileUrl: safeUrl,
+            fileName: file.name,
+            fileSize: sizeLabel,
+            categoryLabel: meta.labelAr,
+            extensionLabel: meta.extensionLabel,
+            iconClass: meta.iconClass,
+            iconBgClass: meta.iconBgClass,
+            badgeClass: meta.badgeClass,
+            pendingFile: file,
+            status: 'pending',
+            progress: 0,
+          },
+        ];
+        activePendingAttachmentIndex = 0;
+        if (sourceInput) sourceInput.value = '';
+        updateMediaPreviewSlotInPlace();
+      };
+      reader.onerror = () => {
+        showMobileToast('تعذر قراءة الصورة من الجهاز، حاول اختيارها مرة أخرى.', 'danger');
+        if (sourceInput) sourceInput.value = '';
+      };
+      reader.onabort = () => {
+        if (sourceInput) sourceInput.value = '';
+      };
+      reader.readAsDataURL(file);
+    };
+
+    for (const file of files) {
       const imageMime = resolveTrustedUploadMime({
         rawMime: file.type,
         fileName: file.name,
@@ -3890,77 +4630,99 @@ export function attachChatEvents(): void {
             allowedMimes: VIDEO_BUCKET_ALLOWED_MIMES,
           })
         : null;
+      const meta = classifyChatAttachment({ type: file.type, name: file.name });
       const isImage = Boolean(imageMime);
       const isVideo = Boolean(!isImage && videoMime);
-      const validationKind = isImage ? 'image' : isVideo ? 'video' : 'document';
+      const isAudio = !isImage && !isVideo && meta.messageType === 'audio';
+      const validationKind = isImage ? 'image' : isVideo ? 'video' : isAudio ? 'audio' : 'document';
+
       const check = validateUploadedFile(file, validationKind, { bucket: 'chat-media' });
       if (!check.valid) {
-        showMobileToast(check.errorMessage || 'الملف ده مش مدعوم أو أكبر من الحجم المسموح.', 'danger');
-        filePicker.value = '';
+        rejectedMessages.push(`${file.name}: ${check.errorMessage || 'غير مدعوم'}`);
+        continue;
+      }
+
+      const fileSizeLabel = formatFileSize(file.size);
+
+      // Preserve instant FileReader preview path for single small images (<= 1.5 MB)
+      if (isImage && files.length === 1 && file.size <= LOW_MEMORY_IMAGE_PREVIEW_THRESHOLD_BYTES) {
+        void validateChatAttachmentContent(file, check.resolvedMime || file.type, 'image').then((c) => {
+          if (!c.valid) {
+            showMobileToast(c.errorMessage || 'محتوى الصورة غير صالح أو غير آمن.', 'danger');
+          }
+        });
+        stageSingleImageWithReader(file, meta, fileSizeLabel);
         return;
       }
 
-      const fileSizeLabel =
-        file.size >= 1024 * 1024
-          ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+      // Low-memory safe object URL preview for videos, audio, documents, large images, and multi-file batches
+      const objectUrl =
+        typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(file)
+          : '';
 
-      if (!isImage) {
-        const objectUrl =
-          typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
-            ? URL.createObjectURL(file)
-            : '';
-        revokePreviewBlobUrl(pendingChatAttachment?.fileUrl);
-        pendingChatAttachment = {
-          type: isVideo ? 'video' : 'file',
-          fileUrl: objectUrl,
-          fileName: file.name,
-          fileSize: fileSizeLabel,
-          pendingFile: file,
-        };
-        filePicker.value = '';
-        updateMediaPreviewSlotInPlace();
-        return;
-      }
+      acceptedItems.push({
+        id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        type: isImage ? 'image' : isVideo ? 'video' : isAudio ? 'audio' : 'file',
+        fileUrl: objectUrl,
+        fileName: file.name,
+        fileSize: fileSizeLabel,
+        categoryLabel: meta.labelAr,
+        extensionLabel: meta.extensionLabel,
+        iconClass: meta.iconClass,
+        iconBgClass: meta.iconBgClass,
+        badgeClass: meta.badgeClass,
+        pendingFile: file,
+        status: 'pending',
+        progress: 0,
+      });
+    }
 
-      const reader = new FileReader();
+    if (sourceInput) sourceInput.value = '';
 
-      reader.onload = (e) => {
-        const result = typeof e.target?.result === 'string' ? e.target.result : '';
-        if (!result) {
-          filePicker.value = '';
-          return;
+    if (rejectedMessages.length > 0) {
+      showMobileToast(rejectedMessages[0], 'danger', 3400);
+    }
+
+    if (acceptedItems.length === 0) return;
+
+    clearPendingAttachmentQueue();
+    pendingAttachmentQueue = acceptedItems;
+    activePendingAttachmentIndex = 0;
+    updateMediaPreviewSlotInPlace();
+
+    // Non-blocking 64-byte magic-header check surfaces any spoofed file immediately inside the preview modal
+    acceptedItems.forEach((item) => {
+      if (!item.pendingFile) return;
+      void validateChatAttachmentContent(
+        item.pendingFile,
+        item.pendingFile.type || '',
+        item.type
+      ).then((contentRes) => {
+        if (!contentRes.valid) {
+          item.status = 'failed';
+          item.errorMessage = contentRes.errorMessage || 'محتوى الملف غير صالح أو غير آمن.';
+          updateMediaPreviewSlotInPlace();
         }
-        const safeUrl = sanitizeImageSrc(result, '');
-        if (!safeUrl) {
-          showMobileToast('ماقدرناش نقرا الصورة دي.', 'danger');
-          filePicker.value = '';
-          return;
-        }
-        revokePreviewBlobUrl(pendingChatAttachment?.fileUrl);
-        pendingChatAttachment = {
-          type: 'image',
-          fileUrl: safeUrl,
-          fileName: file.name,
-          fileSize: fileSizeLabel,
-          pendingFile: file,
-        };
-        filePicker.value = '';
-        updateMediaPreviewSlotInPlace();
-      };
+      });
+    });
+  };
 
-      reader.onerror = () => {
-        showMobileToast('تعذر قراءة الصورة من الجهاز، حاول اختيارها مرة أخرى.', 'danger');
-        filePicker.value = '';
-      };
-
-      reader.onabort = () => {
-        filePicker.value = '';
-      };
-
-      reader.readAsDataURL(file);
+  if (attachmentBtn) {
+    attachmentBtn.addEventListener('click', () => {
+      if (state.getActiveConversation()?.isFrozen) return;
+      isMediaPickerSheetOpen = true;
+      updateMediaPickerSheetSlotInPlace();
     });
   }
+
+  visualPicker?.addEventListener('change', () => {
+    stagePickedFiles(visualPicker.files, visualPicker);
+  });
+
+  filePicker?.addEventListener('change', () => {
+    stagePickedFiles(filePicker.files, filePicker);
+  });
 
   // Interactive Custom Stickers Drawer Toggle, Creation & Selection
   const stickersBtn = document.getElementById('chat-stickers-btn');
@@ -3999,6 +4761,7 @@ export function attachChatEvents(): void {
   // Start real Audio Recording via MediaRecorder with Android WebView MIME negotiation
   const startAudioRecording = async () => {
     if (isRecordingAudio) return;
+    dismissMessageContextMenu();
     let acquiredStream: MediaStream | null = null;
     let micPromptStartedAt = 0;
     try {

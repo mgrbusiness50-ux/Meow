@@ -178,9 +178,11 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
             ) {
-                request.grant(resources);
-                return;
+                request.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+            } else {
+                request.deny();
             }
+            return;
         }
 
         super.onPermissionRequest(request);
@@ -546,6 +548,14 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
                 return "video/3gpp";
             case "m4a":
                 return "audio/mp4";
+            case "mp3":
+                return "audio/mpeg";
+            case "wav":
+                return "audio/wav";
+            case "ogg":
+                return "audio/ogg";
+            case "aac":
+                return "audio/aac";
             case "amr":
                 return "audio/amr";
             case "pdf":
@@ -554,8 +564,20 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
                 return "application/msword";
             case "docx":
                 return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "xls":
+                return "application/vnd.ms-excel";
+            case "xlsx":
+                return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            case "ppt":
+                return "application/vnd.ms-powerpoint";
+            case "pptx":
+                return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
             case "txt":
                 return "text/plain";
+            case "csv":
+                return "text/csv";
+            case "zip":
+                return "application/zip";
             default:
                 return mtm != null ? mtm.getMimeTypeFromExtension(ext) : null;
         }
@@ -593,6 +615,16 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
             case "audio/mp4":
             case "audio/x-m4a":
                 return "m4a";
+            case "audio/mpeg":
+            case "audio/mp3":
+                return "mp3";
+            case "audio/wav":
+            case "audio/x-wav":
+                return "wav";
+            case "audio/ogg":
+                return "ogg";
+            case "audio/aac":
+                return "aac";
             case "audio/amr":
                 return "amr";
             case "application/pdf":
@@ -601,8 +633,21 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
                 return "doc";
             case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
                 return "docx";
+            case "application/vnd.ms-excel":
+                return "xls";
+            case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+                return "xlsx";
+            case "application/vnd.ms-powerpoint":
+                return "ppt";
+            case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+                return "pptx";
             case "text/plain":
                 return "txt";
+            case "text/csv":
+                return "csv";
+            case "application/zip":
+            case "application/x-zip-compressed":
+                return "zip";
             default:
                 return MimeTypeMap.getSingleton().getExtensionFromMimeType(clean);
         }

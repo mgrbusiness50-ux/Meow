@@ -30,6 +30,11 @@ on:
         required: false
         default: false
         type: boolean
+      notify_users:
+        description: 'Send APK release email/push notifications via configured Brevo/webhook secrets'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -530,6 +535,7 @@ jobs:
             };
             fs.writeFileSync("gh-pages-apk/updates/apk-release.json", JSON.stringify(manifest, null, 2) + "\n");
           '
+          node scripts/verify-update-manifests.mjs --type apk --file gh-pages-apk/updates/apk-release.json
 
       - name: Upload apk-release.json metadata artifact
         if: github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true
@@ -559,3 +565,20 @@ jobs:
           publish_branch: gh-pages
           keep_files: true
           commit_message: "chore(release): update apk-release.json for v${{ steps.meta.outputs.app_version }} (build ${{ steps.meta.outputs.build_number }})"
+
+      - name: Prepare or dispatch APK release notifications (opt-in)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_github_release == true
+        env:
+          MEOW_OFFICIAL_DOWNLOAD_URL: ${{ vars.MEOW_OFFICIAL_DOWNLOAD_URL || '' }}
+          APK_RELEASE_NOTIFY_EMAILS: ${{ secrets.APK_RELEASE_NOTIFY_EMAILS || '' }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY || '' }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM || '' }}
+          EMAIL_FROM_NAME: ${{ vars.EMAIL_FROM_NAME || 'Meow' }}
+          APK_RELEASE_PUSH_WEBHOOK_URL: ${{ secrets.APK_RELEASE_PUSH_WEBHOOK_URL || '' }}
+          PUSH_WEBHOOK_SECRET: ${{ secrets.PUSH_WEBHOOK_SECRET || '' }}
+        run: |
+          if [ "${{ inputs.notify_users }}" = "true" ]; then
+            node scripts/notify-apk-release.mjs --manifest gh-pages-apk/updates/apk-release.json --send
+          else
+            node scripts/notify-apk-release.mjs --manifest gh-pages-apk/updates/apk-release.json --dry-run
+          fi

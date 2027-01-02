@@ -286,11 +286,14 @@ export function getNativePermissionsPlugin(): NativeMeowPermissionsPlugin | null
       cachedNativePermissionsPlugin = capPlugins.MeowPermissions;
       return cachedNativePermissionsPlugin;
     }
-    const globalPlugin = (
-      globalThis as unknown as {
-        Capacitor?: { Plugins?: { MeowPermissions?: NativeMeowPermissionsPlugin } };
-      }
-    ).Capacitor?.Plugins?.MeowPermissions;
+    const globalPlugin =
+      typeof globalThis !== 'undefined'
+        ? (
+            globalThis as unknown as {
+              Capacitor?: { Plugins?: { MeowPermissions?: NativeMeowPermissionsPlugin } };
+            }
+          ).Capacitor?.Plugins?.MeowPermissions
+        : undefined;
     if (globalPlugin) {
       cachedNativePermissionsPlugin = globalPlugin;
       return cachedNativePermissionsPlugin;
@@ -646,8 +649,10 @@ export async function requestNotificationPermissionWithPolicy(): Promise<Permiss
 }
 
 /**
- * First-run sequential native permission requester:
- * Awaits the user's decision in dialog 1 (RECORD_AUDIO) before displaying dialog 2 (POST_NOTIFICATIONS).
+ * First-run startup permission check:
+ * - Only requests POST_NOTIFICATIONS automatically on Android 13+ (when never asked).
+ * - Keeps RECORD_AUDIO strictly contextual (requested only when the user taps record
+ *   in Chat) to respect privacy and reduce startup prompt fatigue on all Android tiers.
  */
 export async function runStartupPermissionsSequenceIfNeeded(): Promise<{
   ran: boolean;
@@ -662,14 +667,11 @@ export async function runStartupPermissionsSequenceIfNeeded(): Promise<{
     return { ran: false };
   }
 
-  // Step 1: RECORD_AUDIO — only ask automatically if never denied/asked before ('prompt')
+  // Passive sync for microphone status — never prompt RECORD_AUDIO on app launch
   const micInitial = await syncPermissionStatusFromOs('microphone');
-  const micOutcome =
-    micInitial === 'prompt'
-      ? await requestMicrophonePermissionWithPolicy()
-      : buildOutcome('microphone', micInitial);
+  const micOutcome = buildOutcome('microphone', micInitial);
 
-  // Step 2: POST_NOTIFICATIONS on Android 13+ — wait until Step 1 completes, only ask if 'prompt'
+  // Only prompt POST_NOTIFICATIONS automatically on Android 13+ if never asked before ('prompt')
   const notifInitial = await syncPermissionStatusFromOs('notifications');
   const notifOutcome =
     notifInitial === 'prompt'
@@ -682,7 +684,7 @@ export async function runStartupPermissionsSequenceIfNeeded(): Promise<{
   savePermissionPolicyState(updated);
 
   return {
-    ran: micInitial === 'prompt' || notifInitial === 'prompt',
+    ran: notifInitial === 'prompt',
     microphone: micOutcome,
     notifications: notifOutcome,
   };

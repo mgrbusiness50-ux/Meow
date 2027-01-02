@@ -28,6 +28,7 @@ public class MainActivity extends BridgeActivity {
                     !PushNotificationsPlugin.class.equals(pluginClass) &&
                     !GoogleAuthPlugin.class.equals(pluginClass) &&
                     !MeowPermissionsPlugin.class.equals(pluginClass) &&
+                    !MeowMediaPlugin.class.equals(pluginClass) &&
                     !SafePushNotificationsPlugin.class.equals(pluginClass) &&
                     !filteredPlugins.contains(pluginClass)
                 ) {
@@ -39,6 +40,7 @@ public class MainActivity extends BridgeActivity {
         }
         filteredPlugins.add(GoogleAuthPlugin.class);
         filteredPlugins.add(MeowPermissionsPlugin.class);
+        filteredPlugins.add(MeowMediaPlugin.class);
         filteredPlugins.add(SafePushNotificationsPlugin.class);
         bridgeBuilder.setPlugins(filteredPlugins);
         super.load();

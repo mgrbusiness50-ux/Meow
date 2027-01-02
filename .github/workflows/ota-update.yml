@@ -273,6 +273,7 @@ jobs:
           '
           test -f "ota-stage/updates/${MANIFEST_NAME}"
           test -f "${STAGE_UPDATES_DIR}/${BUNDLE_SUBPATH}/bundle.zip"
+          node scripts/verify-update-manifests.mjs --type ota --file "ota-stage/updates/${MANIFEST_NAME}"
 
       - name: Upload OTA bundle artifact
         if: steps.classify.outputs.should_deploy_ota == 'true' && steps.meta.outputs.allow_publish == 'true'

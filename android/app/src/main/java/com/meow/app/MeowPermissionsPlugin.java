@@ -11,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import android.util.Log;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -36,6 +37,7 @@ public class MeowPermissionsPlugin extends Plugin {
     public static final String CHANNEL_MESSAGES_ID = "meow_messages";
     public static final String CHANNEL_NOTIFICATIONS_ID = "meow_notifications";
 
+    private static final String LOG_TAG = "MeowPermissions";
     private static final String ASKED_PREFS_NAME = "meow_native_permissions_asked";
     private static final String CAPACITOR_PERM_PREFS_NAME = "PluginPermStates";
     private static final String KEY_ASKED_MICROPHONE = "asked_record_audio";
@@ -47,6 +49,24 @@ public class MeowPermissionsPlugin extends Plugin {
         ensureNotificationChannels(getContext());
     }
 
+    private static void createChannelSafely(NotificationManager manager, NotificationChannel channel) {
+        try {
+            manager.createNotificationChannel(channel);
+        } catch (Exception err) {
+            Log.w(
+                LOG_TAG,
+                "Failed to create notification channel '" +
+                    channel.getId() +
+                    "' (API " +
+                    Build.VERSION.SDK_INT +
+                    "): " +
+                    err.getClass().getSimpleName() +
+                    ": " +
+                    err.getMessage()
+            );
+        }
+    }
+
     public static void ensureNotificationChannels(Context context) {
         if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return;
@@ -54,6 +74,7 @@ public class MeowPermissionsPlugin extends Plugin {
         try {
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) {
+                Log.w(LOG_TAG, "NotificationManager unavailable (API " + Build.VERSION.SDK_INT + "); channels not created.");
                 return;
             }
             NotificationChannel generalChannel = new NotificationChannel(
@@ -79,11 +100,19 @@ public class MeowPermissionsPlugin extends Plugin {
             fcmNotificationsChannel.setDescription("إشعارات الرسائل وطلبات التواصل والموافقات الخارجية عبر FCM");
             fcmNotificationsChannel.enableVibration(true);
 
-            manager.createNotificationChannel(generalChannel);
-            manager.createNotificationChannel(messagesChannel);
-            manager.createNotificationChannel(fcmNotificationsChannel);
-        } catch (Exception ignored) {
-            // Non-fatal on restricted OEM profiles
+            createChannelSafely(manager, generalChannel);
+            createChannelSafely(manager, messagesChannel);
+            createChannelSafely(manager, fcmNotificationsChannel);
+        } catch (Exception err) {
+            Log.w(
+                LOG_TAG,
+                "Failed to initialize notification channels (API " +
+                    Build.VERSION.SDK_INT +
+                    "): " +
+                    err.getClass().getSimpleName() +
+                    ": " +
+                    err.getMessage()
+            );
         }
     }
 

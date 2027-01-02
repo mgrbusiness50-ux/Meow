@@ -1044,6 +1044,7 @@ describe('Notifications & OTP hardening', () => {
         })
       );
 
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
       const clients = makeDeleteClients([]);
       const { handleDeleteAccountRequest } = await import(
         '../supabase/functions/delete-account/index.ts'
@@ -1072,6 +1073,47 @@ describe('Notifications & OTP hardening', () => {
         to: [{ email: 'owner@meow.app' }],
       });
       expect(String(fetchCalls[0].body.htmlContent || '')).toContain('654321');
+      expect(String(fetchCalls[0].body.textContent || '')).toContain('654321');
+      expect(String(fetchCalls[0].body.textContent || '')).toContain('10 دقائق');
+
+      const logCall = infoSpy.mock.calls.find((args) => args[0] === '[Meow Email]');
+      expect(logCall).toBeDefined();
+      const logPayload = JSON.stringify(logCall?.[1] || {});
+      expect(logPayload).toContain('"provider":"brevo"');
+      expect(logPayload).toContain('"status":201');
+      expect(logPayload).toContain('<test@brevo>');
+      expect(logPayload).not.toContain('brevo-test-key');
+      expect(logPayload).not.toContain('654321');
+      expect(logPayload).not.toContain('owner@meow.app');
+      infoSpy.mockRestore();
+    });
+
+    it('8b. maps Edge Function fetch/CORS failures cleanly without masking the real cause', async () => {
+      vi.resetModules();
+      vi.doMock('../src/services/supabaseClient.ts', () => ({
+        isSupabaseConfigured: () => true,
+        getSupabaseClient: () => ({
+          functions: {
+            invoke: vi.fn(async () => ({
+              data: null,
+              error: {
+                name: 'FunctionsFetchError',
+                message: 'Failed to send a request to the Edge Function',
+              },
+            })),
+          },
+        }),
+      }));
+
+      const { requestAccountDeletionOtpInSupabase } = await import(
+        '../src/services/accountManagementService.ts'
+      );
+      const res = await requestAccountDeletionOtpInSupabase();
+      expect(res.success).toBe(false);
+      expect(res.errorMessage).toContain('CORS');
+      expect(res.errorMessage).toContain('ALLOWED_ORIGINS');
+
+      vi.doUnmock('../src/services/supabaseClient.ts');
     });
 
     it('12. archive failure returns 503 with otpConsumed, new OTP works immediately, and unconfirmed email is rejected', async () => {

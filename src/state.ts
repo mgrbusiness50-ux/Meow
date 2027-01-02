@@ -101,6 +101,10 @@ import {
 } from './services/accountManagementService.ts';
 import { processImageFileForUpload } from './utils/imageUpload.ts';
 import {
+  formatFileSize,
+  validateChatAttachmentContent,
+} from './services/mediaFileService.ts';
+import {
   AUDIO_BUCKET_ALLOWED_MIMES,
   resolveTrustedUploadMime,
   validateUploadedFile,
@@ -137,6 +141,7 @@ import {
   initAndroidPushNotifications,
   invalidatePendingAndroidPushRegistrations,
   isAndroidPushRegistrationListenerReady,
+  isLastAndroidPushTokenSavedForUser,
   type PushNotificationTapPayload,
   syncAndroidPushForegroundContext,
   unregisterAndroidPushNotifications,
@@ -257,6 +262,7 @@ interface OfflineAccountCacheSnapshot {
   userId: string;
   bundle: SupabaseUserAccountBundle;
   user: UserProfile;
+  ownerDetailsCompleted?: boolean;
   userPets: Pet[];
   userGroupAdoptionListing: Pet | null;
   matingPets: Pet[];
@@ -388,6 +394,7 @@ class AppStateManager {
   private loadingOlderConvIds: Set<string> = new Set();
   private androidPushUnsub: (() => void) | null = null;
   private androidPushInitPromise: Promise<(() => void) | null> | null = null;
+  private lastPushRetryAtMs: number = 0;
   private permissionModalState: {
     kind: PermissionModalKind;
     phase: PermissionModalPhase;
@@ -1246,7 +1253,41 @@ class AppStateManager {
       }
       result = await ensureAndroidPushRegistered(options);
     }
+    if (result && !result.registered && result.reason && result.reason !== 'registration_superseded') {
+      console.warn(
+        '[Meow Push] Registration did not complete:',
+        result.reason,
+        result.permissionState ? `(permission=${result.permissionState})` : ''
+      );
+    }
     return result;
+  }
+
+  private retryAndroidPushIfNeeded(userId: string): void {
+    if (
+      !userId ||
+      !isValidUuid(userId) ||
+      this.isSigningOutSupabase ||
+      !this.notificationsEnabled ||
+      this.onboardingStep !== 'completed' ||
+      !this.canSyncToSupabase() ||
+      this.isNetworkCurrentlyOffline()
+    ) {
+      return;
+    }
+    if (isLastAndroidPushTokenSavedForUser(userId)) {
+      return;
+    }
+    const now = Date.now();
+    if (now - this.lastPushRetryAtMs < 15_000) {
+      return;
+    }
+    this.lastPushRetryAtMs = now;
+    void this.registerAndroidPushForUser({
+      userId,
+      notificationsEnabled: true,
+      promptIfNeeded: false,
+    });
   }
 
   private initSupabaseAuthSync(): void {
@@ -1412,6 +1453,7 @@ class AppStateManager {
       this.inFlightSupabaseProfileFetch = null;
       if (event === 'SIGNED_OUT' || this.supabaseAuthUserId || this.loadedSupabaseUserId) {
         invalidatePendingAndroidPushRegistrations();
+        this.lastPushRetryAtMs = 0;
       }
       this.clearLocalSupabaseSessionState({
         errorMessage: null,
@@ -1435,6 +1477,7 @@ class AppStateManager {
     const prevUserId = this.supabaseAuthUserId || this.loadedSupabaseUserId;
     if (prevUserId && prevUserId !== userId) {
       invalidatePendingAndroidPushRegistrations();
+      this.lastPushRetryAtMs = 0;
       clearChatSignedUrlCache();
       this.activeSupabaseAuthVersion += 1;
       this.inFlightSupabaseProfileFetch = null;
@@ -1460,6 +1503,7 @@ class AppStateManager {
       if (!this.workspaceRealtimeUnsub && this.onboardingStep === 'completed') {
         this.ensureWorkspaceRealtime(userId);
       }
+      this.retryAndroidPushIfNeeded(userId);
       this.tryFinalizeSplashTransition();
       this.notify();
       return;
@@ -1510,16 +1554,21 @@ class AppStateManager {
       typeof navigator !== 'undefined' &&
       navigator.onLine === false
     ) {
-      if (
-        (this.loadedSupabaseUserId === userId && this.supabaseAccountBundle?.onboardingDone) ||
-        this.tryRestoreOfflineSnapshotForUser(userId)
-      ) {
+      const hasInMemoryRestorable =
+        this.loadedSupabaseUserId === userId &&
+        Boolean(
+          this.supabaseAccountBundle?.onboardingDone ||
+            (this.ownerDetailsCompleted && this.supabaseAccountBundle)
+        );
+      if (hasInMemoryRestorable || this.tryRestoreOfflineSnapshotForUser(userId)) {
         this.isOfflineState = true;
         this.isUsingOfflineCacheState = true;
         this.isSupabaseAuthReady = true;
         this.isSupabaseProfileLoading = false;
         this.supabaseAuthError = null;
-        this.deferOrSetOnboardingStep('completed');
+        this.deferOrSetOnboardingStep(
+          this.supabaseAccountBundle?.onboardingDone ? 'completed' : 'has_pet'
+        );
         this.tryFinalizeSplashTransition();
         this.notify();
         return { success: true, bundle: this.supabaseAccountBundle };
@@ -1560,14 +1609,22 @@ class AppStateManager {
             this.isOfflineState ||
             (typeof navigator !== 'undefined' && navigator.onLine === false));
         if (shouldUseOfflineFallback) {
-          if (this.loadedSupabaseUserId === userId && this.supabaseAccountBundle?.onboardingDone) {
+          const hasInMemoryRestorable =
+            this.loadedSupabaseUserId === userId &&
+            Boolean(
+              this.supabaseAccountBundle?.onboardingDone ||
+                (this.ownerDetailsCompleted && this.supabaseAccountBundle)
+            );
+          if (hasInMemoryRestorable) {
             this.isOfflineState =
               this.isOfflineState ||
               isNetworkOrOfflineError(res.errorMessage) ||
               (typeof navigator !== 'undefined' && navigator.onLine === false);
             this.isUsingOfflineCacheState = true;
             this.supabaseAuthError = null;
-            this.deferOrSetOnboardingStep('completed');
+            this.deferOrSetOnboardingStep(
+              this.supabaseAccountBundle?.onboardingDone ? 'completed' : 'has_pet'
+            );
             this.tryFinalizeSplashTransition();
             this.notify();
             return { success: true, bundle: this.supabaseAccountBundle };
@@ -2479,12 +2536,21 @@ class AppStateManager {
   }
 
   private persistOfflineSnapshotForCurrentUser(): void {
+    const canCacheOwnerProgress =
+      Boolean(this.supabaseAccountBundle?.onboardingDone) ||
+      Boolean(
+        this.ownerDetailsCompleted &&
+          this.supabaseAccountBundle &&
+          (this.user.name || '').trim() &&
+          (this.user.city || '').trim()
+      );
     if (
       !this.canPersistLocalStorage() ||
       !this.canSyncRemotely() ||
       typeof localStorage === 'undefined' ||
       !this.supabaseAuthUserId ||
-      !this.supabaseAccountBundle?.onboardingDone
+      !this.supabaseAccountBundle ||
+      !canCacheOwnerProgress
     ) {
       return;
     }
@@ -2496,6 +2562,9 @@ class AppStateManager {
       userId,
       bundle: this.supabaseAccountBundle,
       user: this.user,
+      ownerDetailsCompleted: Boolean(
+        this.ownerDetailsCompleted || this.supabaseAccountBundle.onboardingDone
+      ),
       userPets: this.userPets,
       userGroupAdoptionListing: this.userGroupAdoptionListing,
       matingPets: this.matingPets,
@@ -2544,18 +2613,19 @@ class AppStateManager {
     this.blockedUsers = Array.isArray(snapshot.blockedUsers) ? snapshot.blockedUsers : [];
     this.reports = [];
     this.customStickers = Array.isArray(snapshot.customStickers) ? snapshot.customStickers : [];
+    const isCompleted = Boolean(snapshot.bundle?.onboardingDone);
     this.ownerDetailsCompleted = true;
     this.termsAcceptedInOnboarding = true;
     this.isSupabaseAuthReady = true;
     this.isSupabaseProfileLoading = false;
     this.supabaseAuthError = null;
     this.isUsingOfflineCacheState = true;
-    this.hasCompletedInitialWorkspaceLoad = true;
+    this.hasCompletedInitialWorkspaceLoad = isCompleted;
     this.workspaceLoadError = null;
     this.offlineCacheSavedAt = snapshot.savedAt || null;
     this.recalculateAllCompatibilities();
     this.reconcileNotificationsWithState(true);
-    this.deferOrSetOnboardingStep('completed');
+    this.deferOrSetOnboardingStep(isCompleted ? 'completed' : 'has_pet');
     return true;
   }
 
@@ -2678,6 +2748,7 @@ class AppStateManager {
             this.syncRealtimeAuthToken(this.supabaseSession?.access_token);
             this.ensureWorkspaceRealtime(targetUserId);
             this.persistOfflineSnapshotForCurrentUser();
+            this.retryAndroidPushIfNeeded(targetUserId);
           }
         } else if (this.onboardingStep === 'completed' || this.onboardingStep === 'auth_method') {
           syncSucceeded = await this.retrySupabaseAccountLoad();
@@ -4652,6 +4723,7 @@ class AppStateManager {
     });
     this.recalculateAllCompatibilities();
     this.onboardingStep = 'has_pet';
+    this.persistOfflineSnapshotForCurrentUser();
     this.notify();
     return { success: true };
   }
@@ -9738,10 +9810,18 @@ class AppStateManager {
     file: File;
     caption?: string;
     replyTo?: ChatMessageReply;
+    onProgress?: (percent: number) => void;
+    signal?: AbortSignal;
   }): Promise<{ success: boolean; errorMessage?: string }> {
     const conv = this.conversations.find((c) => c.id === params.conversationId);
     if (!conv || this.isUserBlocked(conv.otherUserId)) {
       return { success: false, errorMessage: 'المحادثة مش متاحة دلوقتي.' };
+    }
+    if (conv.isFrozen) {
+      return { success: false, errorMessage: 'تم إيقاف هذه المحادثة للقراءة فقط.' };
+    }
+    if (params.signal?.aborted) {
+      return { success: false, errorMessage: 'تم إلغاء رفع الصورة.' };
     }
     if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return {
@@ -9750,6 +9830,19 @@ class AppStateManager {
       };
     }
 
+    const contentCheck = await validateChatAttachmentContent(
+      params.file,
+      params.file.type || 'image/jpeg',
+      'image'
+    );
+    if (!contentCheck.valid) {
+      return {
+        success: false,
+        errorMessage: contentCheck.errorMessage || 'محتوى الصورة غير صالح أو غير آمن.',
+      };
+    }
+
+    params.onProgress?.(6);
     const compressed = await processImageFileForUpload(params.file, {
       maxDimension: 1280,
       quality: 0.82,
@@ -9760,6 +9853,9 @@ class AppStateManager {
         success: false,
         errorMessage: compressed.errorMessage || 'ماقدرناش نجهز الصورة، جرب صورة تانية.',
       };
+    }
+    if (params.signal?.aborted) {
+      return { success: false, errorMessage: 'تم إلغاء رفع الصورة.' };
     }
 
     const dataUrlMatch = compressed.dataUrl.match(/^data:([^;,]+);base64,(.*)$/);
@@ -9778,10 +9874,8 @@ class AppStateManager {
       }
     }
 
-    const fileSizeLabel =
-      blob.size >= 1024 * 1024
-        ? `${(blob.size / (1024 * 1024)).toFixed(1)} MB`
-        : `${Math.max(1, Math.round(blob.size / 1024))} KB`;
+    const fileSizeLabel = formatFileSize(blob.size);
+    params.onProgress?.(18);
 
     if (this.canSyncToSupabase()) {
       const uploadRes = await uploadChatMediaInSupabase({
@@ -9790,6 +9884,10 @@ class AppStateManager {
         blob,
         mimeType,
         fileName: params.file.name || 'image.jpg',
+        signal: params.signal,
+        onProgress: (pct) => {
+          params.onProgress?.(Math.min(100, Math.max(18, Math.round(18 + pct * 0.82))));
+        },
       });
       if (!uploadRes.success || !uploadRes.storagePath) {
         return {
@@ -9809,6 +9907,7 @@ class AppStateManager {
         },
         params.replyTo
       );
+      params.onProgress?.(100);
       return { success: true };
     }
 
@@ -9822,19 +9921,28 @@ class AppStateManager {
       },
       params.replyTo
     );
+    params.onProgress?.(100);
     return { success: true };
   }
 
   public async sendChatFileAttachmentAsync(params: {
     conversationId: string;
     file: File;
-    kind: 'video' | 'file';
+    kind: 'video' | 'audio' | 'file';
     caption?: string;
     replyTo?: ChatMessageReply;
+    onProgress?: (percent: number) => void;
+    signal?: AbortSignal;
   }): Promise<{ success: boolean; errorMessage?: string }> {
     const conv = this.conversations.find((c) => c.id === params.conversationId);
     if (!conv || this.isUserBlocked(conv.otherUserId)) {
       return { success: false, errorMessage: 'المحادثة مش متاحة دلوقتي.' };
+    }
+    if (conv.isFrozen) {
+      return { success: false, errorMessage: 'تم إيقاف هذه المحادثة للقراءة فقط.' };
+    }
+    if (params.signal?.aborted) {
+      return { success: false, errorMessage: 'تم إلغاء رفع الملف.' };
     }
     if (this.blockIfSupabaseOffline('لا يوجد اتصال بالإنترنت')) {
       return {
@@ -9843,7 +9951,8 @@ class AppStateManager {
       };
     }
 
-    const validationKind = params.kind === 'video' ? 'video' : 'document';
+    const validationKind =
+      params.kind === 'video' ? 'video' : params.kind === 'audio' ? 'audio' : 'document';
     const check = validateUploadedFile(params.file, validationKind, { bucket: 'chat-media' });
     if (!check.valid) {
       return {
@@ -9852,10 +9961,20 @@ class AppStateManager {
       };
     }
 
-    const fileSizeLabel =
-      params.file.size >= 1024 * 1024
-        ? `${(params.file.size / (1024 * 1024)).toFixed(1)} MB`
-        : `${Math.max(1, Math.round(params.file.size / 1024))} KB`;
+    const contentCheck = await validateChatAttachmentContent(
+      params.file,
+      check.resolvedMime || params.file.type,
+      params.kind
+    );
+    if (!contentCheck.valid) {
+      return {
+        success: false,
+        errorMessage: contentCheck.errorMessage || 'محتوى الملف غير صالح أو غير آمن.',
+      };
+    }
+
+    const fileSizeLabel = formatFileSize(params.file.size);
+    params.onProgress?.(5);
 
     if (this.canSyncToSupabase()) {
       const uploadRes = await uploadChatMediaInSupabase({
@@ -9864,6 +9983,8 @@ class AppStateManager {
         blob: params.file,
         mimeType: check.resolvedMime || params.file.type,
         fileName: params.file.name,
+        signal: params.signal,
+        onProgress: params.onProgress,
       });
       if (!uploadRes.success || !uploadRes.storagePath) {
         return {
@@ -9883,12 +10004,14 @@ class AppStateManager {
           type: params.kind,
           text: (params.caption || '').trim(),
           fileUrl: resolvedFileUrl || undefined,
+          audioBlobUrl: params.kind === 'audio' ? resolvedFileUrl || undefined : undefined,
           storagePath: uploadRes.storagePath,
           fileName: params.file.name,
           fileSize: fileSizeLabel,
         },
         params.replyTo
       );
+      params.onProgress?.(100);
       return { success: true };
     }
 
@@ -9902,11 +10025,13 @@ class AppStateManager {
         type: params.kind,
         text: (params.caption || '').trim(),
         fileUrl: fallbackLocalUrl || undefined,
+        audioBlobUrl: params.kind === 'audio' ? fallbackLocalUrl || undefined : undefined,
         fileName: params.file.name,
         fileSize: fileSizeLabel,
       },
       params.replyTo
     );
+    params.onProgress?.(100);
     return { success: true };
   }
 

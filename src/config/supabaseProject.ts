@@ -77,8 +77,16 @@ function decodeBase64UrlToUtf8(segment: string): string {
     .replace(/-/g, '+')
     .replace(/_/g, '/')
     .padEnd(Math.ceil(segment.length / 4) * 4, '=');
-  if (typeof globalThis.atob === 'function') {
-    const binary = globalThis.atob(padded);
+  const atobFn =
+    typeof atob === 'function'
+      ? atob
+      : typeof globalThis !== 'undefined' && typeof globalThis.atob === 'function'
+        ? globalThis.atob
+        : typeof window !== 'undefined' && typeof window.atob === 'function'
+          ? window.atob
+          : undefined;
+  if (typeof atobFn === 'function') {
+    const binary = atobFn(padded);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);

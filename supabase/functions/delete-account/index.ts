@@ -69,6 +69,7 @@ export interface DeleteAccountDeps {
     to: string;
     subject: string;
     html: string;
+    text?: string;
   }) => Promise<{ ok: boolean; status: number; errorText?: string }>;
   generateOtp?: () => string;
   nowMs?: () => number;
@@ -312,6 +313,14 @@ export async function handleDeleteAccountRequest(
           </div>
         `;
     const emailSubject = 'رمز تأكيد حذف حساب Meow نهائيًا';
+    const emailText = [
+      `مرحبًا ${displayName}،`,
+      '',
+      'طلبتَ حذف حسابك نهائيًا من تطبيق Meow.',
+      `رمز التحقق الخاص بك: ${otpCode}`,
+      '',
+      'صلاحية الرمز 10 دقائق فقط. لا تشارك هذا الرمز مع أي شخص، وإذا لم تطلب حذف حسابك تجاهل هذه الرسالة فورًا.',
+    ].join('\n');
 
     let sendRes: { ok: boolean; status: number; errorText?: string };
     try {
@@ -322,11 +331,13 @@ export async function handleDeleteAccountRequest(
             to: targetEmail,
             subject: emailSubject,
             html: emailHtml,
+            text: emailText,
           })
         : await sendTransactionalEmail(emailConfig, {
             to: targetEmail,
             subject: emailSubject,
             html: emailHtml,
+            text: emailText,
           });
     } catch (sendErr) {
       sendRes = {

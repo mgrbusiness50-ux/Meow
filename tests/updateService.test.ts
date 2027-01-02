@@ -314,4 +314,165 @@ describe('updateService version & manifest gating', () => {
     expect(res.success).toBe(false);
     expect(downloadMock).not.toHaveBeenCalled();
   });
+
+  it('blocks stale OTA 1.2.39 (published Dec 10) from overwriting newer APK 1.2.2 (built Dec 28) via build timestamp watermark', async () => {
+    const staleOta: OtaManifest = {
+      version: '1.2.39',
+      buildNumber: 41,
+      bundleUrl:
+        'https://mgrbusiness50-ux.github.io/meow---ota--updates/updates/bundles/1.2.39-b41-production/bundle.zip',
+      checksum: TEST_SHA256,
+      minNativeVersion: '1.2.0',
+      channel: 'production',
+      publishedAt: '2026-12-10T15:51:56Z',
+    };
+
+    // Without watermark, semver alone would falsely accept 1.2.39 > 1.2.2
+    // With build watermark, the stale Dec 10 bundle is structurally rejected
+    expect(
+      isOtaManifestApplicable(staleOta, '1.2.2', '1.2.2', 'production', {
+        currentBundleBuildNumber: 6,
+        currentNativeBuiltAt: '2026-12-28T17:00:00Z',
+      })
+    ).toBe(false);
+
+    // A genuinely newer OTA published after the APK build is accepted
+    const newerOta: OtaManifest = {
+      ...staleOta,
+      version: '1.2.40',
+      buildNumber: 42,
+      publishedAt: '2026-12-29T10:00:00Z',
+    };
+    expect(
+      isOtaManifestApplicable(newerOta, '1.2.2', '1.2.2', 'production', {
+        currentBundleBuildNumber: 6,
+        currentNativeBuiltAt: '2026-12-28T17:00:00Z',
+      })
+    ).toBe(true);
+
+    // End-to-end checkForUpdates rejects stale OTA and reports up_to_date
+    vi.resetModules();
+    vi.doMock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => false } }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/apk-release.json')) {
+          return new Response(
+            JSON.stringify({
+              latestVersion: '1.2.1',
+              latestBuildNumber: 3,
+              minSupportedVersion: '1.2.0',
+              apkUrl: 'https://github.com/mgrbusiness50-ux/Meow/releases/download/v1.2.1-b3/meow.apk',
+              sha256: TEST_SHA256,
+              publishedAt: '2026-12-07T21:55:20Z',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify(staleOta), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      })
+    );
+
+    const { checkForUpdates } = await import('../src/services/updateService.ts');
+    const result = await checkForUpdates({
+      baseUrl: 'https://mgrbusiness50-ux.github.io/meow---ota--updates/updates',
+      channel: 'production',
+      currentNativeVersion: '1.2.2',
+      currentBuildNumber: 6,
+      currentBundleVersion: '1.2.2',
+      currentBundleBuildNumber: 6,
+      currentNativeBuiltAt: '2026-12-28T17:00:00Z',
+    });
+    expect(result.status).toBe('up_to_date');
+    expect(result.otaUpdate).toBeNull();
+    expect(result.apkUpdate).toBeNull();
+  });
+
+  it('rejects lower buildNumber OTA, native version downgrades, and inverted min/max native ranges', () => {
+    const base: OtaManifest = {
+      version: '1.3.0',
+      buildNumber: 10,
+      bundleUrl: 'https://updates.example.com/bundles/1.3.0/bundle.zip',
+      checksum: TEST_SHA256,
+      minNativeVersion: '1.2.0',
+      channel: 'production',
+    };
+
+    // Lower buildNumber than running bundle/APK is rejected even if semver is higher
+    expect(
+      isOtaManifestApplicable(base, '1.2.2', '1.2.2', 'production', {
+        currentBundleBuildNumber: 12,
+      })
+    ).toBe(false);
+
+    // OTA version lower than installed native version is rejected (even if bundle version was older)
+    expect(
+      isOtaManifestApplicable(
+        { ...base, version: '1.2.1' },
+        '1.2.2',
+        '1.2.0',
+        'production'
+      )
+    ).toBe(false);
+
+    // Inverted native range (maxNativeVersion < minNativeVersion) is rejected
+    expect(
+      isOtaManifestApplicable(
+        { ...base, minNativeVersion: '1.3.0', maxNativeVersion: '1.2.0' },
+        '1.2.5',
+        '1.2.0',
+        'production'
+      )
+    ).toBe(false);
+  });
+
+  it('checkManifestCompatibility surfaces the live 1.2.39 vs 1.2.2 conflict and invalid ranges clearly', async () => {
+    const { checkManifestCompatibility } = await import(
+      '../scripts/verify-update-manifests.mjs'
+    );
+
+    const compat = checkManifestCompatibility({
+      otaManifest: {
+        version: '1.2.39',
+        buildNumber: 41,
+        minNativeVersion: '1.2.0',
+        publishedAt: '2026-12-10T15:51:56Z',
+      },
+      apkManifest: {
+        latestVersion: '1.2.1',
+        latestBuildNumber: 3,
+      },
+      localVersionJson: {
+        appVersion: '1.2.2',
+        buildNumber: 6,
+      },
+      localBuiltAt: '2026-12-28T17:00:00Z',
+    });
+
+    expect(compat.ok).toBe(true);
+    expect(compat.issues.map((i: { code: string }) => i.code)).toContain(
+      'ota_older_than_local_build'
+    );
+    expect(compat.issues.map((i: { code: string }) => i.code)).toContain(
+      'apk_manifest_behind_local'
+    );
+
+    const badRange = checkManifestCompatibility({
+      otaManifest: {
+        version: '1.2.0',
+        buildNumber: 2,
+        minNativeVersion: '1.3.0',
+        maxNativeVersion: '1.2.0',
+      },
+      apkManifest: null,
+      localVersionJson: { appVersion: '1.2.2', buildNumber: 6 },
+      localBuiltAt: undefined,
+    });
+    expect(badRange.ok).toBe(false);
+    expect(badRange.issues.map((i: { code: string }) => i.code)).toContain('ota_range_invalid');
+  });
 });

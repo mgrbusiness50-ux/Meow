@@ -716,9 +716,9 @@ export function renderOnboardingView(): string {
         ${renderStepContent(step)}
       </div>
 
-      <!-- Footer Handle Only (@Meow2026) -->
+      <!-- Footer Handle Only (@Meow2027) -->
       <footer class="w-full max-w-md pt-2 sm:pt-4 pb-1 sm:pb-4 text-center relative z-0 shrink-0 mt-auto pointer-events-none select-none">
-        <span dir="ltr" class="inline-block text-[11px] sm:text-xs font-bold text-[#8C827A] tracking-wide font-baloo">@Meow2026</span>
+        <span dir="ltr" class="inline-block text-[11px] sm:text-xs font-bold text-[#8C827A] tracking-wide font-baloo">@Meow2027</span>
       </footer>
     </div>
   `;

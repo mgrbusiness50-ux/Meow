@@ -129,11 +129,35 @@ export function isValidOtaChecksum(value: unknown): value is string {
   return typeof value === 'string' && OTA_CHECKSUM_PATTERN.test(value.trim().toLowerCase());
 }
 
+/**
+ * Validates optional SHA-256 checksum published in apk-release.json so users
+ * and CI release scripts can verify APK file integrity.
+ */
+export function isValidApkChecksum(value: unknown): value is string {
+  return isValidOtaChecksum(value);
+}
+
+export interface OtaApplicabilityOptions {
+  /** Build number of the currently running bundle or native APK. */
+  currentBundleBuildNumber?: number;
+  /** ISO-8601 build timestamp of the installed native APK / built-in bundle. */
+  currentNativeBuiltAt?: string;
+}
+
+function parseIsoTimestampMs(raw: unknown): number | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 export function isOtaManifestApplicable(
   manifest: OtaManifest | null | undefined,
   currentNativeVersion: string = APP_VERSION_INFO.appVersion,
   currentBundleVersion: string = APP_VERSION_INFO.appVersion,
-  channel: UpdateChannel = APP_VERSION_INFO.channel
+  channel: UpdateChannel = APP_VERSION_INFO.channel,
+  options?: OtaApplicabilityOptions
 ): manifest is OtaManifest {
   if (!manifest || !manifest.version || !manifest.bundleUrl) return false;
   if (!isSafeDownloadUrl(manifest.bundleUrl)) return false;
@@ -143,6 +167,16 @@ export function isOtaManifestApplicable(
     return false;
   }
 
+  // Reject malformed native compatibility ranges (max < min)
+  if (
+    manifest.minNativeVersion &&
+    manifest.maxNativeVersion &&
+    compareSemver(manifest.maxNativeVersion, manifest.minNativeVersion) < 0
+  ) {
+    return false;
+  }
+
+  // Reject OTA incompatible with the installed native shell
   if (
     manifest.minNativeVersion &&
     compareSemver(currentNativeVersion, manifest.minNativeVersion) < 0
@@ -154,6 +188,32 @@ export function isOtaManifestApplicable(
     manifest.maxNativeVersion &&
     compareSemver(currentNativeVersion, manifest.maxNativeVersion) > 0
   ) {
+    return false;
+  }
+
+  // Never downgrade below the installed native APK version
+  if (compareSemver(manifest.version, currentNativeVersion) < 0) {
+    return false;
+  }
+
+  // Never install an OTA with a lower buildNumber than the running bundle/APK
+  const currentBuild = Number(options?.currentBundleBuildNumber || 0);
+  const manifestBuild = Number(manifest.buildNumber || 0);
+  if (
+    Number.isFinite(currentBuild) &&
+    currentBuild > 0 &&
+    Number.isFinite(manifestBuild) &&
+    manifestBuild > 0 &&
+    manifestBuild < currentBuild
+  ) {
+    return false;
+  }
+
+  // Structural stale-OTA protection: reject bundles published BEFORE the installed APK was built
+  // (prevents e.g. Dec 10 auto-bumped OTA 1.2.39 b41 from overwriting Dec 28 APK 1.2.2 b6).
+  const builtAtMs = parseIsoTimestampMs(options?.currentNativeBuiltAt);
+  const publishedAtMs = parseIsoTimestampMs(manifest.publishedAt);
+  if (builtAtMs !== null && publishedAtMs !== null && publishedAtMs < builtAtMs) {
     return false;
   }
 
@@ -323,6 +383,8 @@ export async function checkForUpdates(opts?: {
   currentNativeVersion?: string;
   currentBuildNumber?: number;
   currentBundleVersion?: string;
+  currentBundleBuildNumber?: number;
+  currentNativeBuiltAt?: string;
 }): Promise<UpdateCheckResult> {
   const baseUrl = (opts?.baseUrl ?? getUpdatesBaseUrl()).replace(/\/+$/, '');
   const channel = opts?.channel ?? APP_VERSION_INFO.channel;
@@ -339,6 +401,15 @@ export async function checkForUpdates(opts?: {
     opts?.currentBuildNumber ?? nativeInfo.buildNumber;
   const currentBundleVersion =
     opts?.currentBundleVersion ?? (await getInstalledBundleVersion());
+  const currentBundleBuildNumber =
+    opts?.currentBundleBuildNumber ??
+    (compareSemver(currentBundleVersion, currentNativeVersion) === 0
+      ? currentBuildNumber
+      : undefined);
+  const currentNativeBuiltAt =
+    opts?.currentNativeBuiltAt !== undefined
+      ? opts.currentNativeBuiltAt
+      : APP_VERSION_INFO.builtAt;
 
   if (!baseUrl) {
     return {
@@ -371,7 +442,11 @@ export async function checkForUpdates(opts?: {
       otaManifest,
       currentNativeVersion,
       currentBundleVersion,
-      channel
+      channel,
+      {
+        currentBundleBuildNumber,
+        currentNativeBuiltAt,
+      }
     )
       ? otaManifest
       : null;

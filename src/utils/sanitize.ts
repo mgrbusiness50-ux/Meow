@@ -160,7 +160,17 @@ export const DOCUMENT_BUCKET_ALLOWED_MIMES = [
   'application/pdf',
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'text/plain',
+  'text/csv',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/x-rar-compressed',
+  'application/vnd.rar',
+  'application/x-7z-compressed',
 ] as const;
 
 export const CHAT_MEDIA_ALLOWED_MIMES = [
@@ -232,14 +242,14 @@ const UPLOAD_RULES: Record<
     labelAr: 'الفيديو (MP4 / WEBM / MOV / M4V / 3GP بحد أقصى 25 ميجابايت)',
   },
   document: {
-    maxBytes: 10 * 1024 * 1024,
+    maxBytes: 25 * 1024 * 1024,
     mimeExact: [
       'image/jpeg',
       'image/png',
       'image/webp',
       ...DOCUMENT_BUCKET_ALLOWED_MIMES,
     ],
-    labelAr: 'المرفق (PDF / Word / نص بحد أقصى 10 ميجابايت)',
+    labelAr: 'المرفق (PDF / Word / Excel / PowerPoint / TXT / CSV / ZIP بحد أقصى 25 ميجابايت)',
   },
 };
 
@@ -267,7 +277,15 @@ const TRUSTED_EXTENSION_CANDIDATES: Record<string, readonly string[]> = {
   pdf: ['application/pdf'],
   doc: ['application/msword'],
   docx: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  xls: ['application/vnd.ms-excel'],
+  xlsx: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+  ppt: ['application/vnd.ms-powerpoint'],
+  pptx: ['application/vnd.openxmlformats-officedocument.presentationml.presentation'],
   txt: ['text/plain'],
+  csv: ['text/csv'],
+  zip: ['application/zip', 'application/x-zip-compressed'],
+  rar: ['application/x-rar-compressed', 'application/vnd.rar'],
+  '7z': ['application/x-7z-compressed'],
 };
 
 export function normalizeMimeAlias(rawMime?: string | null): string {

@@ -196,10 +196,8 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     return { policy, state, modal, MeowApp };
   };
 
-  it('removes the internal multi-permission intro screen & drawer entry and sequentially awaits RECORD_AUDIO then POST_NOTIFICATIONS on first run', async () => {
-    os.deferMicDialog = true;
+  it('removes the internal multi-permission intro screen & drawer entry, keeps RECORD_AUDIO contextual, and only prompts POST_NOTIFICATIONS on first run', async () => {
     os.deferNotifDialog = true;
-    os.micNextDecision = 'grant';
     os.notifNextDecision = 'soft-deny';
 
     const { policy, state, MeowApp } = await loadHarness();
@@ -220,21 +218,13 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(document.getElementById('permission-modal-backdrop')).toBeNull();
     expect(document.getElementById('permission-modal-intro-continue-btn')).toBeNull();
 
-    // Advance startup sequence timer (350ms): Step 1 (RECORD_AUDIO) opens FIRST; Step 2 waits!
+    // Advance startup sequence timer (350ms): ONLY POST_NOTIFICATIONS opens; RECORD_AUDIO stays contextual!
     await vi.advanceTimersByTimeAsync(400);
     await flushMicrotasks();
-    expect(os.micRequestCalls).toBe(1);
-    expect(os.notifRequestCalls).toBe(0);
-    expect(os.callLog).toEqual(['request:RECORD_AUDIO']);
-
-    // User makes a choice in Android's official RECORD_AUDIO dialog
-    os.resolveDeferredMic?.();
-    await flushMicrotasks();
-
-    // ONLY AFTER RECORD_AUDIO settles does Step 2 (POST_NOTIFICATIONS) open!
+    expect(os.micRequestCalls).toBe(0);
     expect(os.notifRequestCalls).toBe(1);
-    expect(os.callLog).toEqual(['request:RECORD_AUDIO', 'request:POST_NOTIFICATIONS']);
-    expect(state.getManagedPermissionStatus('microphone')).toBe('granted');
+    expect(os.callLog).toEqual(['request:POST_NOTIFICATIONS']);
+    expect(state.getManagedPermissionStatus('microphone')).toBe('prompt');
 
     // User denies POST_NOTIFICATIONS once (soft denial)
     os.resolveDeferredNotif?.();
@@ -249,7 +239,7 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     state.scheduleStartupPermissionsIfEligible();
     await vi.advanceTimersByTimeAsync(1000);
     await flushMicrotasks();
-    expect(os.micRequestCalls).toBe(1);
+    expect(os.micRequestCalls).toBe(0);
     expect(os.notifRequestCalls).toBe(1);
   });
 
@@ -497,7 +487,7 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
   });
 
   it('recovers via recheckAfterSettings when Settings changes to Ask-Every-Time without double-prompting, and respects Android < 13 notifications', async () => {
-    // 1) Android < 13 (API 31): notifications default granted via NotificationManagerCompat; only RECORD_AUDIO prompts on startup
+    // 1) Android < 13 (API 31): notifications default granted via NotificationManagerCompat; RECORD_AUDIO stays contextual (0 startup prompts)
     os.androidApiLevel = 31;
     os.micState = 'prompt';
     os.notifState = 'granted';
@@ -506,8 +496,8 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     const { policy, state } = await loadHarness();
     const startupRes = await state.runStartupPermissionsSequenceNow();
 
-    expect(startupRes.ran).toBe(true);
-    expect(os.micRequestCalls).toBe(1);
+    expect(startupRes.ran).toBe(false);
+    expect(os.micRequestCalls).toBe(0);
     expect(os.notifRequestCalls).toBe(0);
     expect(state.getManagedPermissionStatus('notifications')).toBe('granted');
 
@@ -584,6 +574,12 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     );
     expect(gradleVars).toContain('minSdkVersion = 24');
     expect(gradleVars).toContain('targetSdkVersion = 36');
+
+    const manifest = fs.readFileSync(
+      path.resolve(process.cwd(), 'android/app/src/main/AndroidManifest.xml'),
+      'utf8'
+    );
+    expect(manifest).toContain('android.permission.ACCESS_NETWORK_STATE');
 
     const settingsRes = await policy.openAppPermissionsSettings('notifications');
     expect(settingsRes.openedNative).toBe(true);

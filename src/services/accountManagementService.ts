@@ -104,9 +104,14 @@ async function extractEdgeFunctionErrorDetails(
   }
 
   const rawMsg = String(errObj?.message || '').toLowerCase();
-  if (rawMsg.includes('failed to fetch') || rawMsg.includes('network')) {
+  if (
+    rawMsg.includes('failed to fetch') ||
+    rawMsg.includes('failed to send a request to the edge function') ||
+    rawMsg.includes('network')
+  ) {
     return {
-      message: 'مفيش اتصال بالإنترنت، جرب تاني كمان شوية.',
+      message:
+        'تعذر الوصول إلى خدمة الخادم حاليًا (مشكلة اتصال أو حظر CORS/النطاق المسموح). تأكد من الاتصال وإعدادات ALLOWED_ORIGINS ثم أعد المحاولة.',
       status,
     };
   }
@@ -115,7 +120,12 @@ async function extractEdgeFunctionErrorDetails(
     return { message: 'انتهت صلاحية الجلسة، سجّل دخولك مرة أخرى.', status };
   }
   if (status === 403) {
-    return { message: 'غير مصرح لك بتنفيذ هذا الإجراء.', status };
+    return {
+      message: rawMsg.includes('origin')
+        ? 'تم رفض الطلب بسبب إعدادات النطاق المسموح (ALLOWED_ORIGINS) على السيرفر.'
+        : 'غير مصرح لك بتنفيذ هذا الإجراء.',
+      status,
+    };
   }
   if (status === 404 || status === 503) {
     return {

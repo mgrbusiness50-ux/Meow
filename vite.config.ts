@@ -91,9 +91,13 @@ export default defineConfig(({ command, mode }) => {
           'import.meta.env.DEV': 'false',
           'import.meta.env.PROD': 'true',
           __MEOW_REVIEW_MODE__: 'false',
+          __MEOW_BUILD_TIME__: JSON.stringify(
+            process.env.VITE_BUILD_TIMESTAMP?.trim() || new Date().toISOString()
+          ),
         }
       : {
           __MEOW_REVIEW_MODE__: JSON.stringify(isReviewMode),
+          __MEOW_BUILD_TIME__: JSON.stringify(process.env.VITE_BUILD_TIMESTAMP?.trim() || ''),
         },
     resolve: {
       alias: isBuild
@@ -124,7 +128,7 @@ export default defineConfig(({ command, mode }) => {
     build: {
       outDir: 'dist',
       sourcemap: false,
-      target: 'es2022',
+      target: 'es2019',
       rollupOptions: {
         output: {
           manualChunks(id) {

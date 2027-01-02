@@ -852,7 +852,7 @@ function renderProfileSideDrawer(
           <div class="shrink-0 px-4 pt-2 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
             <div class="w-full py-2.5 px-4 rounded-[20px] bg-white/95 border-2 border-brand-peachBorder/80 text-center flex items-center justify-center shadow-sm">
               <p class="text-xs font-black text-brand-dark m-0 font-baloo" dir="ltr">
-                @Meow2026
+                @Meow2027
               </p>
             </div>
           </div>
