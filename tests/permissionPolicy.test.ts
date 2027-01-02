@@ -454,6 +454,10 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(webChromeJava).toContain('RESOURCE_AUDIO_CAPTURE');
     expect(webChromeJava).toContain('RESOURCE_VIDEO_CAPTURE');
     expect(webChromeJava).not.toContain('Manifest.permission.CAMERA');
+    expect(webChromeJava).toContain('onGeolocationPermissionsShowPrompt');
+    expect(webChromeJava).toContain('new ActivityResultContracts.RequestMultiplePermissions()');
+    expect(webChromeJava).toContain('Manifest.permission.ACCESS_COARSE_LOCATION');
+    expect(webChromeJava).toContain('callback.invoke(origin, true, false)');
     expect(webChromeJava).not.toContain('ACTION_IMAGE_CAPTURE');
     expect(webChromeJava).not.toContain('READ_EXTERNAL_STORAGE');
     expect(webChromeJava).not.toContain('READ_MEDIA_IMAGES');
