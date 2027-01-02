@@ -2038,6 +2038,8 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
 
   if (lastRenderedChatRoomId !== conv.id) {
     lastRenderedChatRoomId = conv.id;
+    selectionModeActive = false;
+    selectedMessageIds.clear();
     isGroupDetailsExpanded = false;
     previewChatImageUrl = null;
     previewChatImageMsgId = null;
@@ -3712,10 +3714,22 @@ function refreshChatRoomInPlace() {
   const conv = state.getActiveConversation();
   if (!conv) return;
   const listEl = document.getElementById('chat-messages-list');
-  if (!listEl) return;
-  const pinnedPrivacyMsg = getPinnedPrivacySystemMessage(conv);
-  listEl.innerHTML = renderChatMessagesListHtml(conv, pinnedPrivacyMsg && pinnedPrivacyMsg.id);
-  attachChatMessagesEvents(listEl, conv);
+  if (listEl) {
+    const pinnedPrivacyMsg = getPinnedPrivacySystemMessage(conv);
+    listEl.innerHTML = renderChatMessagesListHtml(conv, pinnedPrivacyMsg && pinnedPrivacyMsg.id);
+    attachChatMessagesEvents(listEl, conv);
+  }
+  // Update selection count in header
+  if (selectionModeActive) {
+    const headerCount = document.querySelector<HTMLElement>('#active-chat-room header span');
+    if (headerCount) {
+      headerCount.textContent = selectedMessageIds.size + ' محدد';
+    }
+    const actionBarCount = document.querySelector<HTMLElement>('#chat-selection-action-bar span');
+    if (actionBarCount) {
+      actionBarCount.textContent = selectedMessageIds.size + ' محدد';
+    }
+  }
 }
 
 function dismissMessageContextMenu(): void {
@@ -3745,15 +3759,7 @@ function openEmojiPicker(conv: Conversation, msgId: string): void {
     '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '☮️',
     '✝️', '☪️', '🕉️', '☸️', '✡️', '🔯', '🕎', '☯️', '☦️', '🛐',
     '⛎', '♈', '♉', '♊', '♋', '♌', '♍', '♎', '♏', '♐',
-    '♑', '♒', '♓', '🆔', '⚛️', '🉑', '☢️', '☣️', '   mobility', '  ',
-    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
-    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
-    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
-    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
-    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
-    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
-    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
-    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
+    '♑', '♒', '♓', '🆔', '⚛️', '🉑', '☢️', '☣️',
   ];
 
   // Remove duplicates
