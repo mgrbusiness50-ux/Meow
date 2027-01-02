@@ -20,6 +20,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.activity.result.PickVisualMediaRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
@@ -61,16 +62,37 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
 
     private final Bridge meowBridge;
     private final ActivityResultLauncher<Intent> filePickerLauncher;
+    private final ActivityResultLauncher<String> cameraPermissionLauncher;
     private final ActivityResultLauncher<PickVisualMediaRequest> singleVisualPickerLauncher;
     private final ActivityResultLauncher<PickVisualMediaRequest> multiVisualPickerLauncher;
     private final ExecutorService uriCopyExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private ValueCallback<Uri[]> pendingFilePathCallback;
+    private PermissionRequest pendingCameraPermissionRequest;
 
     public MeowWebChromeClient(Bridge bridge) {
         super(bridge);
         this.meowBridge = bridge;
+
+        this.cameraPermissionLauncher = bridge.registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),
+            (Boolean granted) -> {
+                PermissionRequest pending = pendingCameraPermissionRequest;
+                pendingCameraPermissionRequest = null;
+                if (pending == null) return;
+                try {
+                    if (granted && meowBridge != null && meowBridge.getContext() != null &&
+                        ContextCompat.checkSelfPermission(meowBridge.getContext(), Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        pending.grant(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+                    } else {
+                        pending.deny();
+                    }
+                } catch (Exception ignored) {
+                    try { pending.deny(); } catch (Exception ignoredAgain) { }
+                }
+            }
+        );
 
         this.filePickerLauncher = bridge.registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
