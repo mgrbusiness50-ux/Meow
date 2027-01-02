@@ -62,7 +62,9 @@ describe('Chat Save Image to Gallery, Context Menu Restriction, RTL Swipe-to-Rep
     expect(manifestSrc).not.toContain('READ_EXTERNAL_STORAGE');
     expect(manifestSrc).not.toContain('READ_MEDIA_IMAGES');
     expect(manifestSrc).not.toContain('READ_MEDIA_VIDEO');
-    expect(manifestSrc).not.toContain('android.permission.CAMERA');
+    expect(manifestSrc).toContain('android.permission.CAMERA');
+    expect(manifestSrc).toContain('android.hardware.camera\" android:required=\"false\"');
+    expect(manifestSrc).toContain('android.hardware.camera.autofocus\" android:required=\"false\"');
     // Location is intentionally declared for the app's location-based matching flow.
     expect(manifestSrc).toContain('android.permission.ACCESS_FINE_LOCATION');
     expect(manifestSrc).toContain('android.permission.ACCESS_COARSE_LOCATION');

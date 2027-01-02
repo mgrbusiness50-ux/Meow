@@ -949,6 +949,7 @@ export async function handlePushNotificationRequest(
           collapse_key: collapseKey,
           notification: {
             channel_id: 'meow_notifications',
+            priority: 'PRIORITY_HIGH',
             tag: collapseKey,
             sound: 'default',
           },

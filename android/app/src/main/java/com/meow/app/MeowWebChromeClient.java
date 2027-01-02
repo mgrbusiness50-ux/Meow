@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
+import android.webkit.GeolocationPermissions;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -44,8 +45,8 @@ import java.util.concurrent.Executors;
 /**
  * Compatibility-hardened WebChromeClient for Meow across Android 7.0 (API 24) to Android 16 (API 36).
  *
- * 1. Guards WebView AUDIO_CAPTURE against already-granted OS RECORD_AUDIO to avoid duplicate dialogs
- *    and explicitly denies VIDEO_CAPTURE (Meow never uses CAMERA).
+ * 1. Guards WebView AUDIO_CAPTURE against already-granted OS RECORD_AUDIO and requests CAMERA
+ *    contextually only when a WebView feature explicitly requests VIDEO_CAPTURE.
  * 2. Routes visual media inputs through the official Android Photo Picker when available (API 33+ or
  *    Android 11-12 Play System backport), falling back cleanly to ACTION_OPEN_DOCUMENT / ACTION_GET_CONTENT
  *    on older Android devices without requesting broad storage permissions.
@@ -61,16 +62,60 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
 
     private final Bridge meowBridge;
     private final ActivityResultLauncher<Intent> filePickerLauncher;
+    private final ActivityResultLauncher<String> cameraPermissionLauncher;
+    private final ActivityResultLauncher<String[]> locationPermissionLauncher;
     private final ActivityResultLauncher<PickVisualMediaRequest> singleVisualPickerLauncher;
     private final ActivityResultLauncher<PickVisualMediaRequest> multiVisualPickerLauncher;
     private final ExecutorService uriCopyExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private ValueCallback<Uri[]> pendingFilePathCallback;
+    private PermissionRequest pendingCameraPermissionRequest;
+    private GeolocationPermissions.Callback pendingGeolocationCallback;
+    private String pendingGeolocationOrigin;
 
     public MeowWebChromeClient(Bridge bridge) {
         super(bridge);
         this.meowBridge = bridge;
+
+        this.cameraPermissionLauncher = bridge.registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),
+            (Boolean granted) -> {
+                PermissionRequest pending = pendingCameraPermissionRequest;
+                pendingCameraPermissionRequest = null;
+                if (pending == null) return;
+                try {
+                    if (granted && meowBridge != null && meowBridge.getContext() != null &&
+                        ContextCompat.checkSelfPermission(meowBridge.getContext(), Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        pending.grant(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+                    } else {
+                        pending.deny();
+                    }
+                } catch (Exception ignored) {
+                    try { pending.deny(); } catch (Exception ignoredAgain) { }
+                }
+            }
+        );
+
+        this.locationPermissionLauncher = bridge.registerForActivityResult(
+            new ActivityResultContracts.RequestMultiplePermissions(),
+            (java.util.Map<String, Boolean> results) -> {
+                GeolocationPermissions.Callback callback = pendingGeolocationCallback;
+                String origin = pendingGeolocationOrigin;
+                pendingGeolocationCallback = null;
+                pendingGeolocationOrigin = null;
+                if (callback == null || origin == null) return;
+                Context context = meowBridge != null ? meowBridge.getContext() : null;
+                boolean allowed = context != null &&
+                    (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED);
+                try {
+                    callback.invoke(origin, allowed, false);
+                } catch (Exception ignored) {
+                    // Ignore a stale WebView geolocation callback.
+                }
+            }
+        );
 
         this.filePickerLauncher = bridge.registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
@@ -102,6 +147,15 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
 
     public void destroy() {
         clearPendingCallback();
+        if (pendingCameraPermissionRequest != null) {
+            try { pendingCameraPermissionRequest.deny(); } catch (Exception ignored) { }
+            pendingCameraPermissionRequest = null;
+        }
+        if (pendingGeolocationCallback != null && pendingGeolocationOrigin != null) {
+            try { pendingGeolocationCallback.invoke(pendingGeolocationOrigin, false, false); } catch (Exception ignored) { }
+            pendingGeolocationCallback = null;
+            pendingGeolocationOrigin = null;
+        }
         scheduleStalePickerCacheCleanup();
         uriCopyExecutor.shutdownNow();
     }
@@ -154,6 +208,42 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
     }
 
     @Override
+    public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+        if (callback == null) return;
+        Context context = meowBridge != null ? meowBridge.getContext() : null;
+        if (context == null || !"https://localhost".equals(origin)) {
+            callback.invoke(origin, false, false);
+            return;
+        }
+
+        boolean alreadyGranted =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (alreadyGranted) {
+            // Re-check Android's permission on each WebView request without showing another system dialog.
+            callback.invoke(origin, true, false);
+            return;
+        }
+
+        if (pendingGeolocationCallback != null && pendingGeolocationOrigin != null) {
+            try { pendingGeolocationCallback.invoke(pendingGeolocationOrigin, false, false); } catch (Exception ignored) { }
+        }
+        pendingGeolocationCallback = callback;
+        pendingGeolocationOrigin = origin;
+        try {
+            locationPermissionLauncher.launch(new String[] {
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            });
+        } catch (Exception ex) {
+            pendingGeolocationCallback = null;
+            pendingGeolocationOrigin = null;
+            callback.invoke(origin, false, false);
+            Logger.warn("MeowLocation", "Location permission request could not be launched: " + ex.getMessage());
+        }
+    }
+
+    @Override
     public void onPermissionRequest(final PermissionRequest request) {
         if (request == null) {
             return;
@@ -165,9 +255,27 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
         }
         List<String> resourceList = Arrays.asList(resources);
 
-        // Meow never requests CAMERA / VIDEO_CAPTURE.
         if (resourceList.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
-            request.deny();
+            Context context = meowBridge != null ? meowBridge.getContext() : null;
+            if (context == null) {
+                request.deny();
+                return;
+            }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                request.grant(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+                return;
+            }
+            if (pendingCameraPermissionRequest != null) {
+                try { pendingCameraPermissionRequest.deny(); } catch (Exception ignored) { }
+            }
+            pendingCameraPermissionRequest = request;
+            try {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA);
+            } catch (Exception ex) {
+                pendingCameraPermissionRequest = null;
+                request.deny();
+                Logger.warn("MeowCamera", "Camera permission request could not be launched: " + ex.getMessage());
+            }
             return;
         }
 
