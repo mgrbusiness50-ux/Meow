@@ -376,6 +376,8 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(manifest).toContain('android.permission.MODIFY_AUDIO_SETTINGS');
     expect(manifest).toContain('android.permission.POST_NOTIFICATIONS');
     expect(manifest).toContain('android.permission.VIBRATE');
+    expect(manifest).toContain('android.permission.ACCESS_COARSE_LOCATION');
+    expect(manifest).toContain('android.permission.ACCESS_FINE_LOCATION');
     expect(manifest).toContain('android.hardware.microphone');
     expect(manifest).toContain('com.google.firebase.messaging.default_notification_channel_id');
     expect(manifest).toContain('meow_notifications');
@@ -422,6 +424,10 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(pluginJava).toContain('clearAsked');
     expect(pluginJava).toContain('askedMicrophone');
     expect(pluginJava).toContain('askedNotifications');
+    expect(pluginJava).toContain('asked_location_coarse');
+    expect(pluginJava).toContain('asked_location_fine');
+    expect(pluginJava).toContain('markAsked(context, KEY_ASKED_LOCATION_COARSE)');
+    expect(pluginJava).toContain('markAsked(context, KEY_ASKED_LOCATION_FINE)');
     expect(pluginJava).toContain('recheckAfterSettings');
     expect(pluginJava).toContain('ACTION_APP_NOTIFICATION_SETTINGS');
     expect(pluginJava).toContain('ACTION_APPLICATION_DETAILS_SETTINGS');
