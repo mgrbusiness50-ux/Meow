@@ -28,7 +28,7 @@ CREATE POLICY "message_reactions_select" ON public.message_reactions
       SELECT 1 FROM public.messages m
       JOIN public.conversations c ON c.id = m.conversation_id
       WHERE m.id = message_id
-        AND (c.user1_id = auth.uid() OR c.user2_id = auth.uid())
+        AND (c.user_a_id = auth.uid() OR c.user_b_id = auth.uid())
     )
   );
 
@@ -41,7 +41,7 @@ CREATE POLICY "message_reactions_insert" ON public.message_reactions
       SELECT 1 FROM public.messages m
       JOIN public.conversations c ON c.id = m.conversation_id
       WHERE m.id = message_id
-        AND (c.user1_id = auth.uid() OR c.user2_id = auth.uid())
+        AND (c.user_a_id = auth.uid() OR c.user_b_id = auth.uid())
     )
   );
 
