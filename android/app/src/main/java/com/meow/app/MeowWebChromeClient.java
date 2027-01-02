@@ -20,7 +20,6 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.activity.result.PickVisualMediaRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
@@ -45,8 +44,8 @@ import java.util.concurrent.Executors;
 /**
  * Compatibility-hardened WebChromeClient for Meow across Android 7.0 (API 24) to Android 16 (API 36).
  *
- * 1. Guards WebView AUDIO_CAPTURE against already-granted OS RECORD_AUDIO to avoid duplicate dialogs
- *    and explicitly denies VIDEO_CAPTURE (Meow never uses CAMERA).
+ * 1. Guards WebView AUDIO_CAPTURE against already-granted OS RECORD_AUDIO and requests CAMERA
+ *    contextually only when a WebView feature explicitly requests VIDEO_CAPTURE.
  * 2. Routes visual media inputs through the official Android Photo Picker when available (API 33+ or
  *    Android 11-12 Play System backport), falling back cleanly to ACTION_OPEN_DOCUMENT / ACTION_GET_CONTENT
  *    on older Android devices without requesting broad storage permissions.
@@ -124,6 +123,10 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
 
     public void destroy() {
         clearPendingCallback();
+        if (pendingCameraPermissionRequest != null) {
+            try { pendingCameraPermissionRequest.deny(); } catch (Exception ignored) { }
+            pendingCameraPermissionRequest = null;
+        }
         scheduleStalePickerCacheCleanup();
         uriCopyExecutor.shutdownNow();
     }
@@ -187,9 +190,27 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
         }
         List<String> resourceList = Arrays.asList(resources);
 
-        // Meow never requests CAMERA / VIDEO_CAPTURE.
         if (resourceList.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
-            request.deny();
+            Context context = meowBridge != null ? meowBridge.getContext() : null;
+            if (context == null) {
+                request.deny();
+                return;
+            }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                request.grant(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+                return;
+            }
+            if (pendingCameraPermissionRequest != null) {
+                try { pendingCameraPermissionRequest.deny(); } catch (Exception ignored) { }
+            }
+            pendingCameraPermissionRequest = request;
+            try {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA);
+            } catch (Exception ex) {
+                pendingCameraPermissionRequest = null;
+                request.deny();
+                Logger.warn("MeowCamera", "Camera permission request could not be launched: " + ex.getMessage());
+            }
             return;
         }
 

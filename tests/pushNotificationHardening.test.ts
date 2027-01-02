@@ -242,4 +242,15 @@ describe('Push Notification Hardening (Android 10 & 13+)', () => {
     expect(stateSrc).toContain('this.syncNativePushContextIfChanged();');
     expect(stateSrc).toContain('this.reconcilePendingExternalPushTap();');
   });
+  it('declares optional camera hardware and requests CAMERA only for WebView video capture', () => {
+    const manifest = fs.readFileSync(path.join(ROOT_DIR, 'android/app/src/main/AndroidManifest.xml'), 'utf8');
+    expect(manifest).toContain('android.permission.CAMERA');
+    expect(manifest).toContain('android.hardware.camera" android:required="false"');
+    expect(manifest).toContain('android.hardware.camera.autofocus" android:required="false"');
+    const webChrome = fs.readFileSync(path.join(ROOT_DIR, 'android/app/src/main/java/com/meow/app/MeowWebChromeClient.java'), 'utf8');
+    expect(webChrome).toContain('new ActivityResultContracts.RequestPermission()');
+    expect(webChrome).toContain('cameraPermissionLauncher.launch(Manifest.permission.CAMERA)');
+    expect(webChrome).toContain('PermissionRequest.RESOURCE_VIDEO_CAPTURE');
+  });
+
 });
