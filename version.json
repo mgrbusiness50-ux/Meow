@@ -1,7 +1,7 @@
 {
   "appVersion": "1.2.2",
-  "buildNumber": 7,
+  "buildNumber": 8,
   "minNativeVersion": "1.2.0",
   "channel": "production",
-  "releaseNotes": "تحديث تجربة المحادثة والطلبات الذكية وتحسين الأداء والاستقرار."
+  "releaseNotes": "تحسينات في إشعارات FCM وتسجيل الأجهزة، مع دعم أفضل لنظام Android 10."
 }
