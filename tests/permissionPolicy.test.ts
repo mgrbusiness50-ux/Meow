@@ -442,6 +442,7 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     );
     expect(sendPushFn).toContain("channel_id: 'meow_notifications'");
     expect(sendPushFn).toContain("priority: 'high'");
+    expect(sendPushFn).toContain("priority: 'PRIORITY_HIGH'");
     expect(sendPushFn).toContain("notification: {");
     expect(sendPushFn).toContain("title: job.title");
     expect(sendPushFn).toContain("body: job.body");
