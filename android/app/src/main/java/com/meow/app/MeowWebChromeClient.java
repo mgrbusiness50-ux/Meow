@@ -211,7 +211,7 @@ public class MeowWebChromeClient extends BridgeWebChromeClient {
     public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
         if (callback == null) return;
         Context context = meowBridge != null ? meowBridge.getContext() : null;
-        if (context == null || origin == null || !origin.startsWith("https://")) {
+        if (context == null || !"https://localhost".equals(origin)) {
             callback.invoke(origin, false, false);
             return;
         }
