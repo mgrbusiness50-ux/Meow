@@ -12,8 +12,8 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
+import com.google.firebase.FirebaseApp;
 import com.google.firebase.messaging.RemoteMessage;
-import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 
@@ -56,10 +56,8 @@ public class SafePushNotificationsPlugin extends PushNotificationsPlugin {
                 return false;
             }
 
-            Class<?> firebaseAppClass = Class.forName("com.google.firebase.FirebaseApp");
-            Method getAppsMethod = firebaseAppClass.getMethod("getApps", Context.class);
-            Object appsObj = getAppsMethod.invoke(null, context.getApplicationContext());
-            return (appsObj instanceof List<?>) && !((List<?>) appsObj).isEmpty();
+            List<FirebaseApp> apps = FirebaseApp.getApps(context.getApplicationContext());
+            return apps != null && !apps.isEmpty();
         } catch (Throwable err) {
             Logger.warn(LOG_TAG, "FirebaseApp readiness check returned false: " + err.getMessage());
             return false;

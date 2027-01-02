@@ -30,6 +30,9 @@
 # Keep MainActivity & app classes
 -keep class com.meow.app.** { *; }
 
+# Keep FirebaseApp name and members for reflection safety
+-keep class com.google.firebase.FirebaseApp { *; }
+
 # OkHttp / Kotlin / CredentialManager optional warnings suppression
 -dontwarn okhttp3.**
 -dontwarn okio.**
