@@ -205,6 +205,7 @@ public class MeowPermissionsPlugin extends Plugin {
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
             clearCapacitorDeniedCacheIfGranted(context, Manifest.permission.ACCESS_COARSE_LOCATION);
+            clearAsked(context, KEY_ASKED_LOCATION_COARSE);
             return PermissionState.GRANTED.toString();
         }
         if (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION)) {
@@ -224,6 +225,7 @@ public class MeowPermissionsPlugin extends Plugin {
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
             clearCapacitorDeniedCacheIfGranted(context, Manifest.permission.ACCESS_FINE_LOCATION);
+            clearAsked(context, KEY_ASKED_LOCATION_FINE);
             return PermissionState.GRANTED.toString();
         }
         if (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)) {
