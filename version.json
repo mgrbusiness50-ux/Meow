@@ -1,5 +1,7 @@
-{"appVersion": "1.2.2",
-  "buildNumber": 9,
+{
+  "appVersion": "1.2.2",
+  "buildNumber": 10,
   "minNativeVersion": "1.2.0",
   "channel": "production",
-  "releaseNotes": "بناء نهائي الإصدار 9 مع تحسينات في إشعارات FCM وأيقونة الإشعار."}
+  "releaseNotes": "إصدار Build 10: حفظ الصور في المعرض، السحب للرد (RTL)، تقييد قائمة الرسائل بالسهم، تحسين الوسائط والملفات، وتصلّب Push Notifications والصلاحيات."
+}
