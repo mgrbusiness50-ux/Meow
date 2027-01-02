@@ -95,7 +95,10 @@ describe('Phase 5: Android Native, Capacitor, FCM & Media Hardening', () => {
     expect(manifest).toContain('android:launchMode="singleTask"');
     expect(manifest).toContain('android:scheme="@string/custom_url_scheme"');
     expect(manifest).toContain('android:host="auth-callback"');
-    expect(manifest).not.toContain('android.permission.CAMERA');
+    expect(manifest).toContain('android.permission.CAMERA');
+    expect(manifest).toContain('android.hardware.camera\" android:required=\"false\"');
+    expect(manifest).toContain('android.hardware.camera.autofocus\" android:required=\"false\"');
+    expect(chromeClient).toContain('cameraPermissionLauncher.launch(Manifest.permission.CAMERA)');
     expect(manifest).not.toContain('READ_EXTERNAL_STORAGE');
     expect(manifest).not.toContain('WRITE_EXTERNAL_STORAGE');
     expect(manifest).not.toContain('READ_MEDIA_IMAGES');

@@ -248,7 +248,7 @@ describe('Meow Universal Media & File Sharing (الوسائط والملفات)'
     expect(manifest).not.toContain('READ_MEDIA_IMAGES');
     expect(manifest).not.toContain('READ_MEDIA_VIDEO');
     expect(manifest).not.toContain('READ_MEDIA_AUDIO');
-    expect(manifest).not.toContain('android.permission.CAMERA');
+    expect(manifest).toContain('android.permission.CAMERA');
 
     const webChromeJava = fs.readFileSync(
       path.join(ROOT_DIR, 'android/app/src/main/java/com/meow/app/MeowWebChromeClient.java'),
@@ -315,13 +315,21 @@ describe('Meow Universal Media & File Sharing (الوسائط والملفات)'
     expect(document.querySelector('[data-att-action="download"][data-msg-id="msg-pdf-1"]')).not.toBeNull();
     expect(document.querySelector('[data-att-action="share"][data-msg-id="msg-pdf-1"]')).not.toBeNull();
 
-    // Paperclip button opens unified الوسائط والملفات sheet with Photo Picker + SAF inputs
+    // Direct gallery button opens Android Photo Picker immediately without intermediate sheet
     const attachBtn = document.getElementById('chat-attachment-btn') as HTMLButtonElement;
-    expect(attachBtn.getAttribute('aria-label')).toBe('الوسائط والملفات');
+    const fileBtn = document.getElementById('chat-file-btn') as HTMLButtonElement;
+    const visualInput = document.getElementById('chat-visual-picker') as HTMLInputElement;
+    const visualClickSpy = vi.spyOn(visualInput, 'click');
+    expect(attachBtn.getAttribute('aria-label')).toBe('صور وفيديوهات');
     attachBtn.click();
-    expect(document.getElementById('chat-media-picker-sheet')).not.toBeNull();
-    expect(document.getElementById('pick-visual-media-btn')).not.toBeNull();
+    expect(document.getElementById('chat-media-picker-sheet')).toBeNull();
+    expect(visualClickSpy).toHaveBeenCalledTimes(1);
 
+    const fileInputProbe = document.getElementById('chat-file-picker') as HTMLInputElement;
+    const fileClickSpy = vi.spyOn(fileInputProbe, 'click');
+    expect(fileBtn.getAttribute('aria-label')).toBe('ملفات ومستندات');
+    fileBtn.click();
+    expect(fileClickSpy).toHaveBeenCalledTimes(1);
     // Multi-file selection populates preview queue with metadata
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview-item');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});

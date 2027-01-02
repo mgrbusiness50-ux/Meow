@@ -433,13 +433,13 @@ describe('Meow App Refinements (7 Improvements)', () => {
     expect(offlineMod.state.getActionFeedbackToast()?.kind).toBe('error');
     expect(offlineMod.state.getActionFeedbackToast()?.message).toContain('لا يوجد اتصال بالإنترنت');
 
-    // Offline chat message -> explicitly tagged failed instead of faking sent
+    // Offline chat message -> queued cleanly as pending_offline instead of faking sent
     offlineMod.state.setCurrentTab('chat');
     offlineMod.state.setActiveConversationId('conv-offline-1');
     offlineMod.state.sendMessage('رسالة أثناء انقطاع الإنترنت');
     const conv = offlineMod.state.getActiveConversation()!;
     const lastMsg = conv.messages[conv.messages.length - 1];
-    expect(lastMsg.localStatus).toBe('failed');
+    expect(lastMsg.localStatus).toBe('pending_offline');
     expect(lastMsg.localError).toBeTruthy();
 
     // Step 3: Network returns -> smooth background sync updates data & preserves current tab/conversation

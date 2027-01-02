@@ -30,9 +30,15 @@
 # Keep MainActivity & app classes
 -keep class com.meow.app.** { *; }
 
-# Keep FirebaseApp name and members for reflection safety
+# Keep FirebaseApp and the APIs used by the crash-safe FCM readiness check.
 -keep class com.google.firebase.FirebaseApp { *; }
+# Keep both the class and its members for reflection safety.
 -keep class com.google.firebase.FirebaseApp { public static java.util.List getApps(android.content.Context); }
+-keepclassmembers class com.google.firebase.FirebaseApp {
+    public static java.util.List getApps(android.content.Context);
+}
+
+# Preserve Firebase initialization and messaging components in release builds.
 -keep class com.google.firebase.provider.FirebaseInitProvider { *; }
 -keep class com.google.firebase.messaging.** { *; }
 -keep class com.google.firebase.components.** { *; }

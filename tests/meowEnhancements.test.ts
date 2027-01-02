@@ -593,22 +593,19 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     expect(pinnedNotice?.textContent).toContain('اتوافق على طلب التواصل');
     expect(document.querySelector('#chat-messages-list [data-msg-id="sys-privacy-1"]')).toBeNull();
 
-    // Bubble click must NOT open message menu — ONLY chevron trigger opens it
+    // Short bubble click must NOT enter selection mode; chevron trigger is removed
     expect(document.querySelector('.chat-msg-reply-btn')).toBeNull();
+    expect(document.querySelector('.chat-msg-menu-trigger')).toBeNull();
     const bubbleTrigger = document.querySelector<HTMLElement>(
       '.chat-msg-bubble[data-msg-bubble-id="msg-2"]'
     )!;
     bubbleTrigger.click();
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(true);
 
-    // Reply to msg-2 via chevron menu trigger and send new message
-    const incomingMenuBtn = document.querySelector<HTMLButtonElement>(
-      '.chat-msg-menu-trigger[data-msg-menu-id="msg-2"]'
-    )!;
-    incomingMenuBtn.click();
-    let ctxMenu = document.getElementById('chat-msg-context-menu');
-    expect(ctxMenu).not.toBeNull();
-    ctxMenu?.querySelector<HTMLButtonElement>('[data-context-action="reply"]')?.click();
+    // Reply to msg-2 via contextual selection header bar and send new message
+    bubbleTrigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(false);
+    document.getElementById('chat-selection-reply-btn')?.click();
     expect(document.getElementById('chat-reply-preview-bar')?.classList.contains('hidden')).toBe(
       false
     );
@@ -622,37 +619,27 @@ describe('Meow UX/UI, Realtime Chat, Mating, Saved Pets, and OTA Enhancements', 
     expect(sentMsg.replyTo?.messageId).toBe('msg-2');
     expect(state.getChatDraft(convId)).toBe('');
 
-    // contextmenu on incoming msg-2 must NOT open the menu; chevron trigger shows Reply, Copy & Report (never Edit or Delete)
-    const incomingRow = document.querySelector<HTMLElement>(
-      '#chat-messages-list [data-msg-id="msg-2"]'
-    )!;
-    incomingRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    // contextmenu on incoming msg-2 shows Reply, Copy & Report (never Edit or Delete)
+    bubbleTrigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(document.getElementById('chat-selection-reply-btn')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-selection-copy-btn')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-selection-edit-btn')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('chat-selection-delete-btn')?.classList.contains('hidden')).toBe(true);
+    document.getElementById('chat-selection-cancel-btn')?.click();
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(true);
 
-    const incomingMenuBtnAgain = document.querySelector<HTMLButtonElement>(
-      '.chat-msg-menu-trigger[data-msg-menu-id="msg-2"]'
+    // Selection header on own sent message supports two-tap / hold-to-confirm soft-delete
+    const sentBubble = document.querySelector<HTMLElement>(
+      `.chat-msg-bubble[data-msg-bubble-id="${sentMsg.id}"]`
     )!;
-    incomingMenuBtnAgain.click();
-    ctxMenu = document.getElementById('chat-msg-context-menu');
-    expect(ctxMenu).not.toBeNull();
-    expect(ctxMenu?.querySelector('[data-context-action="reply"]')).not.toBeNull();
-    expect(ctxMenu?.querySelector('[data-context-action="copy"]')).not.toBeNull();
-    expect(ctxMenu?.querySelector('[data-context-action="edit"]')).toBeNull();
-    expect(ctxMenu?.querySelector('[data-context-action="delete"]')).toBeNull();
-    document.getElementById('chat-msg-context-backdrop')?.click();
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
-
-    // Context menu on own sent message via chevron trigger requires confirmation before soft-delete
-    const sentMenuBtn = document.querySelector<HTMLButtonElement>(
-      `.chat-msg-menu-trigger[data-msg-menu-id="${sentMsg.id}"]`
-    )!;
-    sentMenuBtn.click();
-    ctxMenu = document.getElementById('chat-msg-context-menu');
-    expect(ctxMenu?.querySelector('[data-context-action="delete"]')).not.toBeNull();
-    ctxMenu?.querySelector<HTMLButtonElement>('[data-context-action="delete"]')?.click();
-    ctxMenu = document.getElementById('chat-msg-context-menu');
-    expect(ctxMenu?.textContent).toContain('تأكيد حذف الرسالة؟');
-    ctxMenu?.querySelector<HTMLButtonElement>('[data-context-action="confirm-delete"]')?.click();
+    sentBubble.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const deleteBtn = document.getElementById('chat-selection-delete-btn') as HTMLButtonElement;
+    expect(deleteBtn.classList.contains('hidden')).toBe(false);
+    deleteBtn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    deleteBtn.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    expect(sentMsg.deletedAt).toBeFalsy();
+    deleteBtn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    deleteBtn.dispatchEvent(new Event('pointerup', { bubbles: true }));
     await flushMicrotasks();
     expect(sentMsg.deletedAt).toBeTruthy();
     expect(document.getElementById('chat-messages-list')?.textContent).toContain('اتمسحت الرسالة دي');

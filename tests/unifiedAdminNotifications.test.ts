@@ -601,12 +601,12 @@ describe('Meow Unified Admin Email Notifications System', () => {
     document.body.appendChild(chatHost);
     attachChatEvents();
 
-    const trigger = chatHost.querySelector<HTMLButtonElement>(`.chat-msg-menu-trigger[data-msg-menu-id="${MSG_ID}"]`);
-    expect(trigger).not.toBeNull();
-    trigger?.click();
+    const bubble = chatHost.querySelector<HTMLElement>(`.chat-msg-bubble[data-msg-bubble-id="${MSG_ID}"]`);
+    expect(bubble).not.toBeNull();
+    bubble?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
 
-    const reportMenuBtn = document.querySelector<HTMLButtonElement>('#chat-msg-context-menu [data-context-action="report"]');
-    expect(reportMenuBtn).not.toBeNull();
+    const reportMenuBtn = document.getElementById('chat-selection-report-btn') as HTMLButtonElement | null;
+    expect(reportMenuBtn?.classList.contains('hidden')).toBe(false);
     reportMenuBtn?.click();
 
     const pendingTarget = state.getPendingReportTarget();

@@ -190,6 +190,7 @@ export interface ChatMessageReaction {
   emoji: string;
   userId: string;
   userName?: string;
+  createdAt?: string;
 }
 
 export interface ChatMessage {
@@ -219,7 +220,7 @@ export interface ChatMessage {
   createdAtMs?: number;
   isFromUser: boolean;
   status?: 'sent' | 'delivered' | 'read';
-  localStatus?: 'sending' | 'sent' | 'failed';
+  localStatus?: 'sending' | 'pending_offline' | 'sent' | 'failed';
   localError?: string;
 }
 

@@ -517,8 +517,8 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
       get: () => false,
     });
     state.sendMessage('رسالة معلقة غير مرسلة');
-    const failedMsg = conv.messages.find((m) => m.text === 'رسالة معلقة غير مرسلة')!;
-    expect(failedMsg.localStatus).toBe('failed');
+    const pendingMsg = conv.messages.find((m) => m.text === 'رسالة معلقة غير مرسلة')!;
+    expect(pendingMsg.localStatus).toBe('pending_offline');
 
     Object.defineProperty(window.navigator, 'onLine', {
       configurable: true,
@@ -529,9 +529,7 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
 
     const syncedConv = state.getActiveConversation()!;
     expect(syncedConv.messages.some((m) => m.id === 'msg-missed-1')).toBe(true);
-    expect(syncedConv.messages.some((m) => m.id === failedMsg.id && m.localStatus === 'failed')).toBe(
-      true
-    );
+    expect(syncedConv.messages.some((m) => m.id === pendingMsg.id)).toBe(true);
   });
 
   it('5, 6, 7, 10, 11. ChatView UI cleanups, calm line-art SVG, icon buttons, Coming Soon stickers, and WhatsApp voice bar', async () => {
@@ -601,20 +599,20 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     expect(document.querySelector('.chat-msg-edit-btn')).toBeNull();
     expect(document.querySelector('.chat-msg-delete-btn')).toBeNull();
 
-    // Compact WhatsApp-style chevron trigger opens options menu without layout clutter
-    const chevronTrigger = document.querySelector<HTMLButtonElement>(
-      '.chat-msg-menu-trigger[data-msg-menu-id="msg-own-1"]'
+    // Chevron removed; long-press opens contextual header selection bar + floating Reactions Bar
+    expect(document.querySelector('.chat-msg-menu-trigger')).toBeNull();
+    const ownBubble = document.querySelector<HTMLElement>(
+      '.chat-msg-bubble[data-msg-bubble-id="msg-own-1"]'
     )!;
-    expect(chevronTrigger).not.toBeNull();
-    chevronTrigger.click();
-    const chevronMenu = document.getElementById('chat-msg-context-menu');
-    expect(chevronMenu).not.toBeNull();
-    expect(chevronMenu?.querySelector('[data-context-action="reply"]')).not.toBeNull();
-    expect(chevronMenu?.querySelector('[data-context-action="copy"]')).not.toBeNull();
-    expect(chevronMenu?.querySelector('[data-context-action="edit"]')).not.toBeNull();
-    expect(chevronMenu?.querySelector('[data-context-action="delete"]')).not.toBeNull();
-    document.getElementById('chat-msg-context-backdrop')?.click();
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    ownBubble.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-reaction-bar')).not.toBeNull();
+    expect(document.getElementById('chat-selection-reply-btn')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-selection-copy-btn')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-selection-edit-btn')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-selection-delete-btn')?.classList.contains('hidden')).toBe(false);
+    document.getElementById('chat-selection-cancel-btn')?.click();
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(true);
 
     const pinned = document.getElementById('chat-pinned-privacy-notice');
     expect(pinned?.textContent).toContain('اتوافق على طلب التواصل');
@@ -659,23 +657,18 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     expect(recBar.querySelector('#cancel-recording-btn')).not.toBeNull();
     expect(recBar.querySelector('#send-recording-btn')).not.toBeNull();
 
-    // 6. Bubble click & Touch long-press must NOT open #chat-msg-context-menu (chevron arrow only)
+    // 6. Short click does NOT enter selection mode; Touch long-press enters selection mode + Reactions bar and Escape dismisses it
     const msgBubble = document.querySelector<HTMLElement>('.chat-msg-bubble[data-msg-bubble-id="msg-own-1"]')!;
     msgBubble.click();
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(true);
 
-    const msgRow = document.querySelector<HTMLElement>('#chat-messages-list [data-msg-id="msg-own-1"]')!;
-    msgRow.dispatchEvent(makeTouchEvent('touchstart', 180, 200));
+    msgBubble.dispatchEvent(makeTouchEvent('touchstart', 180, 200));
     await vi.advanceTimersByTimeAsync(520);
-    expect(document.getElementById('chat-msg-context-menu')).not.toBeNull();
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-reaction-bar')).not.toBeNull();
+    msgBubble.dispatchEvent(makeTouchEvent('touchend', 180, 200));
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    msgRow.dispatchEvent(makeTouchEvent('touchend', 180, 200));
-
-    // Chevron trigger opens menu and Escape dismisses it
-    chevronTrigger.click();
-    expect(document.getElementById('chat-msg-context-menu')).not.toBeNull();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    expect(document.getElementById('chat-header-selection-bar')?.classList.contains('hidden')).toBe(true);
   });
 
   it('8 & 9. ProfileView omits redundant inline edit pencil on pet card and Mating/Filter use "مياو مناسب"', async () => {

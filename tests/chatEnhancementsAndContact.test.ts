@@ -164,29 +164,30 @@ describe('Meow Chat Enhancements, Media Upload, Realtime Auth & Contact Us', () 
     expect(host.querySelector('.chat-msg-reply-btn')).toBeNull();
     expect(host.querySelector('.chat-msg-copy-btn')).toBeNull();
 
-    // Opening options menu on other user's message must NOT include Edit or Delete
-    const otherMenuTrigger = host.querySelector<HTMLButtonElement>(
-      '.chat-msg-menu-trigger[data-msg-menu-id="msg-other-text-2"]'
+    // Opening selection header on other user's message must NOT include Edit or Delete
+    const otherBubble = host.querySelector<HTMLElement>(
+      '.chat-msg-bubble[data-msg-bubble-id="msg-other-text-2"]'
     );
-    expect(otherMenuTrigger).not.toBeNull();
-    otherMenuTrigger?.click();
-    let ctxMenu = document.getElementById('chat-msg-context-menu');
-    expect(ctxMenu).not.toBeNull();
-    expect(ctxMenu?.querySelector('[data-context-action="reply"]')).not.toBeNull();
-    expect(ctxMenu?.querySelector('[data-context-action="copy"]')).not.toBeNull();
-    expect(ctxMenu?.querySelector('[data-context-action="edit"]')).toBeNull();
-    expect(ctxMenu?.querySelector('[data-context-action="delete"]')).toBeNull();
+    expect(otherBubble).not.toBeNull();
+    expect(host.querySelector('.chat-msg-menu-trigger')).toBeNull();
+    otherBubble?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const selectionBar = document.getElementById('chat-header-selection-bar');
+    expect(selectionBar?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-selection-reply-btn')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-selection-copy-btn')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-selection-edit-btn')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('chat-selection-delete-btn')?.classList.contains('hidden')).toBe(true);
+    document.getElementById('chat-selection-cancel-btn')?.click();
 
-    // Opening options menu on own text message exposes Edit & Delete alongside Reply & Copy
-    const ownMenuTrigger = host.querySelector<HTMLButtonElement>(
-      `.chat-msg-menu-trigger[data-msg-menu-id="${tailTextMsgId}"]`
+    // Opening selection header on own text message exposes Edit & Delete alongside Reply & Copy
+    const ownBubble = host.querySelector<HTMLElement>(
+      `.chat-msg-bubble[data-msg-bubble-id="${tailTextMsgId}"]`
     );
-    expect(ownMenuTrigger).not.toBeNull();
-    ownMenuTrigger?.click();
-    ctxMenu = document.getElementById('chat-msg-context-menu');
-    const editActionBtn = ctxMenu?.querySelector<HTMLButtonElement>('[data-context-action="edit"]');
-    expect(editActionBtn).not.toBeNull();
-    expect(ctxMenu?.querySelector('[data-context-action="delete"]')).not.toBeNull();
+    expect(ownBubble).not.toBeNull();
+    ownBubble?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const editActionBtn = document.getElementById('chat-selection-edit-btn') as HTMLButtonElement | null;
+    expect(editActionBtn?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('chat-selection-delete-btn')?.classList.contains('hidden')).toBe(false);
 
     editActionBtn?.click();
     const editBar = document.getElementById('chat-edit-bar');

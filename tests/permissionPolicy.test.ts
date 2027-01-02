@@ -376,12 +376,23 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(manifest).toContain('android.permission.MODIFY_AUDIO_SETTINGS');
     expect(manifest).toContain('android.permission.POST_NOTIFICATIONS');
     expect(manifest).toContain('android.permission.VIBRATE');
+    expect(manifest).toContain('android.permission.ACCESS_COARSE_LOCATION');
+    expect(manifest).toContain('android.permission.ACCESS_FINE_LOCATION');
+    expect(manifest).toContain('android.hardware.location" android:required="false"');
+    expect(manifest).toContain('android.hardware.location.gps" android:required="false"');
+    expect(manifest).toContain('android.hardware.location.network" android:required="false"');
     expect(manifest).toContain('android.hardware.microphone');
     expect(manifest).toContain('com.google.firebase.messaging.default_notification_channel_id');
     expect(manifest).toContain('meow_notifications');
 
-    // Forbidden permissions remain absent (no CAMERA, no broad storage)
-    expect(manifest).not.toContain('android.permission.CAMERA');
+    // Camera is optional hardware and is requested only when WebView needs video capture.
+    expect(manifest).toContain('android.permission.CAMERA');
+    expect(manifest).toContain('android.hardware.camera\" android:required=\"false\"');
+    expect(manifest).toContain('android.hardware.camera.autofocus\" android:required=\"false\"');
+    const webChrome = fs.readFileSync(path.resolve(process.cwd(), 'android/app/src/main/java/com/meow/app/MeowWebChromeClient.java'), 'utf8');
+    expect(webChrome).toContain('new ActivityResultContracts.RequestPermission()');
+    expect(webChrome).toContain('cameraPermissionLauncher.launch(Manifest.permission.CAMERA)');
+    expect(webChrome).toContain('PermissionRequest.RESOURCE_VIDEO_CAPTURE');
     expect(manifest).not.toContain('READ_MEDIA_IMAGES');
     expect(manifest).not.toContain('READ_MEDIA_VIDEO');
     expect(manifest).not.toContain('READ_EXTERNAL_STORAGE');
@@ -416,6 +427,10 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(pluginJava).toContain('clearAsked');
     expect(pluginJava).toContain('askedMicrophone');
     expect(pluginJava).toContain('askedNotifications');
+    expect(pluginJava).toContain('asked_location_coarse');
+    expect(pluginJava).toContain('asked_location_fine');
+    expect(pluginJava).toContain('markAsked(context, KEY_ASKED_LOCATION_COARSE)');
+    expect(pluginJava).toContain('markAsked(context, KEY_ASKED_LOCATION_FINE)');
     expect(pluginJava).toContain('recheckAfterSettings');
     expect(pluginJava).toContain('ACTION_APP_NOTIFICATION_SETTINGS');
     expect(pluginJava).toContain('ACTION_APPLICATION_DETAILS_SETTINGS');
@@ -426,6 +441,11 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
       'utf8'
     );
     expect(sendPushFn).toContain("channel_id: 'meow_notifications'");
+    expect(sendPushFn).toContain("priority: 'high'");
+    expect(sendPushFn).toContain("priority: 'PRIORITY_HIGH'");
+    expect(sendPushFn).toContain("notification: {");
+    expect(sendPushFn).toContain("title: job.title");
+    expect(sendPushFn).toContain("body: job.body");
 
     // MeowWebChromeClient enforces official Photo Picker + SAF fallback + URI permission retention + AUDIO_CAPTURE guard
     const webChromeJava = fs.readFileSync(
@@ -441,7 +461,14 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(webChromeJava).toContain('FileProvider.getUriForFile');
     expect(webChromeJava).toContain('RESOURCE_AUDIO_CAPTURE');
     expect(webChromeJava).toContain('RESOURCE_VIDEO_CAPTURE');
-    expect(webChromeJava).not.toContain('Manifest.permission.CAMERA');
+    expect(webChromeJava).toContain('Manifest.permission.CAMERA');
+    expect(webChromeJava).toContain('ContextCompat.checkSelfPermission(meowBridge.getContext(), Manifest.permission.CAMERA)');
+    expect(webChromeJava).toContain('cameraPermissionLauncher.launch(Manifest.permission.CAMERA)');
+    expect(webChromeJava).toContain('onGeolocationPermissionsShowPrompt');
+    expect(webChromeJava).toContain('"https://localhost".equals(origin)');
+    expect(webChromeJava).toContain('new ActivityResultContracts.RequestMultiplePermissions()');
+    expect(webChromeJava).toContain('Manifest.permission.ACCESS_COARSE_LOCATION');
+    expect(webChromeJava).toContain('callback.invoke(origin, true, false)');
     expect(webChromeJava).not.toContain('ACTION_IMAGE_CAPTURE');
     expect(webChromeJava).not.toContain('READ_EXTERNAL_STORAGE');
     expect(webChromeJava).not.toContain('READ_MEDIA_IMAGES');
