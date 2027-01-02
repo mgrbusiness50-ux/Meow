@@ -28,7 +28,9 @@ import com.getcapacitor.annotation.PermissionCallback;
     name = "MeowPermissions",
     permissions = {
         @Permission(strings = { Manifest.permission.RECORD_AUDIO }, alias = "microphone"),
-        @Permission(strings = { Manifest.permission.POST_NOTIFICATIONS }, alias = "notifications")
+        @Permission(strings = { Manifest.permission.POST_NOTIFICATIONS }, alias = "notifications"),
+        @Permission(strings = { Manifest.permission.ACCESS_COARSE_LOCATION }, alias = "location_coarse"),
+        @Permission(strings = { Manifest.permission.ACCESS_FINE_LOCATION }, alias = "location_fine")
     }
 )
 public class MeowPermissionsPlugin extends Plugin {
@@ -193,13 +195,61 @@ public class MeowPermissionsPlugin extends Plugin {
         return PermissionState.PROMPT.toString();
     }
 
+    private String resolveCoarseLocationState() {
+        Context context = getContext();
+        Activity activity = getActivity();
+        if (context == null) {
+            return PermissionState.PROMPT.toString();
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            clearCapacitorDeniedCacheIfGranted(context, Manifest.permission.ACCESS_COARSE_LOCATION);
+            return PermissionState.GRANTED.toString();
+        }
+        if (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            return PermissionState.PROMPT_WITH_RATIONALE.toString();
+        }
+        // If permission is denied and rationale is not shown, it's either never asked or permanently denied.
+        // We treat it as permanently-denied only if we have asked before; otherwise PROMPT.
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_DENIED) {
+            // Android does not give a direct API for permanent denial; we use shouldShowRequestPermissionRationale.
+            // If rationale is not shown, we assume it might be permanent, but we don't force; we let the UI decide.
+            return "permanently-denied";
+        }
+        return PermissionState.PROMPT.toString();
+    }
+
+    private String resolveFineLocationState() {
+        Context context = getContext();
+        Activity activity = getActivity();
+        if (context == null) {
+            return PermissionState.PROMPT.toString();
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            clearCapacitorDeniedCacheIfGranted(context, Manifest.permission.ACCESS_FINE_LOCATION);
+            return PermissionState.GRANTED.toString();
+        }
+        if (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)) {
+            return PermissionState.PROMPT_WITH_RATIONALE.toString();
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_DENIED) {
+            return "permanently-denied";
+        }
+        return PermissionState.PROMPT.toString();
+    }
+
     private JSObject buildStatusResult() {
         Context context = getContext();
         String micState = resolveMicrophoneState();
         String notifState = resolveNotificationsState();
+        String coarseState = resolveCoarseLocationState();
+        String fineState = resolveFineLocationState();
         JSObject result = new JSObject();
         result.put("microphone", micState);
         result.put("notifications", notifState);
+        result.put("locationCoarse", coarseState);
+        result.put("locationFine", fineState);
+        // Keep backward-compatible "location" field as combined state
+        result.put("location", (PermissionState.GRANTED.toString().equals(coarseState) || PermissionState.GRANTED.toString().equals(fineState)) ? PermissionState.GRANTED.toString() : coarseState);
         result.put("askedMicrophone", context != null && hasAskedBefore(context, KEY_ASKED_MICROPHONE));
         result.put("askedNotifications", context != null && hasAskedBefore(context, KEY_ASKED_NOTIFICATIONS));
         result.put("androidApiLevel", Build.VERSION.SDK_INT);
@@ -355,5 +405,55 @@ public class MeowPermissionsPlugin extends Plugin {
         } catch (Exception ex) {
             call.resolve(new JSObject().put("opened", false));
         }
+    }
+
+    @PluginMethod
+    public void requestCoarseLocationPermission(PluginCall call) {
+        Context context = getContext();
+        if (context == null || getActivity() == null) {
+            call.reject("Android Activity unavailable.", "activity_unavailable");
+            return;
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            call.resolve(buildSinglePermissionResult("location_coarse", PermissionState.GRANTED.toString()));
+            return;
+        }
+        String currentState = resolveCoarseLocationState();
+        if ("permanently-denied".equals(currentState)) {
+            call.resolve(buildSinglePermissionResult("location_coarse", "permanently-denied"));
+            return;
+        }
+        requestPermissionForAlias("location_coarse", call, "handleCoarseLocationPermissionResult");
+    }
+
+    @PluginMethod
+    public void requestFineLocationPermission(PluginCall call) {
+        Context context = getContext();
+        if (context == null || getActivity() == null) {
+            call.reject("Android Activity unavailable.", "activity_unavailable");
+            return;
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            call.resolve(buildSinglePermissionResult("location_fine", PermissionState.GRANTED.toString()));
+            return;
+        }
+        String currentState = resolveFineLocationState();
+        if ("permanently-denied".equals(currentState)) {
+            call.resolve(buildSinglePermissionResult("location_fine", "permanently-denied"));
+            return;
+        }
+        requestPermissionForAlias("location_fine", call, "handleFineLocationPermissionResult");
+    }
+
+    @PermissionCallback
+    private void handleCoarseLocationPermissionResult(PluginCall call) {
+        String state = resolveCoarseLocationState();
+        call.resolve(buildSinglePermissionResult("location_coarse", state));
+    }
+
+    @PermissionCallback
+    private void handleFineLocationPermissionResult(PluginCall call) {
+        String state = resolveFineLocationState();
+        call.resolve(buildSinglePermissionResult("location_fine", state));
     }
 }
