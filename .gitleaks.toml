@@ -27,6 +27,8 @@ paths = [
   '''^tests/otpRecovery\.test\.ts$''',
   '''^tests/meowComprehensiveFixes\.test\.ts$''',
   '''^tests/rebuildHardening\.test\.ts$''',
+  '''^tests/adminReplySupport\.test\.ts$''',
+  '''^tests/supabaseProjectConfig\.test\.ts$''',
 ]
 
 # Guard against real provider credentials that local setup files may contain.
