@@ -380,8 +380,14 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
     expect(manifest).toContain('com.google.firebase.messaging.default_notification_channel_id');
     expect(manifest).toContain('meow_notifications');
 
-    // Forbidden permissions remain absent (no CAMERA, no broad storage)
-    expect(manifest).not.toContain('android.permission.CAMERA');
+    // Camera is optional hardware and is requested only when WebView needs video capture.
+    expect(manifest).toContain('android.permission.CAMERA');
+    expect(manifest).toContain('android.hardware.camera\" android:required=\"false\"');
+    expect(manifest).toContain('android.hardware.camera.autofocus\" android:required=\"false\"');
+    const webChrome = fs.readFileSync(path.resolve(process.cwd(), 'android/app/src/main/java/com/meow/app/MeowWebChromeClient.java'), 'utf8');
+    expect(webChrome).toContain('new ActivityResultContracts.RequestPermission()');
+    expect(webChrome).toContain('cameraPermissionLauncher.launch(Manifest.permission.CAMERA)');
+    expect(webChrome).toContain('PermissionRequest.RESOURCE_VIDEO_CAPTURE');
     expect(manifest).not.toContain('READ_MEDIA_IMAGES');
     expect(manifest).not.toContain('READ_MEDIA_VIDEO');
     expect(manifest).not.toContain('READ_EXTERNAL_STORAGE');
