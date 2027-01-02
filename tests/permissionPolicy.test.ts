@@ -438,6 +438,10 @@ describe('Meow Official Android Runtime Permissions Architecture', () => {
       'utf8'
     );
     expect(sendPushFn).toContain("channel_id: 'meow_notifications'");
+    expect(sendPushFn).toContain("priority: 'high'");
+    expect(sendPushFn).toContain("notification: {");
+    expect(sendPushFn).toContain("title: job.title");
+    expect(sendPushFn).toContain("body: job.body");
 
     // MeowWebChromeClient enforces official Photo Picker + SAF fallback + URI permission retention + AUDIO_CAPTURE guard
     const webChromeJava = fs.readFileSync(
