@@ -321,7 +321,6 @@ describe('Meow Universal Media & File Sharing (الوسائط والملفات)'
     attachBtn.click();
     expect(document.getElementById('chat-media-picker-sheet')).not.toBeNull();
     expect(document.getElementById('pick-visual-media-btn')).not.toBeNull();
-    expect(document.getElementById('pick-general-files-btn')).not.toBeNull();
 
     // Multi-file selection populates preview queue with metadata
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview-item');

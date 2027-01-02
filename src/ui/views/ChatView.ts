@@ -36,6 +36,7 @@ import {
   attachLongPress,
   attachPullToRefresh,
   attachSheetDragToDismiss,
+  attachContextMenu,
   showMobileToast,
 } from '../../utils/touchGestures.ts';
 
@@ -621,7 +622,6 @@ function renderConversationsList(conversations: ReturnType<typeof state.getConve
                     'w-9 h-9 min-w-[36px] min-h-[36px] bg-transparent border-0 text-brand-subtleGray hover:text-brand-orange dark:hover:text-brand-orange inline-flex items-center justify-center transition cursor-pointer active:scale-90',
                   dropdownAlign: 'left',
                 })}
-                <i class="fa-solid fa-chevron-left text-xs text-brand-subtleGray group-hover:text-brand-orange transition"></i>
               </div>
             </div>
           `;
@@ -1665,6 +1665,7 @@ function renderChatMessagesListHtml(
           <div class="flex items-center gap-1 max-w-[92%] sm:max-w-[84%]">
             ${isUser ? `${menuTriggerBtnHtml}${bubbleInnerHtml}` : `${bubbleInnerHtml}${menuTriggerBtnHtml}`}
           </div>
+          ${renderMessageReactionsHtml(msg, isUser)}
         </div>
       `;
     })
@@ -1755,7 +1756,6 @@ function renderMediaPickerSheetHtml(): string {
         <div class="flex items-center justify-between gap-2 pb-1">
           <div>
             <h3 class="text-base font-black text-brand-dark dark:text-white font-baloo m-0">الوسائط والملفات</h3>
-            <p class="text-[11px] font-bold text-brand-subtleGray dark:text-[#A89F91] m-0">اختر ملفًا واحدًا أو عدة ملفات (حتى ${MAX_CHAT_BATCH_FILES} ملفات)</p>
           </div>
           <button
             id="close-media-picker-sheet-btn"
@@ -1767,7 +1767,7 @@ function renderMediaPickerSheetHtml(): string {
           </button>
         </div>
 
-        <div class="grid grid-cols-2 gap-2.5">
+        <div class="grid grid-cols-1 gap-2.5">
           <button
             id="pick-visual-media-btn"
             type="button"
@@ -1778,18 +1778,6 @@ function renderMediaPickerSheetHtml(): string {
             </div>
             <span class="text-xs font-black text-brand-dark dark:text-white font-baloo">صور وفيديوهات</span>
             <span class="text-[10px] font-bold text-brand-subtleGray dark:text-[#A89F91]">JPG • PNG • WEBP • MP4</span>
-          </button>
-
-          <button
-            id="pick-general-files-btn"
-            type="button"
-            class="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl bg-white dark:bg-[#1E1713] border-2 border-brand-peachBorder/80 dark:border-warm-darkBorder hover:border-brand-orange active:scale-95 transition cursor-pointer text-center"
-          >
-            <div class="w-12 h-12 rounded-2xl bg-brand-orange/15 text-brand-orange flex items-center justify-center text-xl">
-              <i class="fa-solid fa-folder-open"></i>
-            </div>
-            <span class="text-xs font-black text-brand-dark dark:text-white font-baloo">ملفات ومستندات</span>
-            <span class="text-[10px] font-bold text-brand-subtleGray dark:text-[#A89F91]">PDF • Office • صوت • ZIP</span>
           </button>
         </div>
       </div>
@@ -3194,6 +3182,18 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
     });
   });
 
+  // Reaction pill click -> toggle reaction
+  scope.querySelectorAll<HTMLButtonElement>('[data-react-emoji]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const msgId = btn.getAttribute('data-react-msg-id');
+      const emoji = btn.getAttribute('data-react-emoji');
+      if (msgId && emoji) {
+        void state.toggleMessageReaction(conv.id, msgId, emoji);
+      }
+    });
+  });
+
   // Retry failed message
   scope.querySelectorAll<HTMLButtonElement>('.chat-retry-msg-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -3278,6 +3278,24 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
       if (!msgId) return;
       const rect = btn.getBoundingClientRect();
       triggerMenuForMessageId(msgId, rect.left + rect.width / 2, rect.bottom + 4);
+    });
+  });
+
+  // Long-press on message rows opens the context menu (WhatsApp-style)
+  scope.querySelectorAll<HTMLElement>('#chat-messages-list > [data-msg-id]').forEach((row) => {
+    const msgId = row.getAttribute('data-msg-id');
+    if (!msgId) return;
+    const targetMsg = conv.messages.find((m) => m.id === msgId);
+    if (!targetMsg || targetMsg.senderId === 'system' || targetMsg.deletedAt) return;
+
+    attachContextMenu(row, () => {
+      const btn = row.querySelector<HTMLButtonElement>('.chat-msg-menu-trigger');
+      if (btn) {
+        const rect = btn.getBoundingClientRect();
+        triggerMenuForMessageId(msgId, rect.left + rect.width / 2, rect.bottom + 4);
+      } else {
+        triggerMenuForMessageId(msgId);
+      }
     });
   });
 
@@ -3460,6 +3478,53 @@ function attachChatMessagesEvents(scope: ParentNode, conv: Conversation): void {
   });
 }
 
+function renderMessageReactionsHtml(msg: ChatMessage, isUser: boolean): string {
+  if (!msg.reactions || msg.reactions.length === 0) return '';
+
+  // Group reactions by emoji
+  const grouped = new Map<string, { count: number; users: string[] }>();
+  for (const r of msg.reactions) {
+    const existing = grouped.get(r.emoji);
+    if (existing) {
+      existing.count++;
+      existing.users.push(r.userName || 'Meow');
+    } else {
+      grouped.set(r.emoji, { count: 1, users: [r.userName || 'Meow'] });
+    }
+  }
+
+  const reactionPills = Array.from(grouped.entries())
+    .map(([emoji, data]) => {
+      const title = data.users.join('، ');
+      const isOwn = msg.reactions?.some(
+        (r) => r.emoji === emoji && r.userId === (state.getSupabaseAuthUserId() || state.getUser().id)
+      );
+      return `
+        <button
+          type="button"
+          class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-xs border transition cursor-pointer ${
+            isOwn
+              ? 'bg-brand-orange/15 border-brand-orange text-brand-orange'
+              : 'bg-white dark:bg-[#1E1713] border-brand-peachBorder dark:border-warm-darkBorder text-brand-dark dark:text-white'
+          }"
+          data-react-emoji="${escapeAttr(emoji)}"
+          data-react-msg-id="${escapeAttr(msg.id)}"
+          title="${escapeAttr(title)}"
+        >
+          <span>${emoji}</span>
+          ${data.count > 1 ? `<span class="text-[10px] font-bold">${data.count}</span>` : ''}
+        </button>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="flex flex-wrap gap-1 mt-1 ${isUser ? 'justify-end' : 'justify-start'}" data-msg-reactions="${escapeAttr(msg.id)}">
+      ${reactionPills}
+    </div>
+  `;
+}
+
 function renderMessageContextMenuHtml(): string {
   if (!contextMenuState) return '';
   const { canReply, canEdit, canCopy, canDelete, canReport, confirmDelete, x, y } = contextMenuState;
@@ -3479,8 +3544,25 @@ function renderMessageContextMenuHtml(): string {
       role="menu"
       dir="rtl"
       style="left:${Math.round(clampedLeft)}px;top:${Math.round(clampedTop)}px;width:${menuW}px;"
-      class="fixed z-[86] rounded-2xl bg-white/98 dark:bg-[#27201B]/98 border border-brand-peachBorder dark:border-warm-darkBorder shadow-xl p-1.5 flex flex-col gap-0.5 animate-fade-in"
+      class="fixed z-[86] rounded-2xl bg-white/98 dark:bg-[#27201B]/98 border border-brand-peachBorder dark:border-warm-darkBorder shadow-xl p-1.5 flex flex-col gap-0.5 animate-fade-in meow-motion-origin-menu"
     >
+      ${
+        !confirmDelete
+          ? `
+            <div class="flex items-center justify-center gap-1 px-1 py-1.5 mb-0.5" data-context-reactions>
+              <button type="button" data-context-action="react" data-emoji="😂" class="w-8 h-8 rounded-full hover:bg-brand-orange/10 text-lg flex items-center justify-center transition cursor-pointer active:scale-95">😂</button>
+              <button type="button" data-context-action="react" data-emoji="🧡" class="w-8 h-8 rounded-full hover:bg-brand-orange/10 text-lg flex items-center justify-center transition cursor-pointer active:scale-95 meow-motion-liquid-heart">🧡</button>
+              <button type="button" data-context-action="react" data-emoji="😹" class="w-8 h-8 rounded-full hover:bg-brand-orange/10 text-lg flex items-center justify-center transition cursor-pointer active:scale-95">😹</button>
+              <button type="button" data-context-action="react" data-emoji="😿" class="w-8 h-8 rounded-full hover:bg-brand-orange/10 text-lg flex items-center justify-center transition cursor-pointer active:scale-95">😿</button>
+              <button type="button" data-context-action="react" data-emoji="🙀" class="w-8 h-8 rounded-full hover:bg-brand-orange/10 text-lg flex items-center justify-center transition cursor-pointer active:scale-95">🙀</button>
+              <button type="button" data-context-action="react-more" class="w-8 h-8 rounded-full bg-black/5 dark:bg-white/10 text-brand-dark dark:text-white text-xs flex items-center justify-center transition cursor-pointer active:scale-95 hover:bg-brand-orange/10">
+                <i class="fa-solid fa-plus text-brand-orange text-xs"></i>
+              </button>
+            </div>
+            <div class="h-px bg-brand-peachBorder/60 dark:bg-warm-darkBorder mx-2 my-0.5"></div>
+          `
+          : ''
+      }
       ${
         confirmDelete
           ? `
@@ -3590,6 +3672,70 @@ function dismissMessageContextMenu(): void {
   }
   const slot = document.getElementById('chat-msg-context-slot');
   if (slot) slot.innerHTML = '';
+}
+
+function openEmojiPicker(conv: Conversation, msgId: string): void {
+  const emojis = [
+    '😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂', '🙂', '🙃',
+    '😉', '😊', '😇', '🥰', '😍', '🤩', '😘', '😗', '😚', '😙',
+    '😋', '😛', '😜', '🤪', '😝', '🤑', '🤗', '🤭', '🤫', '🤔',
+    '🤐', '🤨', '😐', '😑', '😶', '😏', '😒', '🙄', '😬', '🤥',
+    '😌', '😔', '😪', '🤤', '😴', '😷', '🤒', '🤕', '🤢', '🤮',
+    '🤧', '🥵', '🥶', '🥴', '😵', '🤯', '🤠', '🥳', '😎', '🤓',
+    '🧐', '😕', '😟', '🙁', '☹️', '😮', '😯', '😲', '😳', '🥺',
+    '😦', '😧', '😨', '😰', '😥', '😢', '😭', '😱', '😖', '😣',
+    '😞', '😓', '😩', '😫', '😤', '😡', '😠', '🤬', '😈', '👿',
+    '💀', '☠️', '💩', '🤡', '👹', '👺', '👻', '👽', '👾', '🤖',
+    '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔',
+    '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '☮️',
+    '✝️', '☪️', '🕉️', '☸️', '✡️', '🔯', '🕎', '☯️', '☦️', '🛐',
+    '⛎', '♈', '♉', '♊', '♋', '♌', '♍', '♎', '♏', '♐',
+    '♑', '♒', '♓', '🆔', '⚛️', '🉑', '☢️', '☣️', '   mobility', '  ',
+    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
+    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
+    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
+    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
+    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
+    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
+    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
+    '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ', '  ',
+  ];
+
+  // Remove duplicates
+  const uniqueEmojis = [...new Set(emojis)].slice(0, 100);
+
+  const overlay = document.createElement('div');
+  overlay.id = 'chat-emoji-picker-overlay';
+  overlay.className = 'fixed inset-0 z-[95] bg-black/40 flex items-end justify-center animate-fade-in';
+  overlay.innerHTML = `
+    <div class="bg-white dark:bg-[#27201B] w-full max-w-md rounded-t-[30px] border-t-2 border-x-2 border-brand-peachBorder dark:border-warm-darkBorder p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl max-h-[50dvh] overflow-y-auto" dir="rtl">
+      <div class="w-10 h-1 rounded-full bg-brand-peachBorder/80 dark:bg-warm-darkBorder mx-auto mb-3"></div>
+      <div class="grid grid-cols-8 gap-2 text-2xl">
+        ${uniqueEmojis.map((e) => `<button type="button" data-emoji="${escapeAttr(e)}" class="w-9 h-9 rounded-xl hover:bg-brand-orange/10 flex items-center justify-center transition cursor-pointer active:scale-95">${e}</button>`).join('')}
+      </div>
+    </div>
+  `;
+
+  // Close on backdrop click
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      overlay.remove();
+    }
+  });
+
+  // Handle emoji selection
+  overlay.querySelectorAll<HTMLButtonElement>('button[data-emoji]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const emoji = btn.getAttribute('data-emoji');
+      if (emoji && msgId) {
+        void state.toggleMessageReaction(conv.id, msgId, emoji);
+      }
+      overlay.remove();
+    });
+  });
+
+  document.body.appendChild(overlay);
 }
 
 function openMessageContextMenu(
@@ -3710,6 +3856,17 @@ function updateMessageContextMenuInPlace(conv: Conversation): void {
             reportedMessageId: targetMsg.id,
           });
         }
+      } else if (action === 'react') {
+        const emoji = btn.getAttribute('data-emoji');
+        dismissMessageContextMenu();
+        if (emoji && targetMsg && !targetMsg.deletedAt) {
+          void state.toggleMessageReaction(conv.id, targetMsg.id, emoji);
+        }
+      } else if (action === 'react-more') {
+        const msgId = currentState.msgId;
+        dismissMessageContextMenu();
+        // Open a simple emoji picker overlay
+        openEmojiPicker(conv, msgId);
       }
     });
   });

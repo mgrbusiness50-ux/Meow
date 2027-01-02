@@ -667,7 +667,8 @@ describe('Meow 12-Item Targeted Updates Suite', () => {
     const msgRow = document.querySelector<HTMLElement>('#chat-messages-list [data-msg-id="msg-own-1"]')!;
     msgRow.dispatchEvent(makeTouchEvent('touchstart', 180, 200));
     await vi.advanceTimersByTimeAsync(520);
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    expect(document.getElementById('chat-msg-context-menu')).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     msgRow.dispatchEvent(makeTouchEvent('touchend', 180, 200));
 
     // Chevron trigger opens menu and Escape dismisses it

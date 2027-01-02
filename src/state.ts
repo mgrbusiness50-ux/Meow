@@ -5389,6 +5389,10 @@ class AppStateManager {
     return this.user;
   }
 
+  public getSupabaseAuthUserId(): string | null {
+    return this.supabaseAuthUserId;
+  }
+
   public getUserPets(): Pet[] {
     return this.userPets;
   }
@@ -10322,6 +10326,60 @@ class AppStateManager {
     }
     this.notify();
     return { success: true };
+  }
+
+  public async toggleMessageReaction(conversationId: string, messageId: string, emoji: string): Promise<void> {
+    const conv = this.conversations.find((c) => c.id === conversationId);
+    const msg = conv?.messages.find((m) => m.id === messageId);
+    if (!conv || !msg || msg.deletedAt) return;
+
+    if (!msg.reactions) {
+      msg.reactions = [];
+    }
+
+    const userId = this.supabaseAuthUserId || this.user.id;
+    const userName = this.user.name || 'Meow';
+
+    // Check if the user already reacted with this emoji
+    const existingReaction = msg.reactions.find(
+      (r) => r.userId === userId
+    );
+
+    const wasRemoved = existingReaction?.emoji === emoji;
+
+    if (wasRemoved) {
+      // Remove the reaction if the user clicked the same emoji
+      msg.reactions = msg.reactions.filter((r) => r.userId !== userId);
+    } else {
+      // Remove any existing reaction from this user
+      msg.reactions = msg.reactions.filter((r) => r.userId !== userId);
+      // Add the new reaction
+      msg.reactions.push({ emoji, userId, userName });
+    }
+
+    // Sync to Supabase if online
+    if (this.canSyncToSupabase()) {
+      try {
+        if (wasRemoved) {
+          // Delete reaction from Supabase
+          const client = (await import('./services/supabaseClient.ts')).getSupabaseClient();
+          if (client) {
+            await client
+              .from('message_reactions')
+              .delete()
+              .eq('message_id', messageId)
+              .eq('user_id', userId);
+          }
+        } else {
+          const { reactMessageInSupabase } = await import('./services/supabaseChatService.ts');
+          await reactMessageInSupabase(messageId, userId, emoji);
+        }
+      } catch (err) {
+        console.warn('[Meow] Failed to sync reaction to Supabase:', err);
+      }
+      this.persistOfflineSnapshotForCurrentUser();
+    }
+    this.notify();
   }
 
   public async ensureMessageMediaUrl(

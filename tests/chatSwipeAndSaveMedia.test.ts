@@ -226,7 +226,8 @@ describe('Chat Save Image to Gallery, Context Menu Restriction, RTL Swipe-to-Rep
     expect(document.getElementById('chat-msg-context-menu')).toBeNull();
     textRow.dispatchEvent(makeTouchEvent('touchstart', 120, 200));
     await vi.advanceTimersByTimeAsync(600);
-    expect(document.getElementById('chat-msg-context-menu')).toBeNull();
+    expect(document.getElementById('chat-msg-context-menu')).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     textRow.dispatchEvent(makeTouchEvent('touchend', 120, 200));
 
     // Chevron arrow opens menu with Reply and Report
