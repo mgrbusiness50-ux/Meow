@@ -2408,6 +2408,7 @@ export function updateRealtimeAuthToken(accessToken?: string | null): void {
 export interface SupabaseRealtimeHandlers {
   conversationIds?: string[];
   onMessageEvent?: (eventType: 'INSERT' | 'UPDATE', row: DbMessageRow) => void;
+  onMessageReactionEvent?: (messageId: string) => void;
   onConversationEvent?: (eventType: string) => void;
   onConversationUserStateEvent?: (row: DbConversationUserStateRow) => void;
   onContactRequestEvent?: () => void;
@@ -2503,6 +2504,22 @@ export function subscribeToSupabaseWorkspaceRealtime(
       const baseTopic = `meow_workspace_${userId}_${realtimeChannelCounter}`;
       const primaryChannel = client
         .channel(baseTopic)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'message_reactions' },
+          (payload) => {
+            const row = (payload as unknown as {
+              new?: { message_id?: string };
+              old?: { message_id?: string };
+            });
+            const messageId = row.new?.message_id || row.old?.message_id;
+            if (messageId && handlers?.onMessageReactionEvent) {
+              handlers.onMessageReactionEvent(messageId);
+            } else {
+              triggerRefresh();
+            }
+          }
+        )
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'contact_requests', filter: `receiver_id=eq.${userId}` },
