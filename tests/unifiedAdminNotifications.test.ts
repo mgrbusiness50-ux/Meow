@@ -798,4 +798,179 @@ describe('Meow Unified Admin Email Notifications System', () => {
     // Traversal path `../etc/passwd` was blocked before calling Supabase Storage
     expect(signedUrlPaths).toEqual([]);
   });
+
+  it('6. Support ticket category uses support_categories.label_ar instead of legacy name_ar in admin email', async () => {
+    const CATEGORY_ID = '88888888-8888-4888-8888-888888888888';
+    const CATEGORY_SUPPORT_ID = '99999999-9999-4999-8999-999999999999';
+    const requestedCategoryColumns: string[] = [];
+    const brevoPayloads: Array<{ subject?: string; htmlContent?: string; to?: Array<{ email?: string }> }> = [];
+
+    const supportRow = {
+      id: CATEGORY_SUPPORT_ID,
+      user_id: REPORTER_UID,
+      category_id: CATEGORY_ID,
+      sender_name: 'أحمد علي',
+      reply_email: 'ahmed@example.com',
+      sender_phone: '01012345678',
+      subject: 'مشكلة في الإشعارات',
+      message: 'الإشعارات لا تصل.',
+      attachment_bucket: null,
+      attachment_path: null,
+      status: 'new',
+      priority: 'normal',
+      email_status: 'pending',
+      email_notified_at: null,
+      email_attempt_count: 0,
+      email_last_error: null,
+      created_at: '2026-12-04T10:00:00.000Z',
+    };
+    let outboxRow: Record<string, unknown> | null = null;
+
+    (globalThis as { Deno?: unknown }).Deno = {
+      env: {
+        get: (key: string) => {
+          const map: Record<string, string> = {
+            SUPABASE_URL: 'https://proj.supabase.co',
+            SUPABASE_ANON_KEY: 'anon-key',
+            SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+            EMAIL_PROVIDER: 'brevo',
+            BREVO_API_KEY: 'xkeysib-test-key',
+            EMAIL_FROM: 'Meow <noreply@meow.app>',
+          };
+          return map[key];
+        },
+      },
+      serve: vi.fn(),
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url) !== 'https://api.brevo.com/v3/smtp/email') {
+        throw new Error(`Unexpected fetch URL: ${String(url)}`);
+      }
+      brevoPayloads.push(JSON.parse(String(init?.body || '{}')));
+      return new Response(JSON.stringify({ messageId: 'brevo-msg-label' }), { status: 201 });
+    });
+
+    vi.doMock('npm:@supabase/supabase-js@2.49.1', () => ({
+      createClient: (_url: string, key: string) => {
+        if (key === 'anon-key') {
+          return {
+            auth: {
+              getUser: async () => ({
+                data: {
+                  user: {
+                    id: REPORTER_UID,
+                    email: 'ahmed@example.com',
+                    user_metadata: { full_name: 'أحمد علي' },
+                  },
+                },
+                error: null,
+              }),
+            },
+          };
+        }
+
+        return {
+          rpc: async (fn: string, args: Record<string, unknown>) => {
+            if (fn === 'enqueue_email_outbox') {
+              if (!outboxRow) {
+                outboxRow = {
+                  id: 'outbox-label-1',
+                  idempotency_key: args.p_idempotency_key,
+                  status: 'pending',
+                  attempt_count: 0,
+                  updated_at: new Date().toISOString(),
+                };
+              }
+              return { data: outboxRow.id, error: null };
+            }
+            return { data: null, error: null };
+          },
+          from: (table: string) => ({
+            select: (cols: string, opts?: { count?: string; head?: boolean }) => {
+              if (opts?.head) {
+                const countChain = {
+                  eq: () => countChain,
+                  gte: async () => ({ count: 0, error: null }),
+                };
+                return countChain;
+              }
+              if (table === 'support_categories') {
+                requestedCategoryColumns.push(cols);
+              }
+              return {
+                eq: (_col: string, val: string) => ({
+                  maybeSingle: async () => {
+                    if (table === 'support_messages') {
+                      return { data: val === CATEGORY_SUPPORT_ID ? { ...supportRow } : null, error: null };
+                    }
+                    if (table === 'support_categories') {
+                      return {
+                        data: {
+                          code: 'technical',
+                          label_ar: 'تصنيف صحيح من label_ar',
+                          name_ar: 'تصنيف خاطئ من name_ar',
+                        },
+                        error: null,
+                      };
+                    }
+                    if (table === 'email_delivery_outbox' && outboxRow && val === outboxRow.idempotency_key) {
+                      return { data: { ...outboxRow }, error: null };
+                    }
+                    return { data: null, error: null };
+                  },
+                }),
+              };
+            },
+            update: (payload: Record<string, unknown>) => {
+              const chain: Record<string, any> = {
+                eq: (_col: string, _val: unknown) => {
+                  if (table === 'email_delivery_outbox' && outboxRow && payload.status !== 'processing') {
+                    Object.assign(outboxRow, payload);
+                  }
+                  return Object.assign(Promise.resolve({ error: null }), chain);
+                },
+                or: () => chain,
+                select: async () => {
+                  if (table === 'email_delivery_outbox' && outboxRow && outboxRow.status === 'pending') {
+                    outboxRow.status = 'processing';
+                    outboxRow.updated_at = payload.updated_at;
+                    return { data: [{ id: outboxRow.id }], error: null };
+                  }
+                  return { data: [], error: null };
+                },
+              };
+              return chain;
+            },
+          }),
+        };
+      },
+    }));
+
+    const { handleAdminNotificationRequest } = await import(
+      '../supabase/functions/send-support-email/index.ts'
+    );
+
+    const res = await handleAdminNotificationRequest(
+      new Request('https://edge.local/send-support-email', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer user-jwt',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ kind: 'support', supportMessageId: CATEGORY_SUPPORT_ID }),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    expect(requestedCategoryColumns.length).toBeGreaterThan(0);
+    expect(requestedCategoryColumns.every((cols) => cols.includes('label_ar'))).toBe(true);
+    expect(requestedCategoryColumns.some((cols) => /\bname_ar\b/.test(cols))).toBe(false);
+    expect(brevoPayloads).toHaveLength(1);
+    expect(brevoPayloads[0].to).toEqual([{ email: 'mgrbusiness50@gmail.com' }]);
+    expect(brevoPayloads[0].subject).toContain('تصنيف صحيح من label_ar');
+    expect(brevoPayloads[0].subject).not.toContain('تصنيف خاطئ من name_ar');
+    expect(brevoPayloads[0].htmlContent).toContain('تصنيف صحيح من label_ar');
+    expect(brevoPayloads[0].htmlContent).not.toContain('تصنيف خاطئ من name_ar');
+  });
 });

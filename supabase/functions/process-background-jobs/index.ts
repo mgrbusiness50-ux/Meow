@@ -12,6 +12,8 @@
 // - Accepts ONLY service_role Bearer token OR valid x-worker-secret header.
 // - Rejects all browser/user JWT requests (401).
 // - Zero secrets or user PII returned in JSON response.
+// - Run summary and sanitized warnings are logged for Supabase Function logs.
+// - Canonical Webhook/Cron setup and failure classification: supabase/admin/PUSH_OUTBOX_OPERATIONS.md
 // ============================================================================
 
 import { createClient } from 'npm:@supabase/supabase-js@2.49.1';
@@ -92,6 +94,40 @@ async function defaultDispatchPushRow(
   }
 }
 
+function logWorkerRun(summary: {
+  pushRequeued: number;
+  pushDispatched: number;
+  pushDispatchFailed: number;
+  pushPruned: number;
+  storageRequeued: number;
+  storageDeleted: number;
+  storageFailed: number;
+  pendingSupportEmails: number;
+  pendingReportEmails: number;
+  pendingEmailOutbox: number;
+  warnings: string[];
+}): void {
+  const payload = JSON.stringify({
+    pushRequeued: summary.pushRequeued,
+    pushDispatched: summary.pushDispatched,
+    pushDispatchFailed: summary.pushDispatchFailed,
+    pushPruned: summary.pushPruned,
+    storageRequeued: summary.storageRequeued,
+    storageDeleted: summary.storageDeleted,
+    storageFailed: summary.storageFailed,
+    pendingSupportEmails: summary.pendingSupportEmails,
+    pendingReportEmails: summary.pendingReportEmails,
+    pendingEmailOutbox: summary.pendingEmailOutbox,
+    warningCount: summary.warnings.length,
+    warnings: summary.warnings,
+  });
+  if (summary.warnings.length > 0) {
+    console.warn(`[process-background-jobs] completed with warnings ${payload}`);
+  } else {
+    console.info(`[process-background-jobs] completed ${payload}`);
+  }
+}
+
 export async function handleBackgroundJobsRequest(
   req: Request,
   deps: BackgroundJobsDeps = {}
@@ -105,6 +141,7 @@ export async function handleBackgroundJobsRequest(
   const workerSecret = getRuntimeEnv('BACKGROUND_JOBS_SECRET');
 
   if (!supabaseUrl || !serviceRoleKey) {
+    console.error('[process-background-jobs] missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
     return jsonResponse({ error: 'Worker environment is not configured' }, 503);
   }
 
@@ -119,6 +156,11 @@ export async function handleBackgroundJobsRequest(
     Boolean(workerSecret) && constantTimeEqual(providedSecret, workerSecret);
 
   if (!hasValidServiceRole && !hasValidWorkerSecret) {
+    console.warn(
+      `[process-background-jobs] unauthorized caller ${JSON.stringify({
+        workerSecretConfigured: Boolean(workerSecret),
+      })}`
+    );
     return jsonResponse({ error: 'Unauthorized background worker caller' }, 401);
   }
 
@@ -284,6 +326,7 @@ export async function handleBackgroundJobsRequest(
     // Non-fatal read-only check
   }
 
+  logWorkerRun(summary);
   return jsonResponse(summary, 200);
 }
 

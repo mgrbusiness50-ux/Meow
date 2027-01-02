@@ -442,10 +442,11 @@ REVOKE ALL ON FUNCTION public.prune_completed_push_outbox(integer) FROM authenti
 GRANT EXECUTE ON FUNCTION public.prune_completed_push_outbox(integer) TO service_role;
 
 -- Optional Manual Scheduling Note (DO NOT auto-enable):
--- Configure a Supabase Database Webhook on public.push_notification_outbox for INSERT events
--- (NOT unguarded UPDATE events; send-push-notification ignores non-pending UPDATE payloads
--- and enforces next_retry_at + max_attempts). If pg_cron + pg_net are enabled manually,
--- a worker may call requeue_retryable_push_outbox(50, 120) and dispatch returned rows directly.
+-- Configure a Supabase Database Webhook on public.push_notification_outbox for INSERT + UPDATE events
+-- (send-push-notification ignores non-pending UPDATE payloads and enforces next_retry_at + max_attempts;
+-- UPDATE is required so rows requeued back to pending are dispatched). If pg_cron + pg_net are enabled
+-- manually, a worker may call requeue_retryable_push_outbox(25, 120) and dispatch returned rows directly.
+-- Canonical setup: supabase/admin/PUSH_OUTBOX_OPERATIONS.md
 
 -- ----------------------------------------------------------------------------
 -- 5. Admin Search Indexes (Exception-Guarded pg_trgm + Standard B-tree)

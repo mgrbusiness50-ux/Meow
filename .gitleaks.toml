@@ -28,3 +28,16 @@ paths = [
   '''^tests/meowComprehensiveFixes\.test\.ts$''',
   '''^tests/rebuildHardening\.test\.ts$''',
 ]
+
+# Guard against real provider credentials that local setup files may contain.
+[[rules]]
+id = "meow-brevo-api-key"
+description = "Brevo API key (xkeysib-...)"
+regex = '''xkeysib-[A-Za-z0-9_-]{16,}'''
+keywords = ["xkeysib-"]
+
+[[rules]]
+id = "meow-google-service-account-json"
+description = "Google service account key JSON"
+regex = '''"type"\s*:\s*"service_account"'''
+keywords = ["service_account"]

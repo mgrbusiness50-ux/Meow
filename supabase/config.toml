@@ -13,6 +13,9 @@ verify_jwt = true
 [functions.delete-account]
 verify_jwt = true
 
+[functions.admin-reply-support]
+verify_jwt = true
+
 # Invoked by Supabase Database Webhook using x-webhook-secret (or service_role Bearer).
 # The function itself enforces constant-time verification and rejects user JWTs with 401.
 [functions.send-push-notification]

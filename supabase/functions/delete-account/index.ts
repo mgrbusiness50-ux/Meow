@@ -204,19 +204,20 @@ export async function handleDeleteAccountRequest(
       last_sent_at?: string;
     } | null;
 
-    const lastSentMs = typedExistingOtp?.last_sent_at
-      ? Date.parse(String(typedExistingOtp.last_sent_at))
-      : Number.NaN;
+    const cooldownRetrySeconds = (lastSentAt?: string): number | null => {
+      const lastSentMs = lastSentAt ? Date.parse(String(lastSentAt)) : Number.NaN;
+      if (Number.isNaN(lastSentMs)) return null;
+      const remainingMs = OTP_COOLDOWN_MS - (nowMs - lastSentMs);
+      if (remainingMs <= 0) return null;
+      return Math.max(1, Math.ceil(remainingMs / 1000));
+    };
 
-    if (!Number.isNaN(lastSentMs) && nowMs - lastSentMs < OTP_COOLDOWN_MS) {
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.ceil((OTP_COOLDOWN_MS - (nowMs - lastSentMs)) / 1000)
-      );
+    const initialRetrySeconds = cooldownRetrySeconds(typedExistingOtp?.last_sent_at);
+    if (initialRetrySeconds !== null) {
       return jsonResponse(
         {
-          error: `برجاء الانتظار ${retryAfterSeconds} ثانية قبل طلب رمز جديد.`,
-          retryAfterSeconds,
+          error: `برجاء الانتظار ${initialRetrySeconds} ثانية قبل طلب رمز جديد.`,
+          retryAfterSeconds: initialRetrySeconds,
         },
         429,
         req
@@ -226,22 +227,72 @@ export async function handleDeleteAccountRequest(
     const otpCode = (deps.generateOtp ?? generateSixDigitOtp)();
     const otpHash = await hashOtp(otpCode, user.id, otpPepper);
     const expiresAtIso = new Date(nowMs + OTP_TTL_MS).toISOString();
+    const reservation = {
+      otp_hash: otpHash,
+      attempts: 0,
+      expires_at: expiresAtIso,
+      last_sent_at: nowIso,
+    };
 
-    const { error: upsertOtpErr } = await adminClient.from('account_deletion_otps').upsert(
-      {
+    // Reserve the cooldown slot atomically BEFORE sending the email.
+    // - Existing row: conditional UPDATE on last_sent_at (or otp_hash fallback) so two
+    //   concurrent requests cannot both pass the cooldown.
+    // - No row: INSERT relying on the user_id primary key to reject a concurrent loser.
+    // Rows are never deleted on expiry, lockout, consumption, or failed send, so the
+    // 45s resend cooldown cannot be reset by removing the OTP record.
+    let cooldownConflict = false;
+    if (typedExistingOtp) {
+      const filterCol = typedExistingOtp.last_sent_at ? 'last_sent_at' : 'otp_hash';
+      const filterVal = typedExistingOtp.last_sent_at ?? typedExistingOtp.otp_hash ?? '';
+      const { data: updatedRows, error: reserveErr } = await adminClient
+        .from('account_deletion_otps')
+        .update(reservation)
+        .eq('user_id', user.id)
+        .eq(filterCol, filterVal)
+        .select('user_id');
+      if (reserveErr) {
+        return jsonResponse(
+          { error: 'تعذر تجهيز رمز التأكيد؛ تحقق من تطبيق مخطط P4 في قاعدة البيانات.' },
+          503,
+          req
+        );
+      }
+      cooldownConflict = !Array.isArray(updatedRows) || updatedRows.length !== 1;
+    } else {
+      const { error: insertErr } = await adminClient.from('account_deletion_otps').insert({
         user_id: user.id,
-        otp_hash: otpHash,
-        attempts: 0,
-        expires_at: expiresAtIso,
-        last_sent_at: nowIso,
-      },
-      { onConflict: 'user_id' }
-    );
+        ...reservation,
+      });
+      if (insertErr) {
+        const errCode = (insertErr as { code?: string }).code;
+        if (errCode === '23505') {
+          cooldownConflict = true;
+        } else {
+          return jsonResponse(
+            { error: 'تعذر تجهيز رمز التأكيد؛ تحقق من تطبيق مخطط P4 في قاعدة البيانات.' },
+            503,
+            req
+          );
+        }
+      }
+    }
 
-    if (upsertOtpErr) {
+    if (cooldownConflict) {
+      const { data: latestOtp } = await adminClient
+        .from('account_deletion_otps')
+        .select('last_sent_at')
+        .eq('user_id', user.id)
+        .maybeSingle();
+      const retryAfterSeconds =
+        cooldownRetrySeconds(
+          (latestOtp as { last_sent_at?: string } | null)?.last_sent_at
+        ) ?? 1;
       return jsonResponse(
-        { error: 'تعذر تجهيز رمز التأكيد؛ تحقق من تطبيق مخطط P4 في قاعدة البيانات.' },
-        503,
+        {
+          error: `برجاء الانتظار ${retryAfterSeconds} ثانية قبل طلب رمز جديد.`,
+          retryAfterSeconds,
+        },
+        429,
         req
       );
     }
@@ -292,19 +343,20 @@ export async function handleDeleteAccountRequest(
           typedExistingOtp?.expires_at &&
           typedExistingOtp?.last_sent_at
         ) {
-          await adminClient.from('account_deletion_otps').upsert(
-            {
-              user_id: user.id,
+          await adminClient
+            .from('account_deletion_otps')
+            .update({
               otp_hash: typedExistingOtp.otp_hash,
               attempts: typedExistingOtp.attempts ?? 0,
               expires_at: typedExistingOtp.expires_at,
               last_sent_at: typedExistingOtp.last_sent_at,
-            },
-            { onConflict: 'user_id' }
-          );
-        } else {
-          await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
+            })
+            .eq('user_id', user.id)
+            .eq('otp_hash', otpHash)
+            .eq('last_sent_at', nowIso);
         }
+        // If there was no previous row, keep the new reservation row instead of
+        // deleting it, so a failed send cannot reset the resend cooldown.
       } catch {
         // Non-fatal rollback error
       }
@@ -359,12 +411,12 @@ export async function handleDeleteAccountRequest(
   };
 
   if (Date.parse(typedOtpRow.expires_at) < nowMs) {
-    await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
+    // Keep the row: last_sent_at must stay so the 45s resend cooldown survives expiry.
     return jsonResponse({ error: 'انتهت صلاحية رمز التأكيد. اطلب رمزًا جديدًا.' }, 400, req);
   }
 
   if (typedOtpRow.attempts >= MAX_OTP_ATTEMPTS) {
-    await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
+    // Keep the row: last_sent_at must stay so the 45s resend cooldown survives lockout.
     return jsonResponse(
       { error: 'تم استنفاد عدد المحاولات المسموح. اطلب رمز تأكيد جديدًا.' },
       429,
@@ -377,11 +429,8 @@ export async function handleDeleteAccountRequest(
     const attemptUpdateWithCompare = async (
       observedAttempts: number
     ): Promise<'locked' | 'updated' | 'raced' | 'legacy'> => {
-      const nextAttempts = observedAttempts + 1;
-      if (nextAttempts >= MAX_OTP_ATTEMPTS) {
-        await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
-        return 'locked';
-      }
+      const nextAttempts = Math.min(observedAttempts + 1, MAX_OTP_ATTEMPTS);
+      const becomesLocked = nextAttempts >= MAX_OTP_ATTEMPTS;
 
       const eqAttempts = adminClient
         .from('account_deletion_otps')
@@ -394,7 +443,7 @@ export async function handleDeleteAccountRequest(
 
       if (typeof eqAttempts?.eq !== 'function') {
         await eqAttempts;
-        return 'legacy';
+        return becomesLocked ? 'locked' : 'legacy';
       }
 
       const chained = eqAttempts.eq('attempts', observedAttempts);
@@ -402,10 +451,10 @@ export async function handleDeleteAccountRequest(
         const { data: updatedRows, error: updateErr } = await chained.select('attempts');
         if (updateErr) return 'raced';
         if (!Array.isArray(updatedRows) || updatedRows.length === 0) return 'raced';
-        return 'updated';
+        return becomesLocked ? 'locked' : 'updated';
       }
       await chained;
-      return 'legacy';
+      return becomesLocked ? 'locked' : 'legacy';
     };
 
     let currentObserved = typedOtpRow.attempts;
@@ -421,7 +470,7 @@ export async function handleDeleteAccountRequest(
       }
       currentObserved = Number((latestOtpRow as { attempts?: number }).attempts ?? 0);
       if (currentObserved >= MAX_OTP_ATTEMPTS) {
-        await adminClient.from('account_deletion_otps').delete().eq('user_id', user.id);
+        // Keep the row so the resend cooldown is not reset by a lockout race.
         return jsonResponse(
           { error: 'تم استنفاد عدد المحاولات المسموح. اطلب رمز تأكيد جديدًا.' },
           429,
@@ -457,13 +506,16 @@ export async function handleDeleteAccountRequest(
     );
   }
 
-  // OTP verified -> consume it atomically BEFORE archiving so two concurrent confirm_delete
-  // requests with the same OTP cannot both pass (only one caller can delete the matching row).
+  // OTP verified -> disable it atomically BEFORE archiving so two concurrent confirm_delete
+  // requests with the same OTP cannot both pass. The row is NOT deleted: keeping
+  // last_sent_at preserves the 45s resend cooldown even if archiving later fails.
+  // attempts=MAX_OTP_ATTEMPTS and expires_at=now make the consumed OTP permanently unusable.
   const { data: consumedOtpRows, error: consumeOtpErr } = await adminClient
     .from('account_deletion_otps')
-    .delete()
+    .update({ attempts: MAX_OTP_ATTEMPTS, expires_at: new Date(nowMs).toISOString() })
     .eq('user_id', user.id)
     .eq('otp_hash', expectedHash)
+    .eq('attempts', typedOtpRow.attempts)
     .select('user_id');
 
   if (consumeOtpErr) {

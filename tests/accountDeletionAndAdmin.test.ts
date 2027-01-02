@@ -92,33 +92,48 @@ function makeFakeClients(options: {
       },
       update: (payload: Record<string, unknown>) => {
         const filters: Array<[string, unknown]> = [];
+        const applyUpdate = () => {
+          const matched = rows.filter((r) => filters.every(([col, val]) => r[col] === val));
+          if (table === 'account_deletion_otps') {
+            for (const row of matched) {
+              Object.assign(row, payload);
+              if (typeof payload.attempts === 'number') {
+                updatedOtpAttempts.push(payload.attempts);
+              }
+              if (typeof payload.otp_hash === 'string') {
+                upsertedOtps.push({ user_id: row.user_id, ...payload });
+              }
+            }
+          }
+          return matched;
+        };
         const updateQuery = {
           eq: (col: string, val: unknown) => {
             filters.push([col, val]);
             return updateQuery;
           },
-          select: async () => {
-            const matched = rows.filter((r) => filters.every(([col, val]) => r[col] === val));
-            if (table === 'account_deletion_otps' && typeof payload.attempts === 'number') {
-              for (const row of matched) {
-                updatedOtpAttempts.push(payload.attempts);
-                row.attempts = payload.attempts;
-              }
-            }
-            return { data: matched.map((r) => ({ user_id: r.user_id })), error: null };
-          },
+          select: async () => ({
+            data: applyUpdate().map((r) => ({ user_id: r.user_id })),
+            error: null,
+          }),
           then: (resolve: (v: unknown) => unknown) => {
-            if (table === 'account_deletion_otps' && typeof payload.attempts === 'number') {
-              const matched = rows.filter((r) => filters.every(([col, val]) => r[col] === val));
-              for (const row of matched) {
-                updatedOtpAttempts.push(payload.attempts);
-                row.attempts = payload.attempts;
-              }
-            }
+            applyUpdate();
             return Promise.resolve({ error: null }).then(resolve);
           },
         };
         return updateQuery;
+      },
+      insert: (payload: Record<string, unknown>) => {
+        if (table === 'account_deletion_otps') {
+          if (rows.some((r) => r.user_id === payload.user_id)) {
+            return Promise.resolve({
+              error: { code: '23505', message: 'duplicate key value violates unique constraint' },
+            });
+          }
+          rows.push({ ...payload });
+          upsertedOtps.push(payload);
+        }
+        return Promise.resolve({ error: null });
       },
       delete: () => {
         let deleteFiltered = filtered;
@@ -338,18 +353,20 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
       expect(resWrong.status).toBe(400);
       expect(wrongClients.updatedOtpAttempts).toEqual([3]);
 
-      // 2) 5th wrong OTP returns 429 and deletes OTP record
+      // 2) 5th wrong OTP returns 429, locks attempts at 5, and keeps the row (cooldown preserved)
+      const lockOtps: Array<Record<string, unknown>> = [
+        {
+          user_id: USER_ID,
+          otp_hash: storedHash,
+          attempts: 4,
+          expires_at: new Date(now + 120_000).toISOString(),
+          last_sent_at: new Date(now).toISOString(),
+        },
+      ];
       const lockClients = makeFakeClients({
         authUser: { id: USER_ID, email: 'owner@meow.app', email_confirmed_at: '2026-01-01T00:00:00.000Z' },
         profiles: [{ id: USER_ID, name: 'أحمد', deleted_at: null }],
-        otps: [
-          {
-            user_id: USER_ID,
-            otp_hash: storedHash,
-            attempts: 4,
-            expires_at: new Date(now + 120_000).toISOString(),
-          },
-        ],
+        otps: lockOtps,
       });
       const resLock = await handleDeleteAccountRequest(
         new Request('https://fn.test/delete-account', {
@@ -364,7 +381,9 @@ describe('OTP Account Deletion, Admin Moderation, Push & Media MIME Coverage', (
         }
       );
       expect(resLock.status).toBe(429);
-      expect(lockClients.deletedOtpUserIds).toContain(USER_ID);
+      expect(lockClients.deletedOtpUserIds).not.toContain(USER_ID);
+      expect(lockOtps).toHaveLength(1);
+      expect(lockOtps[0].attempts).toBe(5);
 
       // 3) Valid OTP invokes execute_user_account_archive + auth.admin.deleteUser
       const okClients = makeFakeClients({

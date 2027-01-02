@@ -77,7 +77,8 @@ $SqlFiles = @(
 $UserJwtFunctions = @(
   'admin-moderation',
   'send-support-email',
-  'delete-account'
+  'delete-account',
+  'admin-reply-support'
 )
 
 $SecretFunctions = @(
@@ -1052,10 +1053,10 @@ async function runAssertions(client) {
   for (const r of chk008Res.rows) chk008Map[r.conname] = String(r.def || '');
   const reportsChkOk = chk008Map.reports_attachment_chk &&
     chk008Map.reports_attachment_chk.includes('split_part') &&
-    chk008Map.reports_attachment_chk.includes('reporter_id::text');
+    /\(?reporter_id\)?::text/.test(chk008Map.reports_attachment_chk);
   const supportChkOk = chk008Map.support_attachment_chk &&
     chk008Map.support_attachment_chk.includes('split_part') &&
-    chk008Map.support_attachment_chk.includes('user_id::text');
+    /\(?user_id\)?::text/.test(chk008Map.support_attachment_chk);
   checkEq('008 reports_attachment_chk enforces reporter_id prefix', Boolean(reportsChkOk), true);
   checkEq('008 support_attachment_chk enforces user_id prefix', Boolean(supportChkOk), true);
 
@@ -1340,12 +1341,12 @@ async function inspectDatabaseState(client, inReadOnlyTx = false) {
   const reportsChk008Ok = Boolean(
     chk008Map.reports_attachment_chk &&
     chk008Map.reports_attachment_chk.includes('split_part') &&
-    chk008Map.reports_attachment_chk.includes('reporter_id::text')
+    /\(?reporter_id\)?::text/.test(chk008Map.reports_attachment_chk)
   );
   const supportChk008Ok = Boolean(
     chk008Map.support_attachment_chk &&
     chk008Map.support_attachment_chk.includes('split_part') &&
-    chk008Map.support_attachment_chk.includes('user_id::text')
+    /\(?user_id\)?::text/.test(chk008Map.support_attachment_chk)
   );
   const missingTriggers008 = [
     ['reports', 'trg_reports_attachment_ownership_guard'],
@@ -1995,8 +1996,8 @@ Write-Host '     EMAIL_PROVIDER=brevo | EMAIL_FROM | BREVO_API_KEY | ACCOUNT_DEL
 Write-Host '     FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_PROJECT_ID / CLIENT_EMAIL / PRIVATE_KEY)' -ForegroundColor Gray
 Write-Host '     PUSH_WEBHOOK_SECRET | BACKGROUND_JOBS_SECRET' -ForegroundColor Gray
 Write-Host '  2. Authentication -> Providers -> Google + Redirect URL: com.meow.app://auth-callback' -ForegroundColor White
-Write-Host '  3. Database -> Webhooks: public.push_notification_outbox (INSERT) -> send-push-notification (x-webhook-secret)' -ForegroundColor White
-Write-Host '  4. Cron (every 1-2 min): POST process-background-jobs (x-worker-secret)' -ForegroundColor White
+Write-Host '  3. Database -> Webhooks: public.push_notification_outbox (INSERT + UPDATE) -> send-push-notification (x-webhook-secret)' -ForegroundColor White
+Write-Host '  4. Cron (every 2 min, timeout 60000ms): POST process-background-jobs (x-worker-secret from Vault) - see supabase/admin/PUSH_OUTBOX_OPERATIONS.md' -ForegroundColor White
 Write-Host '  5. Seed your first super_admin in public.user_role_assignments.' -ForegroundColor White
 
 Write-Section 'Finished'

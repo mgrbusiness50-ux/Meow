@@ -179,17 +179,18 @@ SQL
 fi
 
 # ---------------------------------------------------------------------------
-# 5. Deploy all 5 Edge Functions (uses supabase/config.toml verify_jwt rules)
+# 5. Deploy all 6 Edge Functions (uses supabase/config.toml verify_jwt rules)
 # ---------------------------------------------------------------------------
 if [[ "$SKIP_FUNCTIONS" -eq 0 ]]; then
   echo ""
-  echo "=== Linking & deploying 5 Edge Functions to ${EXPECTED_REF} ==="
+  echo "=== Linking & deploying 6 Edge Functions to ${EXPECTED_REF} ==="
   (
     cd "$REPO_ROOT"
     supabase link --project-ref "${EXPECTED_REF}"
     supabase functions deploy admin-moderation --project-ref "${EXPECTED_REF}"
     supabase functions deploy send-support-email --project-ref "${EXPECTED_REF}"
     supabase functions deploy delete-account --project-ref "${EXPECTED_REF}"
+    supabase functions deploy admin-reply-support --project-ref "${EXPECTED_REF}"
     supabase functions deploy send-push-notification --no-verify-jwt --project-ref "${EXPECTED_REF}"
     supabase functions deploy process-background-jobs --no-verify-jwt --project-ref "${EXPECTED_REF}"
   )
@@ -221,6 +222,7 @@ check_status "Terms URL" HEAD "https://meow-website.mgrbusiness50.workers.dev/te
 check_status "Edge fn admin-moderation rejects anon" POST "${EXPECTED_URL}/functions/v1/admin-moderation" "401"
 check_status "Edge fn send-support-email rejects anon" POST "${EXPECTED_URL}/functions/v1/send-support-email" "401"
 check_status "Edge fn delete-account rejects anon" POST "${EXPECTED_URL}/functions/v1/delete-account" "401"
+check_status "Edge fn admin-reply-support rejects anon" POST "${EXPECTED_URL}/functions/v1/admin-reply-support" "401"
 check_status "Edge fn send-push-notification rejects anon" POST "${EXPECTED_URL}/functions/v1/send-push-notification" "401"
 check_status "Edge fn process-background-jobs rejects anon" POST "${EXPECTED_URL}/functions/v1/process-background-jobs" "401"
 
@@ -228,6 +230,6 @@ echo ""
 echo "=== Done! ==="
 echo "Remember to verify Secrets in Supabase Dashboard -> Edge Functions -> Secrets,"
 echo "configure the Database Webhook on public.push_notification_outbox (INSERT + UPDATE),"
-echo "(UPDATE is required so requeued failed rows set back to pending are dispatched; non-pending UPDATE echoes are ignored)," 
-echo "schedule Cron for process-background-jobs (also dispatches recovered rows as a fallback if webhook delivery is missed),"
-echo "and configure Google OAuth."
+echo "(UPDATE is required so requeued failed rows set back to pending are dispatched; non-pending UPDATE echoes are ignored),"
+echo "schedule Cron every 2 minutes (timeout 60000ms) for process-background-jobs with x-worker-secret from Vault,"
+echo "and configure Google OAuth. Canonical setup: supabase/admin/PUSH_OUTBOX_OPERATIONS.md"

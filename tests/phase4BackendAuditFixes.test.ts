@@ -57,7 +57,7 @@ describe('Phase 4 Backend & State Audit Fixes', () => {
     function makeOtpStoreClients(initialOtps: Array<Record<string, unknown>>) {
       const otps = initialOtps.map((o) => ({ ...o }));
       const buildQuery = (rows: Array<Record<string, unknown>>, table: string) => {
-        let filtered = [...rows];
+        let filtered = rows.map((r) => ({ ...r }));
         const query: Record<string, unknown> = {
           select: () => query,
           eq: (col: string, val: unknown) => {
@@ -69,6 +69,42 @@ describe('Phase 4 Backend & State Audit Fixes', () => {
             return query;
           },
           maybeSingle: async () => ({ data: filtered[0] ?? null, error: null }),
+          insert: async (payload: Record<string, unknown>) => {
+            if (table === 'account_deletion_otps') {
+              if (otps.some((o) => o.user_id === payload.user_id)) {
+                return { error: { code: '23505' } };
+              }
+              otps.push({ ...payload });
+            }
+            return { error: null };
+          },
+          update: (payload: Record<string, unknown>) => {
+            const filters: Array<[string, unknown]> = [];
+            const apply = () => {
+              if (table !== 'account_deletion_otps') return [];
+              const matched = otps.filter((row) =>
+                filters.every(([col, val]) => row[col] === val)
+              );
+              matched.forEach((row) => Object.assign(row, payload));
+              return matched;
+            };
+            const chain: Record<string, unknown> = {
+              eq: (col: string, val: unknown) => {
+                filters.push([col, val]);
+                return chain;
+              },
+              select: async () => ({ data: apply(), error: null }),
+              maybeSingle: async () => ({ data: apply()[0] ?? null, error: null }),
+              then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
+                Promise.resolve({ data: null, error: null }).then(
+                  (result) => {
+                    apply();
+                    return result;
+                  }
+                ).then(resolve, reject),
+            };
+            return chain;
+          },
           upsert: async (payload: Record<string, unknown>) => {
             if (table === 'account_deletion_otps') {
               const idx = otps.findIndex((o) => o.user_id === payload.user_id);
@@ -124,7 +160,7 @@ describe('Phase 4 Backend & State Audit Fixes', () => {
       };
     }
 
-    it('deletes freshly inserted OTP row when email delivery returns !ok so immediate retry succeeds without 429 cooldown', async () => {
+    it('keeps the reservation row when email delivery returns !ok so the resend cooldown cannot be bypassed', async () => {
       const clients = makeOtpStoreClients([]);
       let now = 1_700_000_000_000;
       let shouldFail = true;
@@ -149,11 +185,23 @@ describe('Phase 4 Backend & State Audit Fixes', () => {
         deps
       );
       expect(failRes.status).toBe(502);
-      expect(clients.otps).toHaveLength(0);
+      expect(clients.otps).toHaveLength(1);
 
-      // Immediate retry 5 seconds later must succeed instead of returning 429
+      // Immediate retry 5 seconds later must still be blocked by the 45s cooldown
       now += 5_000;
       shouldFail = false;
+      const cooldownRes = await handleDeleteAccountRequest(
+        new Request('https://fn.test/delete-account', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer jwt' },
+          body: JSON.stringify({ action: 'request_otp' }),
+        }),
+        deps
+      );
+      expect(cooldownRes.status).toBe(429);
+
+      // Retry after the cooldown expires must succeed
+      now += 45_000;
       const okRes = await handleDeleteAccountRequest(
         new Request('https://fn.test/delete-account', {
           method: 'POST',
@@ -1315,6 +1363,13 @@ describe('Phase 4 Backend & State Audit Fixes', () => {
                 }),
               }),
             }),
+            update: () => {
+              const updateQuery = {
+                eq: () => updateQuery,
+                select: async () => ({ data: [{ user_id: USER_ID }], error: null }),
+              };
+              return updateQuery;
+            },
             delete: () => {
               const delQuery = {
                 eq: () => delQuery,

@@ -44,7 +44,7 @@
 |---|---|---|
 | `pgcrypto` | توليد UUID والتشفير | يُفعَّل تلقائيًا في `001` |
 | `pg_trgm` | تسريع البحث النصي للأدمن | اختياري ومحمي بـ`EXCEPTION` في `001` |
-| `pg_cron` + `pg_net` | جدولة `process-background-jobs` كل 5 دقائق | يُفعَّلان يدويًا بعد موافقتك (المرجع موجود مُعلَّقًا في آخر `003`) |
+| `pg_cron` + `pg_net` | جدولة `process-background-jobs` كل دقيقتين | يُفعَّلان يدويًا بعد موافقتك وفق `supabase/admin/PUSH_OUTBOX_OPERATIONS.md` (المرجع مُعلَّق أيضًا في آخر `003`) |
 
 ### الأسرار والمتغيرات المطلوبة (Supabase Edge Function Secrets)
 - **أساسية (تُضاف تلقائيًا أو يدويًا):** `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`.
@@ -55,8 +55,9 @@
 - **GitHub Actions Secrets (Android CI):** `GOOGLE_SERVICES_JSON_BASE64` (+ مفاتيح توقيع Release عند الإصدار).
 
 ### إعداد `pg_cron` وWebhooks (بعد نجاح Staging)
-- **Database Webhook (INSERT فقط):** على `public.push_notification_outbox` → `send-push-notification` مع ترويسة السر `PUSH_WEBHOOK_SECRET`.
-- **Cron (`*/5 * * * *`):** استدعاء `process-background-jobs` باستخدام `x-worker-secret` المحفوظ في Supabase Vault (كما هو موثق في القسم 11 من `003_functions_triggers_and_workers.sql`).
+> **المرجع الموحّد الوحيد:** `supabase/admin/PUSH_OUTBOX_OPERATIONS.md` (لا تكرر القيم في وثائق أخرى).
+- **Database Webhook:** على `public.push_notification_outbox` لأحداث **INSERT + UPDATE** → `send-push-notification` مع ترويسة `x-webhook-secret` المطابقة لـ`PUSH_WEBHOOK_SECRET`. UPDATE ضروري لإعادة إرسال الصفوف المعادة إلى `pending`، والدالة تتجاهل تحديثات الحالات الأخرى.
+- **Cron (`*/2 * * * *`):** استدعاء `process-background-jobs` بترويسة `x-worker-secret` من Vault (`background_jobs_secret` المطابق لـ`BACKGROUND_JOBS_SECRET`) مع `timeout_milliseconds := 60000`، وفق المرجع الموحّد.
 
 ---
 
@@ -76,7 +77,7 @@
 | **`ALLOWED_ORIGINS`** | نطاق معاينة Staging + `http://localhost:3000` + `https://localhost` | نطاق الإنتاج الرسمي + `https://localhost` فقط (بدون localhost:3000) |
 | **مزوّد البريد (`EMAIL_PROVIDER`)** | `resend` (أو تجربة `brevo` قبل الترقية) | `resend` حتى نجاح اختبار `brevo` الكامل على Staging |
 | **مفاتيح الأسرار وFirebase** | أسرار وService Account معزولة للـStaging إن أمكن | أسرار الإنتاج النهائية مع دوران دوري للمفاتيح |
-| **الـCron وWebhooks** | تشغيل يدوي أو كل 15 دقيقة للتحقق فقط | `pg_cron` كل 5 دقائق + مراقبة `pendingSupportEmails` / `pendingReportEmails` |
+| **الـCron وWebhooks** | تشغيل يدوي للتحقق ثم إعداد Webhook (INSERT + UPDATE) وCron كل دقيقتين وفق المرجع الموحّد | Webhook (INSERT + UPDATE) وCron كل دقيقتين + مراقبة `pendingSupportEmails` / `pendingReportEmails` وعدّادات Push Outbox |
 | **المشروع القديم** | **ملغى نهائيًا — ممنوع استخدامه أو الاتصال به** | **ملغى نهائيًا — لا يُعتمد عليه كمسار بديل أو تراجع** |
 
 ---

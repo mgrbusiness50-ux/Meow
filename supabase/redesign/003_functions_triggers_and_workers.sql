@@ -2348,12 +2348,16 @@ CREATE TRIGGER trg_storage_cleanup_retry_schedule
 -- ============================================================================
 -- 11. SCHEDULED WORKER SETUP REFERENCE (Enable ONLY in Approved Live Setup)
 -- ============================================================================
+-- Canonical Webhook/Cron setup, failure classification and monitoring:
+--   supabase/admin/PUSH_OUTBOX_OPERATIONS.md
 -- Requires pg_cron + pg_net enabled in Supabase Dashboard and Vault secrets:
---   supabase_project_url, background_jobs_secret
+--   supabase_project_url, background_jobs_secret (= BACKGROUND_JOBS_SECRET)
+-- Webhook: public.push_notification_outbox for INSERT + UPDATE -> send-push-notification
+--          with x-webhook-secret matching PUSH_WEBHOOK_SECRET.
 --
 -- SELECT cron.schedule(
 --   'meow-process-background-jobs',
---   '*/5 * * * *',
+--   '*/2 * * * *',
 --   $$
 --   SELECT net.http_post(
 --     url := (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'supabase_project_url')
@@ -2362,7 +2366,8 @@ CREATE TRIGGER trg_storage_cleanup_retry_schedule
 --       'Content-Type', 'application/json',
 --       'x-worker-secret', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'background_jobs_secret')
 --     ),
---     body := '{}'::jsonb
+--     body := '{}'::jsonb,
+--     timeout_milliseconds := 60000
 --   );
 --   $$
 -- );

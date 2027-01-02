@@ -51,6 +51,8 @@
 | `ALLOWED_ORIGINS` | **إلزامي في الإنتاج** (مفصولة بفاصلة، بدون `*`). لأن `capacitor.config.ts` يستخدم `androidScheme: 'https'`، يجب تضمين `https://localhost` ضمن القائمة لطلبات Android WebView إلى جانب نطاق الويب الرسمي. | Security |
 | `CORS_ALLOW_DEV_LOCALHOST` | للتطوير المحلي فقط (`true` مع عدم كون البيئة `production`/`staging`) لتفعيل قائمة localhost محدودة | Security (Dev only) |
 
+> إعداد Webhook (INSERT + UPDATE) وCron وأسماء أسرار Vault (`supabase_project_url`, `background_jobs_secret`) موحّد في `supabase/admin/PUSH_OUTBOX_OPERATIONS.md`.
+
 ### متغيرات العميل العامة (Client / Vite)
 | المتغير | الوظيفة |
 |---|---|

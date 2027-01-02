@@ -874,6 +874,35 @@ describe('Notifications & OTP hardening', () => {
                 }
                 return { error: null };
               },
+              insert: async (payload: Record<string, unknown>) => {
+                if (otps.some((o) => o.user_id === payload.user_id)) {
+                  return {
+                    error: { code: '23505', message: 'duplicate key value violates unique constraint' },
+                  };
+                }
+                otps.push({ ...payload });
+                return { error: null };
+              },
+              update: (payload: Record<string, unknown>) => {
+                const filters: Array<[string, unknown]> = [];
+                const applyUpdate = () => {
+                  const matched = otps.filter((o) => filters.every(([c, v]) => o[c] === v));
+                  for (const row of matched) Object.assign(row, payload);
+                  return matched.map((row) => ({ user_id: String(row.user_id) }));
+                };
+                const query = {
+                  eq: (col: string, val: unknown) => {
+                    filters.push([col, val]);
+                    return query;
+                  },
+                  select: async () => ({ data: applyUpdate(), error: null }),
+                  then: (resolve: (v: unknown) => unknown) => {
+                    applyUpdate();
+                    return Promise.resolve({ error: null }).then(resolve);
+                  },
+                };
+                return query;
+              },
               delete: () => {
                 let filtered = [...otps];
                 const query = {
@@ -1083,11 +1112,12 @@ describe('Notifications & OTP hardening', () => {
         '../supabase/functions/delete-account/index.ts'
       );
 
+      let currentNow = now;
       const deps = {
         createUserClient: () => clients.userClient as never,
         createAdminClient: () => clients.adminClient as never,
         generateOtp: () => '222222',
-        nowMs: () => now,
+        nowMs: () => currentNow,
         sendEmail: async () => {
           sentEmails += 1;
           return { ok: true, status: 200 };
@@ -1110,15 +1140,24 @@ describe('Notifications & OTP hardening', () => {
       const firstConfirm = await handleDeleteAccountRequest(confirmReq('111111'), deps);
       expect(firstConfirm.status).toBe(503);
       expect(await firstConfirm.json()).toMatchObject({ otpConsumed: true });
-      expect(otps).toHaveLength(0);
+      // Consumed OTP is disabled in place instead of deleted, so last_sent_at keeps the cooldown.
+      expect(otps).toHaveLength(1);
+      expect(otps[0].attempts).toBe(5);
 
-      // Same timestamp (no cooldown wait) must allow requesting a fresh OTP immediately
+      // Same timestamp (within 45s cooldown) must reject a fresh OTP request
+      const tooSoonRes = await handleDeleteAccountRequest(requestOtpReq(), deps);
+      expect(tooSoonRes.status).toBe(429);
+      expect(sentEmails).toBe(0);
+
+      // After the 45s cooldown passes, a fresh OTP is allowed
+      currentNow = now + 46_000;
       const freshOtpRes = await handleDeleteAccountRequest(requestOtpReq(), deps);
       expect(freshOtpRes.status).toBe(200);
       expect(sentEmails).toBe(1);
       expect(otps).toHaveLength(1);
       const newHash = createHash('sha256').update(`222222:${USER_ID}:${pepper}`).digest('hex');
       expect(otps[0].otp_hash).toBe(newHash);
+      expect(otps[0].attempts).toBe(0);
 
       const finalConfirm = await handleDeleteAccountRequest(confirmReq('222222'), deps);
       expect(finalConfirm.status).toBe(200);
@@ -1140,6 +1179,178 @@ describe('Notifications & OTP hardening', () => {
       });
       expect(unconfirmedRes.status).toBe(400);
       expect(unconfirmedEmails).toBe(0);
+    });
+
+    it('14. 45s cooldown survives OTP expiry and max-attempt lockout (rows are kept, not deleted)', async () => {
+      process.env.SUPABASE_URL = 'https://example.supabase.co';
+      process.env.SUPABASE_ANON_KEY = 'anon-key';
+      process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+      process.env.ACCOUNT_DELETION_OTP_SECRET = pepper;
+      process.env.EMAIL_PROVIDER = 'brevo';
+      process.env.BREVO_API_KEY = 'brevo-test-key';
+      process.env.EMAIL_FROM = 'Meow <security@meow.app>';
+
+      const { handleDeleteAccountRequest } = await import(
+        '../supabase/functions/delete-account/index.ts'
+      );
+
+      let currentNow = 1_700_000_000_000;
+      let sentEmails = 0;
+      const confirmReq = (otp: string) =>
+        new Request('https://fn.test/delete-account', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer valid-jwt' },
+          body: JSON.stringify({ action: 'confirm_delete', otp, acknowledged: true }),
+        });
+      const requestReq = () =>
+        new Request('https://fn.test/delete-account', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer valid-jwt' },
+          body: JSON.stringify({ action: 'request_otp' }),
+        });
+
+      // A) Expired OTP: confirm rejected, row kept, immediate resend blocked by cooldown
+      const expiredHash = createHash('sha256').update(`444444:${USER_ID}:${pepper}`).digest('hex');
+      const expiredOtps: Array<Record<string, unknown>> = [
+        {
+          user_id: USER_ID,
+          otp_hash: expiredHash,
+          attempts: 0,
+          expires_at: new Date(currentNow - 1_000).toISOString(),
+          last_sent_at: new Date(currentNow - 10_000).toISOString(),
+        },
+      ];
+      const expiredClients = makeDeleteClients(expiredOtps);
+      const expiredDeps = {
+        createUserClient: () => expiredClients.userClient as never,
+        createAdminClient: () => expiredClients.adminClient as never,
+        generateOtp: () => '555555',
+        nowMs: () => currentNow,
+        sendEmail: async () => {
+          sentEmails += 1;
+          return { ok: true, status: 200 };
+        },
+      };
+      const expiredRes = await handleDeleteAccountRequest(confirmReq('444444'), expiredDeps);
+      expect(expiredRes.status).toBe(400);
+      expect(expiredOtps).toHaveLength(1);
+      const tooSoonExpired = await handleDeleteAccountRequest(requestReq(), expiredDeps);
+      expect(tooSoonExpired.status).toBe(429);
+      expect(sentEmails).toBe(0);
+
+      // After the 45s cooldown passes, the expired OTP can be replaced
+      currentNow += 36_000; // 46s after last_sent_at
+      const afterCooldown = await handleDeleteAccountRequest(requestReq(), expiredDeps);
+      expect(afterCooldown.status).toBe(200);
+      expect(sentEmails).toBe(1);
+      expect(expiredOtps[0].attempts).toBe(0);
+      const freshHash = createHash('sha256').update(`555555:${USER_ID}:${pepper}`).digest('hex');
+      expect(expiredOtps[0].otp_hash).toBe(freshHash);
+
+      // B) 5th wrong OTP locks at attempts=5, keeps row, and immediate resend is blocked
+      const lockNow = 1_700_000_100_000;
+      currentNow = lockNow;
+      const lockHash = createHash('sha256').update(`666666:${USER_ID}:${pepper}`).digest('hex');
+      const lockOtps: Array<Record<string, unknown>> = [
+        {
+          user_id: USER_ID,
+          otp_hash: lockHash,
+          attempts: 4,
+          expires_at: new Date(lockNow + 120_000).toISOString(),
+          last_sent_at: new Date(lockNow).toISOString(),
+        },
+      ];
+      const lockClients = makeDeleteClients(lockOtps);
+      let lockSent = 0;
+      const lockDeps = {
+        createUserClient: () => lockClients.userClient as never,
+        createAdminClient: () => lockClients.adminClient as never,
+        generateOtp: () => '777777',
+        nowMs: () => currentNow,
+        sendEmail: async () => {
+          lockSent += 1;
+          return { ok: true, status: 200 };
+        },
+      };
+      const lockRes = await handleDeleteAccountRequest(confirmReq('000000'), lockDeps);
+      expect(lockRes.status).toBe(429);
+      expect(lockOtps).toHaveLength(1);
+      expect(lockOtps[0].attempts).toBe(5);
+      const tooSoonLocked = await handleDeleteAccountRequest(requestReq(), lockDeps);
+      expect(tooSoonLocked.status).toBe(429);
+      expect(lockSent).toBe(0);
+
+      currentNow = lockNow + 46_000;
+      const afterLockCooldown = await handleDeleteAccountRequest(requestReq(), lockDeps);
+      expect(afterLockCooldown.status).toBe(200);
+      expect(lockSent).toBe(1);
+      expect(lockOtps[0].attempts).toBe(0);
+    });
+
+    it('15. concurrent request_otp sends only one email and a failed send keeps the cooldown row intact', async () => {
+      process.env.SUPABASE_URL = 'https://example.supabase.co';
+      process.env.SUPABASE_ANON_KEY = 'anon-key';
+      process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+      process.env.ACCOUNT_DELETION_OTP_SECRET = pepper;
+      process.env.EMAIL_PROVIDER = 'brevo';
+      process.env.BREVO_API_KEY = 'brevo-test-key';
+      process.env.EMAIL_FROM = 'Meow <security@meow.app>';
+
+      const { handleDeleteAccountRequest } = await import(
+        '../supabase/functions/delete-account/index.ts'
+      );
+      const requestReq = () =>
+        new Request('https://fn.test/delete-account', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer valid-jwt' },
+          body: JSON.stringify({ action: 'request_otp' }),
+        });
+      const now = 1_700_000_200_000;
+
+      // A) No row yet: two concurrent requests race on the PK insert -> one 200, one 429
+      const raceOtps: Array<Record<string, unknown>> = [];
+      const raceClients = makeDeleteClients(raceOtps);
+      let sentEmails = 0;
+      const raceDeps = {
+        createUserClient: () => raceClients.userClient as never,
+        createAdminClient: () => raceClients.adminClient as never,
+        generateOtp: () => '888888',
+        nowMs: () => now,
+        sendEmail: async () => {
+          sentEmails += 1;
+          return { ok: true, status: 200 };
+        },
+      };
+      const [r1, r2] = await Promise.all([
+        handleDeleteAccountRequest(requestReq(), raceDeps),
+        handleDeleteAccountRequest(requestReq(), raceDeps),
+      ]);
+      expect([r1.status, r2.status].sort()).toEqual([200, 429]);
+      expect(sentEmails).toBe(1);
+      expect(raceOtps).toHaveLength(1);
+
+      // B) Failed send keeps the reservation row so the cooldown cannot be reset
+      const failOtps: Array<Record<string, unknown>> = [];
+      const failClients = makeDeleteClients(failOtps);
+      let failAttempts = 0;
+      const failDeps = {
+        createUserClient: () => failClients.userClient as never,
+        createAdminClient: () => failClients.adminClient as never,
+        generateOtp: () => '999999',
+        nowMs: () => now,
+        sendEmail: async () => {
+          failAttempts += 1;
+          return { ok: false, status: 502, errorText: 'provider down' };
+        },
+      };
+      const failed = await handleDeleteAccountRequest(requestReq(), failDeps);
+      expect(failed.status).toBe(502);
+      expect(failAttempts).toBe(1);
+      expect(failOtps).toHaveLength(1);
+      expect(failOtps[0].last_sent_at).toBe(new Date(now).toISOString());
+      const retryTooSoon = await handleDeleteAccountRequest(requestReq(), failDeps);
+      expect(retryTooSoon.status).toBe(429);
+      expect(failAttempts).toBe(1);
     });
   });
 

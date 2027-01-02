@@ -594,13 +594,13 @@ export async function handleAdminNotificationRequest(req: Request): Promise<Resp
       try {
         const { data: catRow } = await adminClient
           .from('support_categories')
-          .select('code, name_ar')
+          .select('code, label_ar')
           .eq('id', row.category_id)
           .maybeSingle();
         if (catRow && typeof catRow === 'object') {
-          const typed = catRow as { code?: string; name_ar?: string };
+          const typed = catRow as { code?: string; label_ar?: string };
           if (typed.code) categoryKey = typed.code;
-          if (typed.name_ar) categoryLabel = typed.name_ar;
+          if (typed.label_ar) categoryLabel = typed.label_ar;
         }
       } catch {
         // Non-fatal label lookup

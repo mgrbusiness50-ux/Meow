@@ -115,10 +115,11 @@ ALTER TABLE public.push_notification_outbox ENABLE ROW LEVEL SECURITY;
 -- ----------------------------------------------------------------------------
 -- 3. Trigger: enqueue push alerts when notifications are created server-side
 --    Covers: new_message, contact_request, mating_approved, adoption_approved.
---    Configure a Supabase Database Webhook on public.notifications (INSERT)
---    OR public.push_notification_outbox (INSERT) pointing to Edge Function:
+--    Configure a Supabase Database Webhook on public.push_notification_outbox
+--    for INSERT + UPDATE events pointing to Edge Function:
 --      send-push-notification
 --    with header x-webhook-secret = <PUSH_WEBHOOK_SECRET>.
+--    Canonical setup: supabase/admin/PUSH_OUTBOX_OPERATIONS.md
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.enqueue_external_push_for_notification()
 RETURNS trigger

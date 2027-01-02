@@ -16,3 +16,31 @@ android/key.properties
 public/assets/aistudio/
 .env
 supabase/redesign/staging/staging-report.json
+
+# Local-only platform secrets (moved outside the repo; never commit)
+Applecation/Platform-Setup/
+Platform-Setup/
+meow-50b34-*.json
+*-service-account*.json
+service-account*.json
+
+# Local-only temp/work dirs (never commit)
+.freebuff/
+.freebuff-work/
+.bolt/
+.cloud-attachments/
+stitch/
+Z - Meow-OLD-DISABLED/
+New folder/
+Programming Meow/
+Applecation/
+Design/
+Programs/
+Websites/
+# top-level handoff zips
+meow-*.zip
+Meow-NPM-Cache/
+Meow-NPM-Global/
+
+# supabase CLI temp
+supabase/.temp/

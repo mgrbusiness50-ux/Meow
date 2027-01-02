@@ -610,6 +610,13 @@ describe('Phase 2 Hardening Verification', () => {
                 }),
               }),
             }),
+            update: () => {
+              const updateQuery = {
+                eq: () => updateQuery,
+                select: async () => ({ data: [{ user_id: USER_ID }], error: null }),
+              };
+              return updateQuery;
+            },
             delete: () => {
               const delQuery = {
                 eq: () => delQuery,
@@ -1041,6 +1048,13 @@ describe('Phase 2 Hardening Verification', () => {
                 }),
               }),
             }),
+            update: () => {
+              const updateQuery = {
+                eq: () => updateQuery,
+                select: async () => ({ data: [{ user_id: USER_ID }], error: null }),
+              };
+              return updateQuery;
+            },
             delete: () => {
               const delQuery = {
                 eq: () => delQuery,
@@ -1524,10 +1538,10 @@ describe('Phase 2 Hardening Verification', () => {
       'utf8'
     );
 
-    // Version metadata: app version stays stable while build number increments for updates.
+    // Version parity without altering buildNumber
     expect(pkg.version).toBe('1.2.2');
     expect(versionJson.appVersion).toBe('1.2.2');
-    expect(versionJson.buildNumber).toBe(6);
+    expect(versionJson.buildNumber).toBe(7);
     expect(androidAppGitignore).toContain('google-services.json');
 
     // Release workflow requires, validates package com.meow.app, and cleans up google-services.json without printing secrets
@@ -1537,6 +1551,19 @@ describe('Phase 2 Hardening Verification', () => {
     expect(releaseYml).toContain('rm -f "${{ runner.temp }}/meow-release.jks" android/app/google-services.json');
     expect(releaseYml).not.toMatch(/echo\s+[^\n]*\$\{?GOOGLE_SERVICES_JSON/);
     expect(releaseYml).not.toMatch(/cat\s+android\/app\/google-services\.json/);
+
+    // Release workflow verifies the keystore certificate and built APK against the installed-app fingerprint before publishing
+    expect(releaseYml).toContain('EXPECTED_SHA256: f93b6d4054ced2a1165499dd657c01d1eb8bb03c711eae709a7317e24f5d33f9');
+    expect(releaseYml).toContain('RESULT=NO_MATCH (release keystore certificate does not match expected app certificate)');
+    expect(releaseYml).toContain('RESULT=KEY_PASSWORD_MISMATCH');
+    expect(releaseYml).toContain('apksigner');
+    expect(releaseYml).toContain('RESULT=RELEASE_APK_VERIFIED');
+    expect(releaseYml.indexOf('Decode release keystore and verify its certificate')).toBeLessThan(
+      releaseYml.indexOf('Build signed Release APK and AAB')
+    );
+    expect(releaseYml.indexOf('Verify Release APK package, version, signature, Supabase ref and Firebase config')).toBeLessThan(
+      releaseYml.indexOf('name: Publish GitHub Release')
+    );
 
     // Debug workflow supports optional GOOGLE_SERVICES_JSON safely and cleans up
     expect(debugYml).toContain('GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}');

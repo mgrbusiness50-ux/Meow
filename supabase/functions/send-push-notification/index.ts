@@ -2,7 +2,8 @@
 // Meow Edge Function: send-push-notification
 // Dispatches real external Android Push Notifications via Firebase Cloud
 // Messaging (FCM HTTP v1 API) when triggered by Supabase Database Webhooks
-// on public.push_notification_outbox (INSERT) or service_role fallback dispatch.
+// on public.push_notification_outbox (INSERT + UPDATE) or service_role fallback dispatch.
+// Canonical Webhook/Cron setup and failure classification: supabase/admin/PUSH_OUTBOX_OPERATIONS.md
 //
 // Security Guarantees:
 // - Accepts ONLY service_role bearer tokens OR valid x-webhook-secret header
@@ -422,6 +423,28 @@ interface PushClaimResult {
   processingStale?: boolean;
 }
 
+function extractDbError(result: unknown): unknown {
+  if (result && typeof result === 'object' && 'error' in result) {
+    return (result as { error?: unknown }).error;
+  }
+  return null;
+}
+
+function logOutboxUpdateError(outboxId: string | undefined, stage: string, error: unknown): void {
+  if (!error) return;
+  const rawMessage =
+    typeof error === 'object' && error !== null && 'message' in error
+      ? String((error as { message?: unknown }).message ?? '')
+      : String(error);
+  console.error(
+    `[send-push-notification] outbox update failed ${JSON.stringify({
+      outboxId: outboxId ?? null,
+      stage,
+      error: sanitizeShortError(rawMessage || 'unknown_error'),
+    })}`
+  );
+}
+
 async function markOutboxSkipped(
   adminClient: ReturnType<typeof createClient>,
   outboxId: string | undefined,
@@ -430,7 +453,7 @@ async function markOutboxSkipped(
 ): Promise<void> {
   if (!outboxId) return;
   const skippedAt = new Date().toISOString();
-  await adminClient
+  const result = await adminClient
     .from('push_notification_outbox')
     .update({
       status: 'skipped',
@@ -441,6 +464,7 @@ async function markOutboxSkipped(
       last_error: reason,
     })
     .eq('id', outboxId);
+  logOutboxUpdateError(outboxId, 'skipped', extractDbError(result));
 }
 
 async function markOutboxFailed(
@@ -451,7 +475,7 @@ async function markOutboxFailed(
 ): Promise<void> {
   if (!outboxId) return;
   const failedAt = new Date().toISOString();
-  await adminClient
+  const result = await adminClient
     .from('push_notification_outbox')
     .update({
       status: 'failed',
@@ -461,6 +485,7 @@ async function markOutboxFailed(
       last_error: sanitizeShortError(reason),
     })
     .eq('id', outboxId);
+  logOutboxUpdateError(outboxId, 'failed', extractDbError(result));
 }
 
 async function tryAtomicPushOutboxClaim(
@@ -610,11 +635,6 @@ export async function handlePushNotificationRequest(
     return jsonResponse({ error: 'Unauthorized push dispatch caller' }, 401);
   }
 
-  const serviceAccount = loadFirebaseServiceAccount();
-  if (!serviceAccount) {
-    return jsonResponse({ error: 'Firebase service account secret is not configured' }, 503);
-  }
-
   let rawBody: Record<string, unknown>;
   try {
     rawBody = (await req.json()) as Record<string, unknown>;
@@ -655,6 +675,13 @@ export async function handlePushNotificationRequest(
     job.senderUserId.toLowerCase() === job.recipientUserId.toLowerCase()
   ) {
     return jsonResponse({ ok: true, skipped: 'sender_excluded' });
+  }
+
+  // Load the FCM secret only after validation/skip checks so ignored UPDATE echoes
+  // do not fail with 503 when Firebase is configured later or temporarily absent.
+  const serviceAccount = loadFirebaseServiceAccount();
+  if (!serviceAccount) {
+    return jsonResponse({ error: 'Firebase service account secret is not configured' }, 503);
   }
 
   const adminClient = (deps.createAdminClient ?? createClient)(supabaseUrl, serviceRoleKey, {
@@ -714,6 +741,7 @@ export async function handlePushNotificationRequest(
           .or(finalizeFilter)
           .select('id');
         if (finalizeError) {
+          logOutboxUpdateError(job.outboxId, 'finalize_exhausted', finalizeError);
           return jsonResponse({ error: 'Failed to finalize exhausted push outbox row' }, 500);
         }
         if (!Array.isArray(finalizedRows) || finalizedRows.length === 0) {
@@ -992,7 +1020,7 @@ export async function handlePushNotificationRequest(
 
   if (job.outboxId) {
     const finishedAt = new Date().toISOString();
-    await adminClient
+    const result = await adminClient
       .from('push_notification_outbox')
       .update({
         status: sentCount > 0 ? 'sent' : allTokensStale ? 'skipped' : 'failed',
@@ -1008,6 +1036,7 @@ export async function handlePushNotificationRequest(
             : sanitizeShortError(lastFailureReason),
       })
       .eq('id', job.outboxId);
+    logOutboxUpdateError(job.outboxId, 'final_result', extractDbError(result));
   }
 
   if (allTokensStale) {

@@ -14,6 +14,8 @@
 | `supabase/foundation/README.md` | هذا التوثيق. |
 
 > **ملاحظة:** لم يتم تعديل أو حذف مجلد `supabase/migrations/` القديم أو مسودة `supabase/redesign/` السابقة، وتم عزل ملفات P1 الجديدة داخل `supabase/foundation/` بوضوح تام.
+>
+> **تحذير المسار القديم:** `supabase/migrations/001`–`009` تاريخ قديم فقط ولا تُطبَّق على قاعدة Meow الجديدة؛ مخطط `007`/`009` لـ`push_notification_outbox` غير متوافق مع الدوال الحالية. المرجع الوحيد للبنية الجديدة هو `supabase/foundation/`. راجع `supabase/migrations/README.md`.
 
 ## 2. ملخص الجداول (14 جدولًا)
 
@@ -59,7 +61,7 @@
 1. **مستوى `country` في `geo_locations`:** المخطط النظري ذكر `['governorate','markaz','city','village']` فقط، بينما الكود الفعلي (`src/data/egyptGeoData.ts`) يحتوي على عقدة جذرية بمستوى `country` (`id: 'eg'`). تم اعتماد `country` ضمن قيد `CHECK` وتغذيته لضمان سلامة المرجع (`parent_id`) لجميع العقد الـ 518.
 2. **ألوان الحيوانات (`pet_colors`):** الواجهة الحالية (`AddPetModal.ts` و`FilterModal.ts`) تستخدم حقل إدخال نص حر وليست قائمة منسدلة ثابتة. لذلك تم تأسيس `pet_colors` بعائلات الألوان الست الفعلية من خوارزمية التوافق (`getColorFamilies` في `src/state.ts`) دون تغيير الواجهة.
 3. **غياب جداول RBAC في P1:** لأن `admin_roles` و`role_permissions` و`user_role_assignments` و`profiles` تُبنى في P2/P3، أُبقيت صلاحيات الكتابة محصورة في `service_role` فقط (Fail-Closed)، وحقل `updated_by` في `app_config_entries` أُبقي `uuid NULL` بدون مفتاح أجنبي مؤقتًا حتى P2/P3.
-4. **عزل المسار:** لعدم وجود `supabase/config.toml` ووجود `supabase/migrations/` (القديم) و`supabase/redesign/` (المسودة السابقة)، وُضعت ملفات Clean Start الجديدة في `supabase/foundation/`.
+4. **عزل المسار:** لعدم وجود `supabase/config.toml` ووجود `supabase/migrations/` (القديم) و`supabase/redesign/` (المسودة السابقة)، وُضعت ملفات Clean Start الجديدة في `supabase/foundation/`. المسار القديم `001`–`009` لا يُنفّذ ولا يُستخدم لإصلاح قاعدة جديدة؛ `foundation/` هو المرجع الوحيد، و`supabase/migrations/README.md` يوضح التعامل مع الملفات القديمة.
 
 ## 5. ترتيب التنفيذ اليدوي المستقبلي على `meow-staging` (بعد الموافقة الصريحة فقط)
 
@@ -156,7 +158,7 @@
 - حماية الإشعارات: `trg_notifications_protect_update` يمنع العملاء من تغيير أي حقل غير `read`/`dismissed`/`celebrated`.
 - طابور الدفع: `trg_notifications_enqueue_push` يضيف صفًا إلى `push_notification_outbox` بالمخطط الفعلي (`idempotency_key`, `recipient_user_id`, `actor_user_id`, `notification_type`, `data_payload`) ويتحقق من إعدادات المستلم والحظر والكتم (`conversation_participants.is_muted`).
 - إعادة المحاولة: `trg_push_outbox_retry_schedule` يضبط `next_retry_at` بتراجع أسي (30 ثانية حتى 30 دقيقة) مع احترام `max_attempts`.
-- **تشغيل إعادة المحاولة:** يجب ضبط Database Webhook على `public.push_notification_outbox` لأحداث **INSERT و UPDATE** (الدالة تتجاهل تحديثات الحالة غير `pending`)، لأن `requeue_retryable_push_outbox` يعيد الصفوف الفاشلة إلى `pending` عبر `UPDATE`. ويعزز `007` ذلك بإرجاع الصفوف المُعادة (`SETOF`) وإرسالها احتياطيًا من العامل الخلفي عند فشل تسليم UPDATE.
+- **تشغيل إعادة المحاولة:** يجب ضبط Database Webhook على `public.push_notification_outbox` لأحداث **INSERT و UPDATE** (الدالة تتجاهل تحديثات الحالة غير `pending`)، لأن `requeue_retryable_push_outbox` يعيد الصفوف الفاشلة إلى `pending` عبر `UPDATE`. ويعزز `007` ذلك بإرجاع الصفوف المُعادة (`SETOF`) وإرسالها احتياطيًا من العامل الخلفي عند فشل تسليم UPDATE. **الإعداد النهائي والترويسات وVault وCron:** `supabase/admin/PUSH_OUTBOX_OPERATIONS.md`.
 
 ### استرداد طابور الدفع والتنظيف النهائي — `007_push_outbox_recovery.sql`
 - **بدون جداول أو دوال جديدة** (تبقى 42 جدولًا و46 دالة فريدة و56 Trigger)؛ يعيد تعريف `requeue_retryable_push_outbox(integer, integer)` و`prune_completed_push_outbox(integer)` فقط، مع `SET search_path = ''` و`service_role` فقط.
@@ -165,7 +167,7 @@
 - **إرجاع الصفوف للعامل:** تُرجع الدالة `SETOF public.push_notification_outbox`؛ ويرسل `process-background-jobs` الدفعة المُعادة إلى `send-push-notification` كمسار احتياطي (مع مهلة 10 ثوانٍ وتوازي محدود 5)، والـ claim الذري في Edge يمنع التكرار ويحترم `next_retry_at` و`max_attempts`.
 - **حماية إضافية في Edge:** عند `max_attempts_reached`، ينهي `send-push-notification` أي صف `pending` أو `processing` قديم (stale) إلى `failed` نهائي بدل تركه عالقًا، ولا يلمس `processing` النشط.
 - **تنظيف الفشل النهائي:** `prune_completed_push_outbox` يحذف أيضًا `failed` التي بلغت `max_attempts` بعد `COALESCE(processed_at, updated_at)` ومدة الاحتفاظ (14 يومًا افتراضيًا).
-- **التشغيل:** ما زال Webhook (INSERT + UPDATE) مستحسنًا، لكن Cron للعامل الخلفي يضمن استرداد الصفوف المتوقفة حتى لو فشل تسليم UPDATE.
+- **التشغيل:** Webhook (INSERT + UPDATE) وCron كل دقيقتين للعامل الخلفي مطلوبان معًا وفق `supabase/admin/PUSH_OUTBOX_OPERATIONS.md`؛ Cron يضمن استرداد الصفوف المتوقفة حتى لو فشل تسليم UPDATE.
 
 ---
 
@@ -231,5 +233,5 @@
 2. **الكتابة متعددة الجداول عبر PostgREST من العميل:** عمليات حفظ `pets` + `pet_photos` + `pet_traits` وحفظ/استعادة `group_adoption_members` وإدراج `messages` + `message_attachments` تتضمن آليات استرجاع/تعويض best-effort لكنها ليست معاملة SQL ذرية واحدة؛ يجب اختبار حالات الفشل الجزئي والصلاحيات حيًا على `meow-staging`.
 3. **تهيئة الأسرار السحابية خارج Git:** `ACCOUNT_DELETION_OTP_SECRET`، `EMAIL_PROVIDER=brevo` + `BREVO_API_KEY` (أو `RESEND_API_KEY`)، `EMAIL_FROM`، `SUPPORT_TO_EMAIL=mgrbusiness50@gmail.com`، `PUSH_WEBHOOK_SECRET`، `BACKGROUND_JOBS_SECRET`، `FIREBASE_SERVICE_ACCOUNT_JSON`.
 4. **الميزات المؤجلة / المعطّلة:** `clinics`, `store`, `rescue`, `ads`, `stickers_enabled = false`, `flexible_group_subset_enabled = false` تبقى غير مفعّلة.
-5. **الإشعارات:** منشئو الإشعارات الداخلية وطابور الدفع وجدولة إعادة المحاولة مكتملون محليًا في `006`، واسترداد الصفوف العالقة/المتوقفة وإرسالها الاحتياطي وتنظيف الفشل النهائي في `007`؛ التشغيل الفعلي يحتاج Webhook (INSERT + UPDATE) على `push_notification_outbox` وتشغيل Cron للعامل الخلفي.
+5. **الإشعارات:** منشئو الإشعارات الداخلية وطابور الدفع وجدولة إعادة المحاولة مكتملون محليًا في `006`، واسترداد الصفوف العالقة/المتوقفة وإرسالها الاحتياطي وتنظيف الفشل النهائي في `007`؛ التشغيل الفعلي يحتاج Webhook (INSERT + UPDATE) على `push_notification_outbox` وتشغيل Cron كل دقيقتين للعامل الخلفي وفق `supabase/admin/PUSH_OUTBOX_OPERATIONS.md`.
 
