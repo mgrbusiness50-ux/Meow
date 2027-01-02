@@ -85,7 +85,7 @@ describe('Push Notification Hardening (Android 10 & 13+)', () => {
     expect(safePushJava).toContain('Build.VERSION_CODES.TIRAMISU');
     expect(safePushJava).toContain('areNotificationsEnabled()');
     expect(safePushJava).toContain('MeowPermissionsPlugin.ensureNotificationChannels(getContext())');
-    expect(safePushJava).toContain('Log.w(LOG_TAG,');
+    expect(safePushJava).toContain('Logger.warn(LOG_TAG,');
   });
 
   it('logs NotificationChannel creation failures per channel instead of swallowing them silently', () => {

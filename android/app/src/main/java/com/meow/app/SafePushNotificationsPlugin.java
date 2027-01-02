@@ -57,7 +57,11 @@ public class SafePushNotificationsPlugin extends PushNotificationsPlugin {
             }
 
             List<FirebaseApp> apps = FirebaseApp.getApps(context.getApplicationContext());
-            return apps != null && !apps.isEmpty();
+            if (apps == null || apps.isEmpty()) {
+                return false;
+            }
+            MeowPermissionsPlugin.ensureNotificationChannels(getContext());
+            return true;
         } catch (Throwable err) {
             Logger.warn(LOG_TAG, "FirebaseApp readiness check returned false: " + err.getMessage());
             return false;

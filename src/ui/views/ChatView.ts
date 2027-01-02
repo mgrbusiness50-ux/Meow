@@ -93,6 +93,8 @@ let inRoomSearchQuery = '';
 let firstUnreadMsgId: string | null = null;
 let userIsNearBottom = true;
 let justSentMessageFlag = false;
+let selectionModeActive = false;
+let selectedMessageIds = new Set<string>();
 let contextMenuState: {
   msgId: string;
   canReply: boolean;
@@ -1663,6 +1665,7 @@ function renderChatMessagesListHtml(
         ${unreadDividerHtml}
         <div class="flex flex-col ${isUser ? 'items-end' : 'items-start'} ${isGrouped ? 'mt-0.5' : 'mt-2.5'} transition-all group" data-msg-id="${escapeAttr(msg.id)}">
           <div class="flex items-center gap-1 max-w-[92%] sm:max-w-[84%]">
+            ${selectionModeActive ? '<label class="shrink-0 w-6 h-6 flex items-center justify-center cursor-pointer mr-1"><input type="checkbox" data-msg-select-id="' + escapeAttr(msg.id) + '" ' + (selectedMessageIds.has(msg.id) ? 'checked' : '') + ' class="w-5 h-5 rounded border-2 border-brand-orange text-brand-orange focus:ring-brand-orange cursor-pointer" /></label>' : ''}
             ${isUser ? `${menuTriggerBtnHtml}${bubbleInnerHtml}` : `${bubbleInnerHtml}${menuTriggerBtnHtml}`}
           </div>
           ${renderMessageReactionsHtml(msg, isUser)}
@@ -2083,6 +2086,21 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
     <!-- WhatsApp-Style Chat Room (Meow Warm Theme) - Full Screen without Taskbar -->
     <div id="active-chat-room" data-conv-id="${escapeAttr(conv.id)}" class="fixed inset-0 z-50 bg-[#FAF4ED] dark:bg-[#1A1512] flex flex-col w-full max-w-md mx-auto shadow-2xl overflow-hidden" dir="rtl">
       
+      ${selectionModeActive ? `
+      <header class="shrink-0 bg-brand-orange/10 dark:bg-[#27201B] border-b-2 border-brand-orange/40 px-3.5 sm:px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between shadow-sm z-30">
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <button id="exit-selection-mode-btn" type="button" class="w-10 h-10 rounded-full bg-black/5 dark:bg-white/10 hover:bg-brand-orange hover:text-white text-brand-dark dark:text-white flex items-center justify-center text-base cursor-pointer transition active:scale-90 shadow-sm shrink-0" aria-label="إلغاء التحديد">
+            <i class="fa-solid fa-xmark text-lg"></i>
+          </button>
+          <span class="text-sm sm:text-base font-black text-brand-dark dark:text-white font-baloo">${selectedMessageIds.size} محدد</span>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button id="select-all-messages-btn" type="button" class="w-9 h-9 rounded-full bg-transparent hover:bg-black/5 dark:hover:bg-white/10 text-brand-dark dark:text-white flex items-center justify-center text-sm transition cursor-pointer active:scale-90" aria-label="تحديد الكل" title="تحديد الكل">
+            <i class="fa-solid fa-check-double"></i>
+          </button>
+        </div>
+      </header>
+      ` : `
       <!-- Top WhatsApp Header (Clean & Warm, Larger & Clear) -->
       <header class="shrink-0 bg-[#FFF9E9] dark:bg-[#27201B] border-b-2 border-brand-peachBorder/70 dark:border-warm-darkBorder px-3.5 sm:px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between shadow-sm z-30">
         <div class="flex items-center gap-2 min-w-0 flex-1">
@@ -2179,6 +2197,7 @@ function renderChatRoom(conv: ReturnType<typeof state.getActiveConversation>): s
           })}
         </div>
       </header>
+      `}
 
       ${
         isGroupConv
@@ -3663,6 +3682,42 @@ function renderMessageContextMenuHtml(): string {
   `;
 }
 
+function enterSelectionMode(firstMsgId: string | undefined) {
+  selectionModeActive = true;
+  selectedMessageIds.clear();
+  if (firstMsgId) selectedMessageIds.add(firstMsgId);
+  refreshChatRoomInPlace();
+}
+
+function exitSelectionMode() {
+  selectionModeActive = false;
+  selectedMessageIds.clear();
+  refreshChatRoomInPlace();
+}
+
+function toggleMessageSelection(msgId: string) {
+  if (selectedMessageIds.has(msgId)) {
+    selectedMessageIds.delete(msgId);
+  } else {
+    selectedMessageIds.add(msgId);
+  }
+  if (selectedMessageIds.size === 0) {
+    exitSelectionMode();
+  } else {
+    refreshChatRoomInPlace();
+  }
+}
+
+function refreshChatRoomInPlace() {
+  const conv = state.getActiveConversation();
+  if (!conv) return;
+  const listEl = document.getElementById('chat-messages-list');
+  if (!listEl) return;
+  const pinnedPrivacyMsg = getPinnedPrivacySystemMessage(conv);
+  listEl.innerHTML = renderChatMessagesListHtml(conv, pinnedPrivacyMsg && pinnedPrivacyMsg.id);
+  attachChatMessagesEvents(listEl, conv);
+}
+
 function dismissMessageContextMenu(): void {
   if (!contextMenuState) return;
   contextMenuState = null;
@@ -4388,6 +4443,44 @@ export function attachChatEvents(): void {
   if (messagesListEl) {
     attachChatMessagesEvents(messagesListEl, currentActiveConv);
   }
+
+  // Selection mode event handlers
+  const exitSelectionBtn = document.getElementById('exit-selection-mode-btn');
+  if (exitSelectionBtn) {
+    exitSelectionBtn.addEventListener('click', function() { exitSelectionMode(); });
+  }
+
+  const selectAllBtn = document.getElementById('select-all-messages-btn');
+  if (selectAllBtn) {
+    selectAllBtn.addEventListener('click', function() {
+      const conv = state.getActiveConversation();
+      if (!conv) return;
+      conv.messages.forEach(function(m) {
+        if (m.senderId !== 'system' && !m.deletedAt) {
+          selectedMessageIds.add(m.id);
+        }
+      });
+      refreshChatRoomInPlace();
+    });
+  }
+
+  // Checkbox toggle handlers
+  document.querySelectorAll<HTMLInputElement>('input[data-msg-select-id]').forEach(function(cb) {
+    cb.addEventListener('change', function() {
+      const msgId = cb.getAttribute('data-msg-select-id');
+      if (!msgId) return;
+      if (cb.checked) {
+        selectedMessageIds.add(msgId);
+      } else {
+        selectedMessageIds.delete(msgId);
+      }
+      if (selectedMessageIds.size === 0) {
+        exitSelectionMode();
+      } else {
+        refreshChatRoomInPlace();
+      }
+    });
+  });
 
   // Back button in chat room
   const backBtn = document.getElementById('back-to-chats-btn');

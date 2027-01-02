@@ -32,6 +32,10 @@
 
 # Keep FirebaseApp name and members for reflection safety
 -keep class com.google.firebase.FirebaseApp { *; }
+-keep class com.google.firebase.FirebaseApp { public static java.util.List getApps(android.content.Context); }
+-keep class com.google.firebase.provider.FirebaseInitProvider { *; }
+-keep class com.google.firebase.messaging.** { *; }
+-keep class com.google.firebase.components.** { *; }
 
 # OkHttp / Kotlin / CredentialManager optional warnings suppression
 -dontwarn okhttp3.**
